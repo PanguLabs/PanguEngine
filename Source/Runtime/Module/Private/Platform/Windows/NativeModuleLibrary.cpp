@@ -46,9 +46,11 @@ Result<NativeModuleLibrary> NativeModuleLibrary::Open(const std::filesystem::pat
     {
         return std::unexpected(MakeModuleError(ModuleError::kInvalidPath));
     }
-    // 每次装载限定搜索作用域，不修改进程 DLL 搜索目录或环境。
-    auto* const handle =
-        LoadLibraryExW(path.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+    // DLL_LOAD_DIR 需要原生分隔符才能找到模块旁边的依赖；运行清单通常使用正斜杠。
+    auto nativePath = path;
+    nativePath.make_preferred();
+    auto* const handle = LoadLibraryExW(nativePath.c_str(), nullptr,
+                                        LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
     if (handle == nullptr)
     {
         const auto value = GetLastError();

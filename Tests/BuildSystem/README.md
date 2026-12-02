@@ -13,6 +13,10 @@
 | `LogConfig/` | 编译配置与 Assert 选项组合、第三方宏隔离及真实分配夹具验证 |
 | `EnvironmentTests.cmake` | 工具链环境变量缺失时的配置预检 |
 
+Windows 的 `ProjectIntegration.SharedEditor` 在隔离的源码夹具内分别构建内部和外部项目，验证同一编辑器激活两者、引擎和项目插件归属、单文件增量、公开头跨图失效，以及版本锁和编译环境不兼容时的拒绝路径。
+
+Windows 的 `ProjectIntegration.SharedGame` 验证 Game 与 Editor 的插件选择、共享宿主和引擎插件的私有运行库部署、C++ 与 Shader 的增量构建，以及隐藏原构建目录后的实际像素呈现。
+
 ## 路径迁移
 
 2026-11-14 将 `Tests/CMake/` 迁移为 `Tests/BuildSystem/`，并同步三个子目录：

@@ -1,8 +1,10 @@
 #include "FakeFrameBackend.h"
+#include "FixtureGraphics.h"
 #include "GraphicsApplication.h"
 #include "NativeSurface.h"
 
 #include <Error.h>
+#include <GameEntry.h>
 #include <PanguApplication.h>
 #include <RendererTypes.h>
 #include <Result.h>
@@ -13,6 +15,7 @@
 #include <cstddef>
 #include <expected>
 #include <limits>
+#include <memory>
 #include <optional>
 
 namespace pg::app
@@ -96,6 +99,81 @@ public:
     [[nodiscard]] Status WaitForEvent() noexcept override { return {}; }
 };
 
+class RestoredWindow final : public app::detail::DesktopWindow
+{
+public:
+    [[nodiscard]] Result<std::optional<app::detail::Drawable>> Poll() noexcept override
+    {
+        if (++Polls == 2)
+        {
+            if (const auto retired = RetireDrawable(); !retired)
+            {
+                return std::unexpected(retired.error());
+            }
+            return app::detail::Drawable{.Surface = NativeSurface{WaylandSurface{}}, .Size = {}};
+        }
+        return app::detail::Drawable{.Surface = NativeSurface{WaylandSurface{}}, .Size = {.Width = 800, .Height = 600}};
+    }
+
+    [[nodiscard]] Status WaitForEvent() noexcept override
+    {
+        ++Waits;
+        return {};
+    }
+
+    unsigned Polls{};
+    unsigned Waits{};
+};
+
+class RestoredGame final
+{
+public:
+    explicit RestoredGame(unsigned& starts) noexcept
+        : Starts(&starts)
+    {
+    }
+
+    [[nodiscard]] Status Start(std::string_view /*project*/, std::string_view /*scene*/) noexcept
+    {
+        ++*Starts;
+        return {};
+    }
+
+    [[nodiscard]] Result<app::LoopControl> Frame(app::GraphicsContext& graphics) noexcept
+    {
+        if (const auto presented = graphics.Present({}); !presented)
+        {
+            return std::unexpected(presented.error());
+        }
+        return ++Frames == 2 ? app::LoopControl::kStop : app::LoopControl::kContinue;
+    }
+
+    static void Stop() noexcept {}
+
+private:
+    unsigned* Starts;
+    unsigned Frames{};
+};
+
+TEST(Application, DrawableRestorationResumesSameGame)
+{
+    FakeFrameBackend* backend{};
+    auto session = RendererSessionTestAccess::Make(backend);
+    RestoredWindow window;
+    unsigned starts{};
+    app::GameEntry entry(std::make_unique<RestoredGame>(starts));
+    ASSERT_TRUE(entry.Start("TestGame", {}));
+
+    ASSERT_TRUE(app::detail::RunGraphicsSession(session, window, entry));
+
+    EXPECT_EQ(starts, 1U);
+    EXPECT_EQ(window.Polls, 3U);
+    EXPECT_EQ(window.Waits, 1U);
+    EXPECT_EQ(backend->Observations().SuccessfulSubmissions, 2U);
+    const auto& events = backend->Observations().Events;
+    EXPECT_EQ(std::ranges::count(events, BackendCall::kRetireSurface, &BackendEvent::Call), 2);
+}
+
 TEST(Application, FrameFailureRetiresSurfaceBeforeReturning)
 {
     FakeFrameBackend* backend{};
@@ -104,7 +182,8 @@ TEST(Application, FrameFailureRetiresSurfaceBeforeReturning)
     backend->FailNext(RendererStage::kSubmit, RendererError::kNativeFailure, kSubmitFailure);
     TestWindow window;
 
-    const auto completed = app::detail::RunGraphicsSession(session, window);
+    app::GameEntry fixture(std::make_unique<app::detail::FixtureGame>());
+    const auto completed = app::detail::RunGraphicsSession(session, window, fixture);
     ASSERT_FALSE(completed);
     const auto error = completed.error();
     EXPECT_EQ(error.Domain(), kRendererErrorDomain);
@@ -125,7 +204,8 @@ TEST(Application, ReopenUsesProjectQuad)
     TestWindow window;
     constexpr IndexedQuad kQuad{.Indices = {0, 1, 2, 0, 2, 3}};
     app::gDrawIndexed = true;
-    const auto completed = app::detail::RunGraphicsSession(session, window, {.Quad = &kQuad});
+    app::GameEntry fixture(std::make_unique<app::detail::FixtureGame>(&kQuad));
+    const auto completed = app::detail::RunGraphicsSession(session, window, fixture);
     app::gDrawIndexed = false;
     ASSERT_TRUE(completed);
     EXPECT_EQ(backend->Observations().QuadOpens, 2U);
@@ -144,7 +224,8 @@ TEST(Application, InvalidTriangleCanBeCorrectedInSameFrame)
     auto session = RendererSessionTestAccess::Make(backend);
     TestWindow window;
     app::gTriangleBackend = backend;
-    const auto completed = app::detail::RunGraphicsSession(session, window);
+    app::GameEntry fixture(std::make_unique<app::detail::FixtureGame>());
+    const auto completed = app::detail::RunGraphicsSession(session, window, fixture);
     app::gTriangleBackend = nullptr;
 
     ASSERT_TRUE(completed);

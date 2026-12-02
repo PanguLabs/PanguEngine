@@ -45,6 +45,10 @@ function(pangu_stage_host_runtime)
         message(FATAL_ERROR "pangu_stage_host_runtime requires a local TARGET")
     endif()
     get_property(graphicsFiles TARGET "${arg_TARGET}" PROPERTY PANGU_GRAPHICS_RUNTIME_FILES)
+    set(runtimeBuildRoot "${CMAKE_BINARY_DIR}")
+    if(PANGU_PROJECT_OWNER_BUILD)
+        set(runtimeBuildRoot "${PANGU_PROJECT_OWNER_BUILD}")
+    endif()
     if(NOT WIN32 AND (NOT (LINUX OR (APPLE AND NOT IOS)) OR (NOT arg_APPLICATION AND NOT graphicsFiles)))
         return()
     endif()
@@ -55,7 +59,7 @@ function(pangu_stage_host_runtime)
             STREQUAL
             "Monolithic"
         AND NOT IS_DIRECTORY
-            "${CMAKE_BINARY_DIR}/Generated/Runtime"
+            "${runtimeBuildRoot}/Generated/Runtime"
     )
         return()
     endif()
@@ -76,21 +80,7 @@ function(pangu_stage_host_runtime)
                 TRANSITIVE_LINK_PROPERTIES
                     PANGU_RUNTIME_FILES
         )
-        get_property(scheduled GLOBAL PROPERTY PANGU_RUNTIME_LIBRARIES_SCHEDULED)
-        if(NOT scheduled)
-            set_property(
-                GLOBAL
-                PROPERTY
-                    PANGU_RUNTIME_LIBRARIES_SCHEDULED
-                        ON
-            )
-            cmake_language(
-                DEFER
-                    DIRECTORY "${CMAKE_SOURCE_DIR}"
-                CALL _pangu_publish_runtime_libraries
-                "${CMAKE_SOURCE_DIR}"
-            )
-        endif()
+        _pangu_schedule_runtime_libraries()
     endif()
     get_target_property(hostType "${arg_TARGET}" TYPE)
     if(NOT hostType STREQUAL "EXECUTABLE" AND NOT hostType STREQUAL "SHARED_LIBRARY")
@@ -133,6 +123,22 @@ function(pangu_stage_host_runtime)
     )
     add_custom_target("${producer}")
     add_dependencies("${arg_TARGET}" "${producer}")
+endfunction()
+
+function(_pangu_schedule_runtime_libraries)
+    get_property(scheduled GLOBAL PROPERTY PANGU_RUNTIME_LIBRARIES_SCHEDULED)
+    if(NOT scheduled)
+        set_property(
+            GLOBAL
+            PROPERTY
+                PANGU_RUNTIME_LIBRARIES_SCHEDULED
+                    ON
+        )
+        cmake_language(
+            EVAL CODE
+                "cmake_language(DEFER DIRECTORY [[${CMAKE_SOURCE_DIR}]] CALL _pangu_publish_runtime_libraries [[${CMAKE_SOURCE_DIR}]])"
+        )
+    endif()
 endfunction()
 
 function(_pangu_set_local_runtime_path target)
@@ -286,8 +292,12 @@ function(_pangu_finalize_runtime key producer)
     list(REMOVE_DUPLICATES graphicsFiles)
     list(REMOVE_DUPLICATES agilityFiles)
     set(files "$<REMOVE_DUPLICATES:$<JOIN:${runtimeFiles},;>>")
-    set(script "${CMAKE_BINARY_DIR}/Generated/Runtime/${key}.cmake")
-    set(stamp "${CMAKE_BINARY_DIR}/Generated/Runtime/${key}.stamp")
+    get_target_property(runtimeBuildRoot "${representativeHost}" PANGU_LAYOUT_PROJECT_BUILD)
+    if(NOT runtimeBuildRoot)
+        set(runtimeBuildRoot "${CMAKE_BINARY_DIR}")
+    endif()
+    set(script "${runtimeBuildRoot}/Generated/Runtime/${key}.cmake")
+    set(stamp "${runtimeBuildRoot}/Generated/Runtime/${key}.stamp")
     set(depfile "${stamp}.d")
     # 运行库列表在生成阶段求值，不能用于 OUTPUT/BYPRODUCTS。
     # 原生 depfile 跟踪部署文件，缺失时重跑本生产者，不建立另一套运行依赖图。
@@ -318,4 +328,68 @@ function(_pangu_finalize_runtime key producer)
     )
     add_custom_target("${producer}_Files" DEPENDS "${stamp}")
     add_dependencies("${producer}" "${producer}_Files")
+endfunction()
+
+# 显式部署包含未链接到宿主的业务模块及其运行依赖。
+function(pangu_deploy_project_game projectTarget host)
+    set(destination "${PANGU_PROJECT_OWNER_BUILD}/Deploy")
+    set(state "${PANGU_PROJECT_OWNER_BUILD}/Generated/GameDeployment")
+    set(ownedDirectory "${state}/Owned")
+    get_property(graphicsFiles TARGET "${host}" PROPERTY PANGU_GRAPHICS_RUNTIME_FILES)
+    get_property(agilityFiles TARGET "${host}" PROPERTY PANGU_AGILITY_RUNTIME_FILES)
+    set(files "$<TARGET_FILE:${host}>")
+    set(consumers "${host}")
+    if(PANGU_LINK_MODE STREQUAL Modular)
+        list(APPEND consumers ${ARGN})
+        foreach(module IN LISTS ARGN)
+            list(APPEND files "$<TARGET_FILE:${module}>")
+            get_property(imported TARGET "${module}" PROPERTY IMPORTED)
+            if(NOT WIN32 AND NOT imported)
+                _pangu_set_local_runtime_path("${module}")
+                set_property(
+                    GLOBAL
+                    APPEND
+                    PROPERTY
+                        PANGU_RUNTIME_APPLICATIONS
+                            "${module}"
+                )
+            endif()
+        endforeach()
+    endif()
+    foreach(target IN LISTS consumers)
+        if(WIN32)
+            get_property(imported TARGET "${target}" PROPERTY IMPORTED)
+            if(NOT PANGU_SHARED_HOST_CONSUMER OR NOT imported)
+                list(APPEND files "$<TARGET_RUNTIME_DLLS:${target}>")
+            endif()
+        elseif(PANGU_LINK_MODE STREQUAL Modular)
+            list(APPEND files "$<TARGET_PROPERTY:${target},PANGU_RUNTIME_FILES>")
+        endif()
+    endforeach()
+    if(NOT WIN32 AND PANGU_SHARED_HOST_CONSUMER)
+        _pangu_schedule_runtime_libraries()
+    endif()
+    if(WIN32 AND PANGU_SHARED_HOST_CONSUMER)
+        set(sharedRuntimeClosure "${PANGU_ENGINE_BUILD_ROOT}/Generated/SharedGame/RuntimeFiles.cmake")
+    endif()
+    file(
+        GLOB_RECURSE resources
+        CONFIGURE_DEPENDS
+        RELATIVE "${PANGU_PROJECT_OWNER_SOURCE}"
+        "${PANGU_PROJECT_OWNER_SOURCE}/Config/*"
+        "${PANGU_PROJECT_OWNER_SOURCE}/Assets/*"
+    )
+    configure_file("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/StageRuntimeFiles.cmake.in" "${state}/Runtime.in" @ONLY)
+    file(GENERATE OUTPUT "${state}/Runtime.cmake" INPUT "${state}/Runtime.in")
+    file(REAL_PATH "${PANGU_PROJECT_OWNER_BUILD}" physicalOwner)
+    configure_file("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/DeployProjectGame.cmake.in" "${state}/Package.cmake" @ONLY)
+    add_custom_target(
+        "${PANGU_PROJECT_NAME}DeployGame"
+        COMMAND
+            "${CMAKE_COMMAND}" -P "${state}/Package.cmake"
+        DEPENDS
+            "${projectTarget}"
+            "${projectTarget}_Run"
+        VERBATIM
+    )
 endfunction()

@@ -1,6 +1,6 @@
 # Android 真机唤醒与解锁
 
-在 Windows 上通过已配对的无线 ADB 连接 Android 真机。设备就绪后，可在 PowerShell 中调用脚本唤醒并解锁设备。脚本会保留 scrcpy 投屏窗口。
+在 Windows 上通过已配对的无线 ADB 连接 Android 真机。设备就绪后，可在 PowerShell 中调用脚本唤醒并解锁设备。同一桌面会话内，每台设备只保留一个由脚本管理的 `Android-scrcpy` 窗口。重复调用会复用现有窗口，发现同一设备有多个匹配实例时会关闭多余实例。
 
 ## 运行前确认
 

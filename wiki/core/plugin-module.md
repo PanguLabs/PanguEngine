@@ -105,3 +105,7 @@ Plugin / Module 体系要兼顾静态构建与动态扩展、Game 与 Editor 运
 [Module API v1](module-api.md) 已按 [ADR-0011](../decisions/0011-module-api-behavior-contract.md) 冻结身份/版本、依赖绑定、Scope 局部回滚和操作后置条件；同库 Catalog 已由 ADR-0015 替代为单库单 Module，并新增常驻失败整体 Shutdown 例外；Public API/ABI 仍待验证，不由该行为冻结替代实现验收。
 
 优先完成现有 Module 注册契约 → 三种 Service 的绑定/撤销 → CMake 与 PanguMetaTool 接入 → Host 生命周期协调和 CodePin → Plugin 分发及 Hot Reload，再据此补充可验证 C++23 接口。
+
+## 项目模块与插件选择
+
+同一 Native 图容纳多个项目时，插件的 Game/Editor 选择分别由每个项目清单决定。可复用的插件目标只构建一份，各项目独立生成静态 Catalog 或动态部署清单。Windows 的动态项目模块以 `PanguGame-<模块>.dll` 或 `PanguEditor-<模块>.dll` 标明宿主用途；稳定 ModuleId 保存在模块源码并通过原生 Query 报告。其他平台沿用自身的库前缀和扩展名。

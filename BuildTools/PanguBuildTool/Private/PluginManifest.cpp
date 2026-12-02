@@ -23,7 +23,9 @@ namespace
     return IsLower(value) || (value >= 'A' && value <= 'Z') || IsDigit(value);
 }
 
-[[nodiscard]] bool IsValidId(std::string_view value) noexcept
+} // namespace
+
+bool IsValidPluginId(std::string_view value) noexcept
 {
     std::size_t offset = 0;
     while (offset < value.size())
@@ -60,6 +62,8 @@ namespace
     return false;
 }
 
+namespace
+{
 [[nodiscard]] bool ParseNumeric(std::string_view value, std::size_t& offset) noexcept
 {
     const auto start = offset;
@@ -176,7 +180,7 @@ std::expected<PluginManifest, std::string> ParsePluginManifest(const std::filesy
     }
     const toml::node* idNode = plugin->get("id");
     const auto id = idNode == nullptr ? std::optional<std::string>{} : idNode->value<std::string>();
-    if (!id || !IsValidId(*id))
+    if (!id || !IsValidPluginId(*id))
     {
         return Failure(manifestPath, "[plugin].id must be a lowercase dotted identifier");
     }

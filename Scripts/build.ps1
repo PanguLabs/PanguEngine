@@ -15,11 +15,11 @@ PanguEngine 本机构建（Windows / Android）
       .\Scripts\build.ps1 -Action <操作> [选项]
 无参数仅显示帮助，不执行构建。详细说明见 Scripts/README.md。
 
-操作          平台              用途
-help          全部              显示构建清单与参数（也可用 -Help / -List）
-configure     全部              仅配置 CMake
-build         全部              配置并构建普通 ALL，或 -Target 指定目标
-runtime       全部              关闭测试、基准，仅构建正式引擎目标
+操作          可选目标平台       用途
+help          —                 显示构建清单与参数（也可用 -Help / -List）
+configure     Windows/Android   仅配置 CMake
+build         Windows/Android   配置并构建所选平台的默认目标，或 -Target 指定目标
+runtime       Windows/Android   关闭测试、基准，仅构建正式引擎目标
 fast          Windows           配置、准备并运行快速测试集合
 precommit     Windows           配置、准备并运行提交前测试集合
 full          Windows           配置、准备并运行完整测试集合
@@ -31,6 +31,8 @@ mobile-link   Android           编译根工程并验证真实 Module 最终链�
   -Config Release|Debug               默认 Release
   -LinkMode Modular|Monolithic        Windows 默认 Modular，Android 默认 Monolithic
   -Target <目标名>                    仅用于 build，传入实际 CMake Target 名
+  -Project <Project.toml 或目录>      构建一个 Windows 项目（Editor Modular、Game Modular/Monolithic）
+  -Kind Editor|Game                   桌面默认 Editor，Monolithic 与 Android 默认 Game
   -Jobs <正整数>                      可选构建并行数，省略时沿用现有 Preset/环境
   -Fresh                              显式请求 cmake --fresh 重新配置
   -DryRun                             只显示命令，不检查工具链或执行构建
@@ -45,6 +47,7 @@ mobile-link 不运行设备程序，不代表打包或签名；源码锁校验�
 示例：
   .\Scripts\build.ps1 fast
   .\Scripts\build.ps1 build -Config Debug -Target PanguEngineHost
+  .\Scripts\build.ps1 build -Kind Game -Target PanguGame
   .\Scripts\build.ps1 full -LinkMode Monolithic -DryRun
   .\Scripts\build.ps1 build -Platform android
   .\Scripts\build.ps1 mobile-link -Platform android -LinkMode Modular
@@ -57,6 +60,8 @@ $platform = 'windows'
 $config = 'Release'
 $linkMode = ''
 $target = ''
+$projectManifest = ''
+$targetKind = ''
 $jobs = ''
 $fresh = $false
 $dryRun = $false
@@ -67,7 +72,7 @@ for ($index = 0; $index -lt $args.Count; ++$index) {
         { $_ -in '-help', '--help', '-h', '-?', '-list' } { $action = 'help'; $actionSet = $true }
         '-fresh' { $fresh = $true }
         '-dryrun' { $dryRun = $true }
-        { $_ -in '-action', '-platform', '-config', '-linkmode', '-target', '-jobs' } {
+        { $_ -in '-action', '-platform', '-config', '-linkmode', '-target', '-jobs', '-project', '-kind' } {
             $option = $_
             ++$index
             if ($index -ge $args.Count -or [string]::IsNullOrWhiteSpace([string] $args[$index]) -or
@@ -85,6 +90,8 @@ for ($index = 0; $index -lt $args.Count; ++$index) {
                 '-config' { $config = $value }
                 '-linkmode' { $linkMode = $value }
                 '-target' { $target = $value }
+                '-project' { $projectManifest = $value }
+                '-kind' { $targetKind = $value }
                 '-jobs' { $jobs = $value }
             }
         }
@@ -107,6 +114,9 @@ if ($linkMode -and $linkMode -notin 'Modular', 'Monolithic') {
 }
 if ($jobs -and $jobs -notmatch '^[1-9][0-9]*$') { Stop-Usage 'Jobs 必须为正整数' }
 if ($target -and $action -ne 'build') { Stop-Usage 'Target 仅用于 build' }
+if ($targetKind -and $targetKind -notin 'Editor', 'Game') {
+    Stop-Usage 'Kind 必须为 Editor 或 Game'
+}
 if ($action -eq 'help') { Show-Usage; exit 0 }
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
     Stop-Usage '此入口需要 Windows 宿主，Linux/macOS 请使用 build.sh'
@@ -122,9 +132,24 @@ if ($action -eq 'mobile-link' -and (-not $mobile -or $config -ne 'Release')) {
 }
 if (-not $linkMode) { $linkMode = if ($mobile) { 'Monolithic' } else { 'Modular' } }
 $linkMode = if ($linkMode -eq 'Monolithic') { 'Monolithic' } else { 'Modular' }
+if ($projectManifest -and ($action -ne 'build' -or $mobile)) {
+    Stop-Usage '-Project 仅用于 Windows build'
+}
+if (-not $targetKind) {
+    $targetKind = if ($mobile -or $linkMode -eq 'Monolithic') { 'Game' } else { 'Editor' }
+}
+$targetKind = if ($targetKind -eq 'Game') { 'Game' } else { 'Editor' }
+if ($targetKind -eq 'Editor') {
+    if ($mobile) { Stop-Usage 'Android 仅支持 Kind Game' }
+    if ($linkMode -eq 'Monolithic') { Stop-Usage 'Kind Editor 仅支持 Modular 链接模式' }
+}
 $preset = if ($mobile) { 'android-arm64' } else { 'windows' }
 $sourceRoot = Split-Path -Parent $PSScriptRoot
 $buildRoot = Join-Path $sourceRoot $(if ($mobile) { 'Build/Android' } else { 'Build/Windows' })
+if (!$mobile) {
+    $windowsGraph = Join-Path $buildRoot "$targetKind/$linkMode/$config/Native"
+}
+$explicitWindowsGraph = !$mobile -and ($config -ne 'Release' -or $targetKind -eq 'Game')
 
 function Invoke-BuildCommand([string] $Tool, [string[]] $CommandArguments) {
     $display = foreach ($part in $CommandArguments) {
@@ -138,7 +163,24 @@ function Invoke-BuildCommand([string] $Tool, [string[]] $CommandArguments) {
     }
 }
 
+$editorMutex = $null
+$ownsEditorMutex = $false
 try {
+    if (!$mobile -and !$dryRun) {
+        $graphRoot = [IO.Path]::GetFullPath($windowsGraph).ToUpperInvariant()
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try { $key = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($graphRoot))) }
+        finally { $sha.Dispose() }
+        $editorMutex = [Threading.Mutex]::new($false, "Global\PanguEngine.Build.$key")
+        try { $ownsEditorMutex = $editorMutex.WaitOne() }
+        catch [Threading.AbandonedMutexException] { $ownsEditorMutex = $true }
+    }
+    if ($projectManifest) {
+        $manifestPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($projectManifest)
+        Invoke-BuildCommand cmake @("-Dmanifest=$manifestPath", "-Dconfig=$config", "-Dtarget=$target", "-Dkind=$targetKind",
+            "-DlinkMode=$linkMode", "-Djobs=$jobs", "-Dfresh=$fresh", '-P', (Join-Path $sourceRoot 'cmake/BuildDesktopProject.cmake'))
+        exit 0
+    }
     if (-not $dryRun) {
         $requiredTools = @('cmake')
         if ($testAction) { $requiredTools += 'ctest' }
@@ -156,15 +198,24 @@ try {
         "-DBUILD_TESTING=$testing", "-DPANGU_BUILD_ENGINE_TESTS=$testing",
         "-DPANGU_BUILD_BENCHMARKS=$benchmarks", "-DPANGU_BUILD_META_BENCHMARKS=$benchmarks")
     if ($fresh) { $configureArguments += '--fresh' }
+    if ($explicitWindowsGraph) { $configureArguments += @('-B', $windowsGraph, "-DPANGU_TARGET_KIND=$targetKind") }
 
     Write-Host "源码：$sourceRoot"
-    Write-Host "构建：$buildRoot；$config / $linkMode；操作 $action"
+    Write-Host "构建：$buildRoot；$config / $targetKind / $linkMode；操作 $action"
     Push-Location -LiteralPath $sourceRoot
     try {
         Invoke-BuildCommand cmake $configureArguments
         if ($action -ne 'configure') {
             $buildPreset = if ($testAction) { "$preset-$action" } else { $preset }
             $buildArguments = @('--build', '--preset', $buildPreset)
+            if ($explicitWindowsGraph) {
+                $buildArguments = @('--build', $windowsGraph)
+                if ($testAction) {
+                    $testTargets = @{ fast = 'PanguTestsFast'; precommit = 'PanguTestsPrecommit'; full = 'PanguTestsFull' }
+                    $buildArguments += @('--target', $testTargets[$action])
+                    if (!$jobs) { $buildArguments += @('--parallel', '1') }
+                }
+            }
             if ($jobs) { $buildArguments += @('--parallel', $jobs) }
             if ($target) { $buildArguments += @('--target', $target) }
             elseif ($action -eq 'benchmarks') {
@@ -172,7 +223,11 @@ try {
             }
             Invoke-BuildCommand cmake $buildArguments
         }
-        if ($testAction) { Invoke-BuildCommand ctest @('--preset', "$preset-$action") }
+        if ($testAction) {
+            $testArguments = @('--preset', "$preset-$action")
+            if ($explicitWindowsGraph) { $testArguments += @('--test-dir', $windowsGraph) }
+            Invoke-BuildCommand ctest $testArguments
+        }
         if ($action -eq 'mobile-link') {
             $linkArguments = @("-DPANGU_ENGINE_SOURCE_DIR=$sourceRoot",
                 "-DPANGU_TEST_ROOT=$buildRoot/Tests/ModuleLinkModes/$linkMode", "-DPANGU_TARGET_PRESET=$preset",
@@ -187,4 +242,8 @@ try {
 catch {
     [Console]::Error.WriteLine($_.Exception.Message)
     exit 1
+}
+finally {
+    if ($ownsEditorMutex) { $editorMutex.ReleaseMutex() }
+    if ($editorMutex) { $editorMutex.Dispose() }
 }

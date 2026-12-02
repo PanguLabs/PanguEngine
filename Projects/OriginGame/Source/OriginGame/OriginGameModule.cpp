@@ -1,0 +1,237 @@
+#include "OriginGameModule.h"
+
+#include <ApplicationModule.h>
+#include <Error.h>
+#include <GameEntry.h>
+#include <ModuleDescriptor.h>
+#include <RegistrationContext.h>
+#include <ScopeBuildContext.h>
+#include <ScopeIdentity.h>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <expected>
+#include <filesystem>
+#include <memory>
+#include <print>
+#include <string_view>
+#include <system_error>
+#include <utility>
+
+namespace pg::project::OriginGame
+{
+namespace
+{
+using app::LinearColor;
+using app::TriangleVertex;
+constexpr renderer::IndexedQuad kFixtureQuad{
+    .Vertices = std::to_array<TriangleVertex>({
+        {.X = -0.75F, .Y = -0.75F, .Color = {.A = 1.0F}},
+        {.X = 0.75F, .Y = -0.75F, .Color = {.R = 1.0F, .A = 1.0F}},
+        {.X = 0.75F, .Y = 0.75F, .Color = {.A = 1.0F}},
+        {.X = -0.75F, .Y = 0.75F, .Color = {.G = 1.0F, .A = 1.0F}},
+    }),
+    .Indices = {0, 1, 2, 0, 2, 3},
+};
+
+constexpr LinearColor kBackground{.A = 1.0F};
+constexpr LinearColor kRed{.R = 1.0F, .A = 1.0F};
+constexpr LinearColor kGreen{.G = 1.0F, .A = 1.0F};
+constexpr LinearColor kBlue{.B = 1.0F, .A = 1.0F};
+constexpr auto kInitial = std::to_array<TriangleVertex>({
+    {.X = -0.875F, .Y = -0.5F, .Color = kRed},
+    {.X = -0.125F, .Y = -0.5F, .Color = kGreen},
+    {.X = -0.5F, .Y = 0.5F, .Color = kBlue},
+});
+constexpr auto kUpdated = []
+{
+    auto triangle = kInitial;
+    for (auto& vertex : triangle)
+    {
+        vertex.X += 1.0F;
+    }
+    triangle.at(0).Color = kBlue;
+    triangle.at(1).Color = kRed;
+    triangle.at(2).Color = kGreen;
+    return triangle;
+}();
+
+enum class Scene : std::uint8_t
+{
+    kClear,
+    kTriangle,
+    kIndexedMesh,
+    kMeshTransform,
+};
+
+bool HasSignal(const char* name) noexcept
+{
+    std::error_code error;
+    return std::filesystem::exists(name, error);
+}
+
+class Game final
+{
+public:
+    [[nodiscard]] Status Start([[maybe_unused]] std::string_view project, std::string_view scene) noexcept
+    {
+        Observing = HasSignal("observe-scenes");
+        if (scene == "clear")
+        {
+            Selected = Scene::kClear;
+            Label = "first-frame";
+        }
+        else if (scene == "triangle")
+        {
+            Selected = Scene::kTriangle;
+            Label = "first-triangle";
+        }
+        else if (scene == "indexed-mesh")
+        {
+            Selected = Scene::kIndexedMesh;
+        }
+        else if (!scene.empty() && scene != "mesh-transform")
+        {
+            std::println(stderr, "Unknown OriginGame scene {}", scene);
+            return std::unexpected(Error{ErrorDomainId::Constant<0x70672e67616d65ULL>(), 1});
+        }
+        return {};
+    }
+    void Stop() noexcept {}
+    [[nodiscard]] const renderer::IndexedQuad* GetQuad() const noexcept
+    {
+        return Selected == Scene::kIndexedMesh || Selected == Scene::kMeshTransform ? &kFixtureQuad : nullptr;
+    }
+    [[nodiscard]] Result<app::LoopControl> Frame(app::GraphicsContext& graphics) noexcept
+    {
+        const bool reopen = Observing && !Reopened && GetQuad() != nullptr && HasSignal("reopen");
+        if (reopen)
+        {
+            if (auto ready = graphics.ReopenGraphics(); !ready)
+            {
+                return std::unexpected(ready.error());
+            }
+            Reopened = true;
+        }
+        const auto frame = Draw(graphics);
+        if (!frame)
+        {
+            return std::unexpected(frame.error());
+        }
+        if (!Observing)
+        {
+            return app::LoopControl::kContinue;
+        }
+        if (*frame == app::FrameResult::kPresentRequested)
+        {
+            ++Requests;
+            if (reopen)
+            {
+                std::println("{} reopened", Label);
+            }
+            std::println("{} present-request-progress={}", Label, Requests);
+            std::fflush(stdout);
+        }
+        else
+        {
+            ++Skipped;
+        }
+        if (Requests >= 120 && HasSignal("stop"))
+        {
+            std::println("{} present-requests={} skipped={} failures=0", Label, Requests, Skipped);
+            return app::LoopControl::kStop;
+        }
+        return app::LoopControl::kContinue;
+    }
+
+private:
+    [[nodiscard]] Result<app::FrameResult> Draw(app::GraphicsContext& graphics) const noexcept
+    {
+        constexpr LinearColor kSky{.R = 0.05F, .G = 0.32F, .B = 0.58F, .A = 1.0F};
+        switch (Selected)
+        {
+        case Scene::kClear:
+            return graphics.Present(Observing && HasSignal("second-color") ? kRed : kSky);
+        case Scene::kTriangle:
+            return graphics.PresentTriangle(kBackground,
+                                            Observing && HasSignal("second-triangle") ? kUpdated : kInitial);
+        case Scene::kIndexedMesh:
+            return graphics.PresentIndexedMesh(kBackground);
+        case Scene::kMeshTransform:
+            return graphics.PresentIndexedMesh(kBackground, Transform());
+        }
+        std::unreachable();
+    }
+    [[nodiscard]] renderer::MeshTransform Transform() const noexcept
+    {
+        if (!Observing)
+        {
+            const auto elapsed = std::chrono::duration<float>(std::chrono::steady_clock::now() - Epoch).count();
+            return Translation(0.5F * std::sin(elapsed));
+        }
+        if (Reopened)
+        {
+            return {.Elements = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}};
+        }
+        if (HasSignal("right"))
+        {
+            return Translation(0.5F);
+        }
+        if (HasSignal("left"))
+        {
+            return Translation(-0.5F);
+        }
+        if (HasSignal("perspective"))
+        {
+            return {.Elements = {1, 0, 0, 0.5F, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}};
+        }
+        if (HasSignal("rotate"))
+        {
+            return {.Elements = {0, 0.5F, 0, 0, -0.25F, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}};
+        }
+        return {.Elements = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}};
+    }
+    [[nodiscard]] static renderer::MeshTransform Translation(float x) noexcept
+    {
+        return {.Elements = {0.4F, 0, 0, 0, 0, 0.4F, 0, 0, 0, 0, 1, 0, x, 0, 0, 1}};
+    }
+    Scene Selected{Scene::kMeshTransform};
+    std::string_view Label{"indexed-mesh"};
+    std::chrono::steady_clock::time_point Epoch{std::chrono::steady_clock::now()};
+    unsigned Requests{};
+    unsigned Skipped{};
+    bool Observing{};
+    bool Reopened{};
+};
+constexpr std::array kDependencies{module::ModuleDependency{.Id = app::kApplicationModuleId, .Version = {.Major = 1}}};
+} // namespace
+
+const module::ModuleDefinition* QueryModule() noexcept
+{
+    static constexpr module::ModuleDefinition kDefinition{
+        .Descriptor =
+            {
+                .Id = kModuleId,
+                .Version = {.Major = 1},
+                .Dependencies = kDependencies,
+                .DisplayName = "OriginGame",
+                .BuildIdentity = {},
+            },
+        .RegisterModule = [](module::RegistrationContext& registration) noexcept -> Status
+        {
+            return registration.DeclareFactory(
+                app::kGameEntryDeclaration, service::Scope::kHost,
+                module::ScopeFactory{[](module::ScopeBuildContext& context) noexcept -> Status
+                                     {
+                                         const auto owned =
+                                             context.Own(std::make_unique<app::GameEntry>(std::make_unique<Game>()));
+                                         return owned ? Status{} : std::unexpected(owned.error());
+                                     }},
+                {}, "Game entry");
+        },
+    };
+    return &kDefinition;
+}
+} // namespace pg::project::OriginGame

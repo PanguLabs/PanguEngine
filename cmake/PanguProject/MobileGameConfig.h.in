@@ -1,0 +1,22 @@
+#pragma once
+
+#include <ModuleManager.h>
+#include <string>
+#include <string_view>
+#include <vector>
+@mobileIncludes@
+
+namespace pg::app::detail
+{
+constexpr auto kGameModule = project::@game@::kModuleId;
+constexpr std::string_view kGameName{"@PANGU_PROJECT_NAME@"};
+
+inline std::vector<std::string> GameShaders() { return {@mobileShaders@}; }
+
+#ifndef PG_PROJECT_STATIC_CATALOG
+inline void AppendSharedGameModules(std::vector<module::ModuleLoadCandidate>& modules, const auto& modulePath)
+{
+    @mobileCandidates@
+}
+#endif
+}

@@ -218,6 +218,18 @@ function(pangu_register_gtest)
     )
 endfunction()
 
+# 嵌套测试的 XML 和 DXC 临时文件由第三方工具命名；短根的所有者同时包含图与用例身份。
+function(_pangu_prepare_source_test_root out engineRoot name)
+    if(CMAKE_HOST_WIN32)
+        include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/Testing/TestWorkDirectory.cmake")
+        file(REAL_PATH "${CMAKE_BINARY_DIR}" graph)
+        _pangu_claim_short_test_directory(work "${engineRoot}/Build/Windows/T" "${graph}\n${name}" 8)
+    else()
+        set(work "${CMAKE_BINARY_DIR}/Tests/Work/${name}")
+    endif()
+    set("${out}" "${work}" PARENT_SCOPE)
+endfunction()
+
 function(pangu_register_test)
     cmake_parse_arguments(
         PARSE_ARGV 0
@@ -248,9 +260,8 @@ function(pangu_register_test)
             add_custom_target(PanguTestsFast)
         endif()
     endif()
-    string(SHA256 hash "${arg_NAME}")
-    set(work "${CMAKE_BINARY_DIR}/Tests/Work/${hash}")
-    file(MAKE_DIRECTORY "${work}")
+    include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/Testing/TestWorkDirectory.cmake")
+    _pangu_prepare_test_directory(work "${CMAKE_BINARY_DIR}/Tests" "" "${arg_NAME}")
     add_test(NAME "${arg_NAME}" COMMAND ${arg_COMMAND})
     set_tests_properties(
         "${arg_NAME}"

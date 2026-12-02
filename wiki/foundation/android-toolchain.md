@@ -66,3 +66,9 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 其余 ABI 的 APK 打包和设备运行、模拟器运行、完整 Engine Runtime 的多 Module ABI/Allocator 边界及 Sanitizer。Android Vulkan 的接入与验收口径见 [Renderer 接入规格](../../docs/superpowers/specs/2026-11-20-renderer-forge-igraphics-design.md#验收口径)。
 
 本规范冻结范围为上文“已确定的工具链政策”；探针配置与结果不代表整个 Android Engine Runtime 已完成。
+
+## 项目 Game 包装
+
+项目包装器按项目和链接模式隔离 Gradle 缓存与 APK 输出。Native CMake 构建完成原生链接，Gradle 包装步骤显式消费选定原生配置。分别记录 APK 的 SHA-256 与设备上安装的版本，按同一次安装的项目场景、实际画面与呈现证据核验设备结果。
+
+Gradle 将所选项目的 `Assets/` 和 `Config/` 递归打入 APK 的 `assets/Assets/` 和 `assets/Config/`，保留各自的相对路径。开发包的 `applicationId` 取决于项目检出目录的规范绝对路径。在另一目录检出同一项目会生成不同的应用 ID，设备会并列安装两个包；需要覆盖安装时应沿用原检出路径及签名。发布包的稳定 ID 待专项设计。

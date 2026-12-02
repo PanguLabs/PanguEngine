@@ -236,6 +236,44 @@ function(pangu_meta_module)
     if(NOT kind MATCHES "^(STATIC_LIBRARY|SHARED_LIBRARY)$")
         message(FATAL_ERROR "invalid_request: Meta module must be an actual STATIC or SHARED library")
     endif()
+    if(DEFINED PANGU_PLUGIN_ID)
+        get_target_property(moduleSource "${arg_TARGET}" SOURCE_DIR)
+        file(REAL_PATH "${PANGU_PLUGIN_SOURCE}" pluginReal)
+        file(REAL_PATH "${moduleSource}" moduleReal)
+        cmake_path(
+            IS_PREFIX
+            pluginReal
+            "${moduleReal}"
+            owned
+        )
+        if(NOT owned)
+            message(
+                FATAL_ERROR
+                "Plugin ${PANGU_PLUGIN_ID} at ${PANGU_PLUGIN_SOURCE} cannot register ${arg_TARGET} from ${moduleSource}"
+            )
+        endif()
+        get_target_property(logicalName "${arg_TARGET}" PANGU_MODULE_NAME)
+        if(logicalName STREQUAL "logicalName-NOTFOUND")
+            set(logicalName "${arg_TARGET}")
+        endif()
+        get_property(previous GLOBAL PROPERTY "PANGU_PLUGIN_MODULE:${PANGU_PLUGIN_ID}:${logicalName}")
+        if(DEFINED previous)
+            message(FATAL_ERROR "Duplicate module ${logicalName} in ${PANGU_PLUGIN_ID}: ${previous} and ${arg_TARGET}")
+        endif()
+        set_property(
+            GLOBAL
+            PROPERTY
+                "PANGU_PLUGIN_MODULE:${PANGU_PLUGIN_ID}:${logicalName}"
+                    "${arg_TARGET}"
+        )
+        set_property(
+            TARGET
+                "${arg_TARGET}"
+            PROPERTY
+                PANGU_PLUGIN_ID
+                    "${PANGU_PLUGIN_ID}"
+        )
+    endif()
     get_target_property(existing "${arg_TARGET}" PANGU_META_MODULE_BINDING)
     if(existing)
         message(FATAL_ERROR "duplicate_owner: Meta module already registered: ${arg_TARGET}")
@@ -308,6 +346,8 @@ function(_pangu_meta_finalize)
         message(FATAL_ERROR "invalid_context: Meta requires Ninja single-config with CMAKE_BUILD_TYPE")
     endif()
     set(ownership "[]")
+    set(engineOwnership "[]")
+    get_property(perTarget GLOBAL PROPERTY PANGU_LAYOUT_PER_TARGET)
     set(ownedPaths)
     # 先按真实路径合并重复登记；跨目标永远不能取得同一头所有权。
     foreach(target IN LISTS targets)
@@ -367,6 +407,18 @@ function(_pangu_meta_finalize)
                     _pangu_meta_quote(pathValue "${path}")
                     _pangu_meta_quote(targetValue "${target}")
                     string(JSON count LENGTH "${ownership}")
+                    if(perTarget)
+                        get_target_property(owner "${target}" PANGU_SOURCE_OWNER)
+                        if(owner STREQUAL "engine")
+                            string(JSON index LENGTH "${engineOwnership}")
+                            string(
+                                JSON engineOwnership
+                                SET "${engineOwnership}"
+                                ${index}
+                                "{\"path\":${pathValue},\"target\":${targetValue}}"
+                            )
+                        endif()
+                    endif()
                     string(
                         JSON ownership
                         SET "${ownership}"
@@ -398,6 +450,10 @@ function(_pangu_meta_finalize)
             endif()
             get_target_property(inputs "${ownerModule}" PANGU_META_INPUTS)
             get_target_property(source "${ownerModule}" SOURCE_DIR)
+            get_target_property(imported "${ownerModule}" IMPORTED)
+            if(imported)
+                get_target_property(source "${ownerModule}" PANGU_SHARED_SOURCE_DIR)
+            endif()
             if(NOT inputs)
                 message(FATAL_ERROR "unregistered_input: owner has no registered headers '${ownerModule}'")
             endif()
@@ -424,6 +480,26 @@ function(_pangu_meta_finalize)
                             )
                             if(NOT visibility STREQUAL "public")
                                 message(FATAL_ERROR "unregistered_input: cannot consume private header '${path}'")
+                            endif()
+                            if(imported)
+                                string(
+                                    JSON hasTyped
+                                    GET "${inputs}"
+                                    ${j}
+                                    typed_access
+                                )
+                                string(
+                                    JSON hasDescription
+                                    GET "${inputs}"
+                                    ${j}
+                                    description
+                                )
+                                if((typed AND NOT hasTyped) OR (description AND NOT hasDescription))
+                                    message(
+                                        FATAL_ERROR
+                                        "Shared Editor producer must generate requested Meta data for '${path}'"
+                                    )
+                                endif()
                             endif()
                             if(typed)
                                 string(
@@ -487,13 +563,21 @@ function(_pangu_meta_finalize)
         if(hasCatalog AND binding)
             message(FATAL_ERROR "invalid_request: Catalog Host cannot also be a registered Module")
         endif()
-        _pangu_meta_generate_target("${target}" "${ownership}")
+        get_target_property(owner "${target}" PANGU_SOURCE_OWNER)
+        if(perTarget AND owner STREQUAL "engine")
+            _pangu_meta_generate_target("${target}" "${engineOwnership}")
+        else()
+            _pangu_meta_generate_target("${target}" "${ownership}")
+        endif()
     endforeach()
 endfunction()
 
 function(_pangu_meta_generate_target target ownership)
     get_target_property(owner "${target}" PANGU_SOURCE_OWNER)
-    pangu_owned_build_root(build "${owner}")
+    get_target_property(build "${target}" PANGU_LAYOUT_PROJECT_BUILD)
+    if(NOT build)
+        pangu_owned_build_root(build "${owner}")
+    endif()
     set(root "${build}/Generated/PanguMeta/${CMAKE_BUILD_TYPE}/${target}")
     get_target_property(inputs "${target}" PANGU_META_INPUTS)
     string(JSON count LENGTH "${inputs}")
@@ -729,7 +813,18 @@ function(_pangu_meta_generate_target target ownership)
     get_filename_component(engineSource "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/.." ABSOLUTE)
     foreach(key IN ITEMS engine_source engine_build project_source project_build)
         string(TOUPPER "${key}" propertyKey)
-        get_property(value GLOBAL PROPERTY "PANGU_LAYOUT_${propertyKey}")
+        get_target_property(value "${target}" "PANGU_LAYOUT_${propertyKey}")
+        if(NOT value)
+            if(perTarget AND owner STREQUAL "engine")
+                string(
+                    REPLACE "PROJECT_"
+                    "ENGINE_"
+                    propertyKey
+                    "${propertyKey}"
+                )
+            endif()
+            get_property(value GLOBAL PROPERTY "PANGU_LAYOUT_${propertyKey}")
+        endif()
         if(NOT value)
             if(key STREQUAL "engine_source")
                 set(value "${engineSource}")

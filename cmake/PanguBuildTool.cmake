@@ -44,7 +44,11 @@ function(pangu_prepare_build_tool outputVariable)
         message(FATAL_ERROR "PanguBuildTool host Clang compiler missing: ${hostCompiler}")
     endif()
 
-    set(binary "${CMAKE_BINARY_DIR}/BuildTools/PanguBuildTool")
+    if(ARGC GREATER 1)
+        set(binary "${ARGV1}/BuildTools/PanguBuildTool")
+    else()
+        set(binary "${CMAKE_BINARY_DIR}/BuildTools/PanguBuildTool")
+    endif()
     set(hostToolchainArgs)
     if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
         # 独立工具缓存由本函数拥有；清除旧 libstdc++ 初始化值，重用宿主原生策略。

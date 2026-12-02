@@ -1,0 +1,26 @@
+#include "@name@Module.h"
+
+#include "GameEntryFixture.h"
+
+#include <ModuleDescriptor.h>
+#include <Result.h>
+
+namespace pg::project::@name@
+{
+const module::ModuleDefinition* QueryModule() noexcept
+{
+    static constexpr module::ModuleDefinition kDefinition{
+        .Descriptor =
+            {
+                .Id = kModuleId,
+                .Version = {.Major = 1},
+                .Dependencies = pg::fixture::kGameDependencies,
+                .DisplayName = "@name@",
+                .BuildIdentity = {},
+            },
+        .RegisterModule = [](module::RegistrationContext& context) noexcept -> Status
+        { return pg::fixture::RegisterGame(context, "@label@"); },
+    };
+    return &kDefinition;
+}
+} // namespace pg::project::@name@

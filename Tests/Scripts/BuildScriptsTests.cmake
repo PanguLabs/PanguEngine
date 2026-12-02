@@ -265,9 +265,132 @@ _pangu_require_build_output("--fresh")
 _pangu_require_build_output("--parallel")
 if(CMAKE_HOST_WIN32)
     _pangu_require_build_output("'Target With Spaces'")
+    _pangu_require_build_output([=[Game\Monolithic\Debug\Native]=])
+    set(projectFlag -Project)
+    set(kindFlag -Kind)
 else()
     _pangu_require_build_output("Target\\ With\\ Spaces")
+    _pangu_require_build_output("Game/Monolithic/Debug/Native")
+    set(projectFlag --project)
+    set(kindFlag --kind)
 endif()
+_pangu_require_build_output("-DPANGU_TARGET_KIND=Game")
+_pangu_run_build_script(0 build ${dry} ${projectFlag} "game with spaces/Project.toml" ${kindFlag} Game ${targetFlag} MyGameDeployGame)
+_pangu_require_build_output("-Dkind=Game")
+_pangu_require_build_output("-Dtarget=MyGameDeployGame")
+_pangu_run_build_script(0 build ${dry} ${projectFlag} MyGame)
+_pangu_require_build_output("-Dkind=Editor")
+_pangu_require_build_output("-DlinkMode=Modular")
+file(
+    TO_NATIVE_PATH
+    "Game/Modular/Release/Native"
+    gameModularPath
+)
+file(
+    TO_NATIVE_PATH
+    "Game/Modular/Debug/Native"
+    gameModularDebugPath
+)
+_pangu_run_build_script(
+    0
+    build
+    ${dry}
+    ${kindFlag}
+    Game
+    ${targetFlag}
+    PanguGame
+)
+_pangu_require_build_output("-DPANGU_TARGET_KIND=Game")
+_pangu_require_build_output("-DPANGU_LINK_MODE=Modular")
+_pangu_require_build_output("${gameModularPath}")
+_pangu_require_build_output("--target PanguGame")
+_pangu_run_build_script(
+    0
+    configure
+    ${dry}
+    ${kindFlag}
+    Game
+    ${configFlag}
+    Debug
+)
+_pangu_require_build_output("${gameModularDebugPath}")
+_pangu_reject_build_output("--build")
+_pangu_run_build_script(
+    0
+    fast
+    ${dry}
+    ${kindFlag}
+    Game
+)
+_pangu_require_build_output("${gameModularPath}")
+_pangu_require_build_output("--target PanguTestsFast")
+_pangu_require_build_output("--test-dir")
+_pangu_run_build_script(
+    0
+    build
+    ${dry}
+    ${kindFlag}
+    Editor
+)
+_pangu_require_build_output("--build --preset ${platform}")
+_pangu_run_build_script(
+    2
+    build
+    ${dry}
+    ${kindFlag}
+    Editor
+    ${modeFlag}
+    Monolithic
+)
+_pangu_require_build_output("Kind Editor 仅支持 Modular")
+_pangu_run_build_script(
+    2
+    build
+    ${dry}
+    ${kindFlag}
+    Server
+)
+_pangu_run_build_script(2 build ${dry} ${projectFlag} MyGame ${kindFlag} Server)
+_pangu_run_build_script(
+    0
+    build
+    ${dry}
+    ${projectFlag}
+    MyGame
+    ${kindFlag}
+    Game
+    ${modeFlag}
+    Monolithic
+    ${targetFlag}
+    MyGameDeployGame
+)
+_pangu_require_build_output("-Dkind=Game")
+_pangu_require_build_output("-DlinkMode=Monolithic")
+_pangu_require_build_output("-Dtarget=MyGameDeployGame")
+_pangu_require_build_output("BuildDesktopProject.cmake")
+_pangu_run_build_script(
+    0
+    build
+    ${dry}
+    ${projectFlag}
+    MyGame
+    ${modeFlag}
+    Monolithic
+)
+_pangu_require_build_output("-Dkind=Game")
+_pangu_require_build_output("-DlinkMode=Monolithic")
+_pangu_run_build_script(
+    2
+    build
+    ${dry}
+    ${projectFlag}
+    MyGame
+    ${kindFlag}
+    Editor
+    ${modeFlag}
+    Monolithic
+)
+_pangu_require_build_output("Kind Editor 仅支持 Modular")
 
 if(CMAKE_HOST_WIN32 OR CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
     _pangu_run_build_script(
@@ -280,6 +403,26 @@ if(CMAKE_HOST_WIN32 OR CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
     _pangu_require_build_output("${mobile}-arm64")
     _pangu_require_build_output("-DPANGU_LINK_MODE=Monolithic")
     _pangu_require_build_output("-DBUILD_TESTING=OFF")
+    _pangu_run_build_script(
+        0
+        build
+        ${dry}
+        ${platformFlag}
+        ${mobile}
+        ${kindFlag}
+        Game
+    )
+    _pangu_require_build_output("${mobile}-arm64")
+    _pangu_run_build_script(
+        2
+        build
+        ${dry}
+        ${platformFlag}
+        ${mobile}
+        ${kindFlag}
+        Editor
+    )
+    _pangu_require_build_output("仅支持 Kind Game")
     _pangu_run_build_script(
         0
         mobile-link

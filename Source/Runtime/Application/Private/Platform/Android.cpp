@@ -1,7 +1,9 @@
 #include "../GraphicsApplication.h"
+#include "AndroidActivity.h"
 #include "AndroidJniThread.h"
 
 #include <Error.h>
+#include <GameEntry.h>
 #include <NativeSurface.h>
 #include <RendererSession.h>
 #include <RendererTypes.h>
@@ -17,6 +19,8 @@
 #include <expected>
 #include <format>
 #include <optional>
+#include <string>
+#include <utility>
 
 namespace pg::app::detail
 {
@@ -32,11 +36,11 @@ public:
     {
     }
 
-    [[nodiscard]] Status RunActivity() noexcept
+    [[nodiscard]] Status RunActivity(AndroidActivityEntry& entry) noexcept
     {
         App->userData = this;
         App->onAppCmd = DispatchCommand;
-        auto result = RunGraphicsApplication(*this);
+        auto result = entry(*App->activity, *this);
         if (App->destroyRequested == 0)
         {
             // 图形会话已关闭，Glue 仍需处理暂停和窗口撤销，才能进入 Activity 销毁。
@@ -92,7 +96,8 @@ public:
         return polled ? Status{} : std::unexpected(polled.error());
     }
 
-    [[nodiscard]] Status Run(renderer::RendererSession& session) noexcept override
+    [[nodiscard]] Status Run(renderer::RendererSession& session, GameEntry& entry,
+                             renderer::RendererOpenDesc desc) noexcept override
     {
         auto* const vm = App->activity->vm;
         const auto detachOnExit = AttachActivityThread(*vm);
@@ -100,7 +105,8 @@ public:
         {
             return std::unexpected(detachOnExit.error());
         }
-        const auto frames = RunGraphicsSession(session, *this, {.Activity = App->activity});
+        desc.Activity = App->activity;
+        const auto frames = RunGraphicsSession(session, *this, entry, std::move(desc));
         if (*detachOnExit)
         {
             vm->DetachCurrentThread();
@@ -205,15 +211,14 @@ private:
     std::optional<Error> WindowFailure;
 };
 } // namespace
-} // namespace pg::app::detail
 
-extern "C" void android_main(android_app* app)
+void RunAndroidActivity(android_app& app, AndroidActivityEntry& entry) noexcept
 {
-    pg::app::detail::AndroidApplication platform(*app);
-    const auto result = platform.RunActivity();
+    AndroidApplication platform(app);
+    const auto result = platform.RunActivity(entry);
     if (result)
     {
-        __android_log_write(ANDROID_LOG_INFO, pg::app::detail::kLogTag, "host-closed");
+        __android_log_write(ANDROID_LOG_INFO, kLogTag, "host-closed");
     }
     else
     {
@@ -222,6 +227,7 @@ extern "C" void android_main(android_app* app)
         {
             message += std::format(" native-source={:x} native-code={}", native->Source.Value, native->Value);
         }
-        __android_log_write(ANDROID_LOG_ERROR, pg::app::detail::kLogTag, message.c_str());
+        __android_log_write(ANDROID_LOG_ERROR, kLogTag, message.c_str());
     }
 }
+} // namespace pg::app::detail

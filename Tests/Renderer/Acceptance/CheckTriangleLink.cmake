@@ -19,9 +19,22 @@ execute_process(
     OUTPUT_VARIABLE symbols
     COMMAND_ERROR_IS_FATAL ANY
 )
-foreach(symbol IN ITEMS "pg::app::OnFrame" "pg::app::GraphicsContext::${method}" "RendererSession::${method}")
+if(NOT symbols MATCHES "pg::app::OnFrame[(]")
+    message(FATAL_ERROR "Missing fixture OnFrame in ${executable}")
+endif()
+set(graphicsConsumer "${executable}")
+if(PANGU_LINK_MODE STREQUAL Modular)
+    set(graphicsConsumer "${application}")
+    execute_process(
+        COMMAND
+            "${llvmNm}" --demangle "${graphicsConsumer}"
+        OUTPUT_VARIABLE symbols
+        COMMAND_ERROR_IS_FATAL ANY
+    )
+endif()
+foreach(symbol IN ITEMS "pg::app::GraphicsContext::${method}" "RendererSession::${method}")
     if(NOT symbols MATCHES "${symbol}[(]")
-        message(FATAL_ERROR "Missing ${symbol} in ${executable}")
+        message(FATAL_ERROR "Missing ${symbol} in ${graphicsConsumer}")
     endif()
 endforeach()
 if(linkFixture STREQUAL "IndexedMesh" OR linkFixture STREQUAL "MeshTransform")
@@ -41,7 +54,7 @@ endif()
 if(target STREQUAL "MeshTransform")
     foreach(owner IN ITEMS "GraphicsContext" "RendererSession")
         if(NOT symbols MATCHES "${owner}::PresentIndexedMesh[(][^)\n]*MeshTransform const&[)]")
-            message(FATAL_ERROR "Missing matrix overload for ${owner} in ${executable}")
+            message(FATAL_ERROR "Missing matrix overload for ${owner} in ${graphicsConsumer}")
         endif()
     endforeach()
 endif()

@@ -1,15 +1,16 @@
-﻿param(
+param(
     [Parameter(Mandatory)][string]$LogDirectory,
     [ValidateRange(1, 10)][int]$Runs = 3,
     [string]$AndroidSdk = $env:ANDROID_HOME,
     [string]$Serial,
+    [string]$ProjectPackage,
     [switch]$ClearFrame
 )
 
 $ErrorActionPreference = 'Stop'
 $adb = Join-Path $AndroidSdk 'platform-tools/adb.exe'
 $device = if ($Serial) { @('-s', $Serial) } else { @() }
-$package = 'com.pangulabs.nativeactivitycheck.gradle.agdk'
+$package = if ($ProjectPackage) { $ProjectPackage } else { 'com.pangulabs.nativeactivitycheck.gradle.agdk' }
 $activity = "$package/android.app.NativeActivity"
 $frameTag = if ($ClearFrame) { 'PanguFirstFrame' } else { 'PanguFirstTriangle' }
 . (Join-Path $PSScriptRoot 'SurfaceFlinger.ps1')
@@ -46,7 +47,11 @@ $results = @(for ($run = 1; $run -le $Runs; $run++) {
     Invoke-Device shell am start -W -n $activity | Out-Null
     $activityPid = (Invoke-Device shell pidof $package | Select-Object -First 1).Trim()
     if ($activityPid -notmatch '^\d+$') { throw 'Vulkan 测试进程启动失败。' }
-    Wait-VulkanLog "${frameTag}:\s+vulkan-present-requests=120$"
+    if ($ProjectPackage) {
+        Wait-VulkanLog 'PanguApplication:\s+window-ready generation=1$'
+    } else {
+        Wait-VulkanLog "${frameTag}:\s+vulkan-present-requests=120$"
+    }
     Start-Sleep -Milliseconds 1400
 
     $timestampLog = Join-Path $LogDirectory "swappy-$run-surfaceflinger.log"
@@ -66,12 +71,18 @@ $results = @(for ($run = 1; $run -le $Runs; $run++) {
     $median = $sorted[[int][Math]::Ceiling($sorted.Count / 2) - 1]
     $p95 = $sorted[[int][Math]::Ceiling($sorted.Count * 0.95) - 1]
 
-    Wait-VulkanLog "${frameTag}:\s+vulkan-finished "
-    Wait-VulkanLog 'PanguApplication:\s+host-closed$'
-    if (-not (Select-String -LiteralPath $runLog -Pattern 'PanguApplication:\s+activity-destroyed$' -Quiet)) {
-        throw "宿主关闭前未处理 Activity 销毁，见 $runLog"
+    if ($ProjectPackage) {
+        Invoke-Device shell am start -W -a android.intent.action.MAIN -c android.intent.category.HOME | Out-Null
+        Wait-VulkanLog 'PanguApplication:\s+window-retired generation=1$'
+        Invoke-Device shell am force-stop $package | Out-Null
+    } else {
+        Wait-VulkanLog "${frameTag}:\s+vulkan-finished "
+        Wait-VulkanLog 'PanguApplication:\s+host-closed$'
+        if (-not (Select-String -LiteralPath $runLog -Pattern 'PanguApplication:\s+activity-destroyed$' -Quiet)) {
+            throw "宿主关闭前未处理 Activity 销毁，见 $runLog"
+        }
+        Wait-VulkanLog '(?:am|wm)_on_destroy_called\s*:.*\bandroid\.app\.NativeActivity\b'
     }
-    Wait-VulkanLog '(?:am|wm)_on_destroy_called\s*:.*\bandroid\.app\.NativeActivity\b'
     if (-not (Select-String -LiteralPath $runLog -Pattern 'SwappyDisplayManager: Starting looper thread' -Quiet)) {
         throw "未验证到 Swappy 显示管理器启动，见 $runLog"
     }

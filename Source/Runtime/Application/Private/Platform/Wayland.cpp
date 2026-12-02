@@ -1,9 +1,15 @@
+#ifdef PG_PROJECT_GRAPHICS_HOST
 #include "../GraphicsApplication.h"
+#include <EngineHost.h>
+#else
+#include "../FixtureGraphics.h"
+#endif
 
 #include "NativeSurface.h"
 #include "WaylandConfiguration.h"
 
 #include <Error.h>
+#include <GameEntry.h>
 #include <Result.h>
 #include <libdecor.h>
 #include <wayland-client-core.h>
@@ -16,6 +22,7 @@
 #include <optional>
 #include <print>
 #include <string_view>
+#include <utility>
 
 namespace pg::app::detail
 {
@@ -35,14 +42,16 @@ struct WaylandDeleter
 class WaylandWindow final : public DesktopWindow
 {
 public:
-    [[nodiscard]] Status Run(renderer::RendererSession& session) noexcept override
+    [[nodiscard]] Status Run(renderer::RendererSession& session, GameEntry& entry,
+                             renderer::RendererOpenDesc desc) noexcept override
     {
         if (const auto created = Create(); !created)
         {
             return created;
         }
         const auto native = NativeWindow();
-        return RunGraphicsSession(session, *this, {.PresentationSurface = &native});
+        desc.PresentationSurface = &native;
+        return RunGraphicsSession(session, *this, entry, std::move(desc));
     }
 
     [[nodiscard]] Result<std::optional<Drawable>> Poll() noexcept override
@@ -194,8 +203,17 @@ private:
 } // namespace
 } // namespace pg::app::detail
 
+#ifdef PG_PROJECT_GRAPHICS_HOST
+pg::Status pg::app::detail::RunPlatformGame(const engine::EngineHost& host, GameEntry& entry,
+                                            renderer::RendererOpenDesc desc) noexcept
+{
+    WaylandWindow window;
+    return RunGameGraphics(host, window, entry, std::move(desc));
+}
+#else
 int main()
 {
     pg::app::detail::WaylandWindow window;
-    return pg::app::detail::GraphicsExitCode(pg::app::detail::RunGraphicsApplication(window));
+    return pg::app::detail::GraphicsExitCode(pg::app::detail::RunFixtureGraphics(window));
 }
+#endif

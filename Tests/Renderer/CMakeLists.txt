@@ -4,6 +4,9 @@ if(APPLE AND NOT IOS)
     _pangu_enable_apple_graphics_languages()
 endif()
 pangu_require_graphics_renderer()
+if(WIN32)
+    pangu_require_game_application()
+endif()
 
 include("${PROJECT_SOURCE_DIR}/cmake/PanguTestDependencies.cmake")
 pangu_require_googletest(RTTI ON)
@@ -31,19 +34,19 @@ set(rendererTestTargets PanguRendererTests)
 if(WIN32)
     add_executable(PanguRendererHostTests HostTests.cpp)
     list(APPEND rendererTestTargets PanguRendererHostTests)
-    target_sources(
-        PanguRendererTests
-        PRIVATE
-            GraphicsApplicationTests.cpp
-            "${PROJECT_SOURCE_DIR}/Source/Runtime/Application/Private/GraphicsApplication.cpp"
-    )
+    target_sources(PanguRendererTests PRIVATE GraphicsApplicationTests.cpp)
     target_include_directories(
         PanguRendererTests
         PRIVATE
             "${PROJECT_SOURCE_DIR}/Source/Runtime/Application/Private"
             "${PROJECT_SOURCE_DIR}/Source/Runtime/Application/Public"
     )
-    target_link_libraries(PanguRendererTests PRIVATE Pangu::EngineHost)
+    target_link_libraries(
+        PanguRendererTests
+        PRIVATE
+            Pangu::EngineHost
+            Pangu::Application
+    )
     target_link_libraries(
         PanguRendererHostTests
         PRIVATE
@@ -209,6 +212,42 @@ if(WIN32 OR LINUX OR (APPLE AND NOT IOS))
     endif()
     set(desktopFixtures Frame)
     if((WIN32 OR LINUX) AND PANGU_BUILD_TRIANGLE_SHADER_CHECK)
+        set(projectShaderTimeout 1200)
+        if(LINUX)
+            # 独立宿主图的冷构建及多个 Vulkan 像素用例沿用既有验收预算。
+            set(projectShaderTimeout 1800)
+        endif()
+        _pangu_prepare_source_test_root(shaderTestRoot "${PROJECT_SOURCE_DIR}" Renderer.ProjectShaders)
+        pangu_register_test(
+            NAME Renderer.ProjectShaders
+            COMMAND
+                "${CMAKE_COMMAND}"
+                "-DPANGU_ENGINE_SOURCE_DIR=${PROJECT_SOURCE_DIR}"
+                "-DPANGU_TEST_ROOT=${shaderTestRoot}"
+                "-DPANGU_META_HOST_BUILD_ROOT=${CMAKE_BINARY_DIR}/Tests"
+                "-DPANGU_ENGINE_ALLOW_LOCAL_OVERRIDE=${PANGU_ENGINE_ALLOW_LOCAL_OVERRIDE}"
+                -P
+                "${CMAKE_CURRENT_SOURCE_DIR}/Acceptance/ProjectShaders.cmake"
+            BOUNDARY system
+            AREA renderer
+            TIER full
+            TYPES
+                contract
+                regression
+            REQUIRES
+                subprocess
+                nested-build
+                gpu
+                window
+            PROCESSORS "${PANGU_TEST_BUILD_JOBS}"
+            TIMEOUT "${projectShaderTimeout}"
+        )
+        set_tests_properties(
+            Renderer.ProjectShaders
+            PROPERTIES
+                RESOURCE_LOCK
+                    "PanguMetaHostBuild;RendererDesktop"
+        )
         pangu_register_test(
             NAME Renderer.MeshTransformShaders
             COMMAND
@@ -227,18 +266,11 @@ if(WIN32 OR LINUX OR (APPLE AND NOT IOS))
                 nested-build
             PROCESSORS "${PANGU_TEST_BUILD_JOBS}"
         )
-        list(
-            APPEND desktopFixtures
-            Triangle
-            IndexedMesh
-            MeshTransform
-        )
+        # 单宿主项目验收覆盖两种索引场景；独立三角形夹具另验最小着色器部署。
+        list(APPEND desktopFixtures Triangle)
     endif()
     foreach(fixture IN LISTS desktopFixtures)
         set(projectTarget "First${fixture}")
-        if(fixture STREQUAL "IndexedMesh" OR fixture STREQUAL "MeshTransform")
-            set(projectTarget "${fixture}")
-        endif()
         pangu_register_test(
             NAME "Renderer.Desktop${fixture}"
             COMMAND

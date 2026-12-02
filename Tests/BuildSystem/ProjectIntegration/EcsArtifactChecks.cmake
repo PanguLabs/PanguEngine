@@ -43,6 +43,10 @@ function(_pangu_inspect_native_dependencies path)
         _pangu_run_project_command(
             PASS
             ""
+            "${CMAKE_COMMAND}"
+            -E
+            env
+            LC_ALL=C
             readelf
             --dynamic
             --wide

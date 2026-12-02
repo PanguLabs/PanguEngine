@@ -64,3 +64,9 @@ CXX=/opt/local/bin/clang++-mp-23
 - 需统一 Apple 平台的 Target Triple、Sysroot、Framework 搜索路径、ABI Fingerprint 和运行时支持情况，并测试正式 CMake Toolchain。
 
 **macOS/iOS 默认使用 MacPorts Clang23**，AppleClang 留作兼容性对照。用户目录中的 iPhoneOS18.2 SDK 是本次验证环境，SDK 版本及安装路径不因此成为永久构建要求；这不是完整 iOS 发布链路通过的声明。
+
+## 项目 Game 的设备链接
+
+iOS 原生 Game 图构建公共目标及各项目的独立 App。项目 App 使用 UIKit 入口与 CAMetalLayer，Monolithic 使用链接的静态 Catalog，Modular 按已链接业务 dylib 的实际位置加载模块。交叉链接可用 `nm -u` 检查 `_UIApplicationMain`，用 `otool -L` 检查 UIKit、QuartzCore、Metal 和 Modular 业务库，用 `otool -l` 检查设备平台与最低版本。签名、安装、着色器字节码与设备呈现分别验收。
+
+42b2eeb 的 ios-arm64 正式验收覆盖 Monolithic 与 Modular 的 PanguGame 和三个内部项目，设备 Mach-O 均报告平台 2、最低 iOS 18.0 和 SDK 18.2。两种模式均通过 CrossCompileTests 最终链接检查。[项目交付验收](../../docs/superpowers/plans/2026-11-29-pangu-project.md#正式矩阵)

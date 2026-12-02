@@ -92,6 +92,15 @@ std::expected<Layout, std::string> Resolve(const Request& request)
         return std::unexpected("Build layout requires a valid single configuration");
     }
     Request roots = request;
+    if (roots.Kind.empty())
+    {
+        roots.Kind = roots.Mobile || roots.Mode == "Monolithic" ? "Game" : "Editor";
+    }
+    if ((roots.Kind != "Game" && roots.Kind != "Editor") ||
+        (roots.Kind == "Editor" && (roots.Mobile || roots.Mode == "Monolithic")))
+    {
+        return std::unexpected("Unsupported Pangu target: " + roots.Kind + " / " + roots.Mode);
+    }
     const std::array paths{&roots.EngineSource, &roots.EngineBuild, &roots.ProjectSource, &roots.ProjectBuild};
     for (auto* path : paths)
     {
@@ -146,8 +155,8 @@ std::string ToJson(const Layout& layout)
     return R"({"version":1,"engine_source":)" + path(roots.EngineSource) + R"(,"engine_build":)" +
            path(roots.EngineBuild) + R"(,"project_source":)" + path(roots.ProjectSource) + R"(,"project_build":)" +
            path(roots.ProjectBuild) + R"(,"mode":)" + Quote(roots.Mode) + R"(,"config":)" + Quote(roots.Config) +
-           R"(,"current_project":)" + path(layout.CurrentProject) + R"(,"current_context":)" +
-           path(layout.CurrentContext) + "}";
+           R"(,"kind":)" + Quote(roots.Kind) + R"(,"current_project":)" + path(layout.CurrentProject) +
+           R"(,"current_context":)" + path(layout.CurrentContext) + "}";
 }
 
 std::expected<void, std::string> WriteState(const Layout& layout)

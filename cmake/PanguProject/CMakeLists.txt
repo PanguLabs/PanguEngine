@@ -1,0 +1,200 @@
+cmake_minimum_required(VERSION 4.0)
+include("${CMAKE_CURRENT_LIST_DIR}/../PanguPlatform.cmake")
+
+set(projectTarget "${PANGU_PROJECT_NAME}For${PANGU_TARGET_KIND}")
+add_custom_target("${projectTarget}")
+add_dependencies("${projectTarget}" PanguProjectHost)
+add_dependencies("Pangu${PANGU_TARGET_KIND}" "${projectTarget}")
+set(modules "${game}")
+if(PANGU_TARGET_KIND STREQUAL Editor AND NOT editor STREQUAL "")
+    list(APPEND modules "${editor}")
+endif()
+pangu_module_library_type(moduleType)
+foreach(module IN LISTS modules)
+    set(target "${PANGU_PROJECT_NAME}_${module}")
+    if(NOT PANGU_PROJECT_NAME MATCHES "^[A-Za-z][A-Za-z0-9]*$" OR module MATCHES "_")
+        # 编码分支含至少两个分隔符，与常用项目的单分隔符目标互斥。
+        string(HEX "${PANGU_PROJECT_NAME}" projectHex)
+        set(target "PanguProject_${projectHex}_${module}")
+    endif()
+    set(source "${PANGU_PROJECT_OWNER_SOURCE}/Source/${module}")
+    file(GLOB_RECURSE sources CONFIGURE_DEPENDS "${source}/*.cpp")
+    add_library(
+        "${target}"
+        ${moduleType}
+        ${sources}
+    )
+    pangu_configure_module("${target}")
+    target_include_directories("${target}" PUBLIC "${source}")
+    target_link_libraries("${target}" PUBLIC Pangu::Foundation)
+    if(module STREQUAL game)
+        set(gameTarget "${target}")
+        if(TARGET Pangu::Application)
+            target_link_libraries("${target}" PUBLIC Pangu::Application)
+        endif()
+    endif()
+    if(WIN32 AND moduleType STREQUAL STATIC)
+        # 新归档路径也让旧构建树自动重建曾被可执行文件导入库覆盖的业务静态库。
+        set_target_properties(
+            "${target}"
+            PROPERTIES
+                ARCHIVE_OUTPUT_DIRECTORY
+                    "${PANGU_PROJECT_OWNER_BUILD}/Lib/Modules"
+        )
+    endif()
+    set(output "${module}")
+    if(moduleType STREQUAL SHARED)
+        set(output "Pangu${PANGU_TARGET_KIND}-${module}")
+    endif()
+    set_target_properties(
+        "${target}"
+        PROPERTIES
+            OUTPUT_NAME
+                "${output}"
+    )
+    pangu_export_module_query(
+        TARGET "${target}"
+        ID "pg::project::${module}::kModuleId"
+        ID_HEADER "${module}Module.h"
+        QUERY "pg::project::${module}::QueryModule"
+        HEADER "${module}Module.h"
+    )
+    add_dependencies("${projectTarget}" "${target}")
+    list(APPEND projectModules "${target}")
+endforeach()
+_pangu_select_project_plugins(
+    "${arg_ENGINE_ROOT}"
+    "${PANGU_PROJECT_OWNER_SOURCE}"
+    "${PANGU_PROJECT_NAME}"
+    "${PANGU_TARGET_KIND}"
+    "${requests}"
+)
+pangu_resolve_project_plugins(OUT selected PROJECT "${PANGU_PROJECT_NAME}" KIND "${PANGU_TARGET_KIND}")
+foreach(target IN LISTS selected)
+    add_dependencies("${projectTarget}" "${target}")
+endforeach()
+set(projectShaderRoot "${PANGU_PROJECT_OWNER_BUILD}/CompiledShaders")
+file(GLOB projectShaderInputs CONFIGURE_DEPENDS "${PANGU_PROJECT_OWNER_SOURCE}/Shaders/FSL/*")
+if(PANGU_TARGET_KIND STREQUAL Game)
+    include("${CMAKE_CURRENT_LIST_DIR}/../PanguTriangleShaders.cmake")
+    if(PANGU_LINK_MODE STREQUAL Monolithic)
+        set(projectShaderRoot "${PANGU_PROJECT_OWNER_BUILD}/Bin/CompiledShaders")
+    endif()
+    if(projectShaderInputs)
+        set(projectShaderOptions)
+        if(EXISTS "${PANGU_PROJECT_OWNER_SOURCE}/Shaders/FSL/mesh-transform.list")
+            list(APPEND projectShaderOptions MESH_TRANSFORM_SHADERS)
+        endif()
+        pangu_add_triangle_shaders(
+            TARGET "${projectTarget}_Shaders"
+            BUILD_ROOT "${PANGU_PROJECT_OWNER_BUILD}"
+            PROJECT_SOURCE "${PANGU_PROJECT_OWNER_SOURCE}/Shaders/FSL"
+            ${projectShaderOptions}
+        )
+    endif()
+    pangu_stage_project_shaders("${projectTarget}" "${projectShaderRoot}")
+endif()
+if(ANDROID OR IOS)
+    set(mobileIncludes "")
+    set(mobileCandidates "")
+    foreach(module IN LISTS projectModules selected)
+        get_target_property(binding "${module}" PANGU_META_MODULE_BINDING)
+        string(JSON symbol GET "${binding}" id_symbol)
+        string(JSON header GET "${binding}" identity_header)
+        string(APPEND mobileIncludes "#include <${header}>\n")
+        if(PANGU_LINK_MODE STREQUAL Modular)
+            set(pathArgument "\"$<TARGET_FILE_NAME:${module}>\"")
+            if(IOS)
+                string(JSON pathArgument GET "${binding}" query_symbol)
+                string(JSON queryHeader GET "${binding}" query_header)
+                if(NOT queryHeader STREQUAL header)
+                    string(APPEND mobileIncludes "#include <${queryHeader}>\n")
+                endif()
+            endif()
+            string(
+                APPEND mobileCandidates
+                "modules.emplace_back(module::SharedModuleCandidate{.ExpectedId = ${symbol}, .Path = modulePath(${pathArgument})});\n"
+            )
+        endif()
+    endforeach()
+    set(mobileShaderFiles)
+    if(TARGET "${projectTarget}_Shaders")
+        get_property(mobileShaderFiles TARGET "${projectTarget}_Shaders" PROPERTY PANGU_SHADER_FILES)
+    endif()
+    list(TRANSFORM mobileShaderFiles PREPEND "\"")
+    list(TRANSFORM mobileShaderFiles APPEND "\"")
+    list(JOIN mobileShaderFiles "," mobileShaders)
+    configure_file("${CMAKE_CURRENT_LIST_DIR}/MobileGameConfig.h.in" MobileGameConfig.in.h @ONLY)
+    file(
+        GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/MobileGameConfig.h"
+        INPUT "${CMAKE_CURRENT_BINARY_DIR}/MobileGameConfig.in.h"
+    )
+    set(mobileConfigDir "${CMAKE_CURRENT_BINARY_DIR}")
+endif()
+if(ANDROID)
+    set(hostTarget "${PANGU_PROJECT_NAME}GameHost")
+    if(PANGU_ANDROID_PROJECT)
+        file(REAL_PATH "${PANGU_ANDROID_PROJECT}" packageProject)
+        file(REAL_PATH "${PANGU_PROJECT_OWNER_SOURCE}" projectDirectory)
+        if(packageProject STREQUAL projectDirectory)
+            set(hostTarget PanguPackagedGame)
+        endif()
+    endif()
+    add_library("${hostTarget}" SHARED "${CMAKE_CURRENT_LIST_DIR}/../../Source/Runtime/ProjectHost/AndroidGame.cpp")
+    target_include_directories("${hostTarget}" PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+    target_link_libraries(
+        "${hostTarget}"
+        PRIVATE
+            PanguBuildOptions
+            Pangu::EngineHost
+            ${projectModules}
+            ${selected}
+    )
+    _pangu_attach_graphics_platform("${hostTarget}" ON OFF)
+    if(PANGU_LINK_MODE STREQUAL Monolithic)
+        pangu_meta_host_catalog(
+            TARGET "${hostTarget}"
+            MODULES
+                ${projectModules}
+                ${selected}
+        )
+        target_compile_definitions("${hostTarget}" PRIVATE PG_PROJECT_STATIC_CATALOG)
+    endif()
+    add_dependencies("${hostTarget}" "${projectTarget}_StageShaders")
+    add_dependencies("${projectTarget}" "${hostTarget}")
+    if(hostTarget STREQUAL PanguPackagedGame)
+        file(GENERATE OUTPUT "${PANGU_ANDROID_ASSET_ROOT}/ShaderRoot.txt" CONTENT "${projectShaderRoot}")
+    endif()
+endif()
+if(PANGU_LINK_MODE STREQUAL Modular)
+    include("${CMAKE_CURRENT_LIST_DIR}/../PanguProjectRun.cmake")
+    pangu_project_run_manifest(
+        "${projectTarget}"
+        ${projectModules}
+        ${selected}
+    )
+endif()
+if(IOS OR (projectGraphicsHost AND PANGU_LINK_MODE STREQUAL Monolithic))
+    set(hostTarget "${PANGU_PROJECT_NAME}GameHost")
+    pangu_add_linked_project_host("${hostTarget}" "${gameTarget}" "${game}" ${selected})
+    add_dependencies("${projectTarget}" "${hostTarget}")
+endif()
+if(projectGraphicsHost AND PANGU_TARGET_KIND STREQUAL Game)
+    if(PANGU_LINK_MODE STREQUAL Modular)
+        set(hostTarget PanguProjectHost)
+    else()
+        include("${CMAKE_CURRENT_LIST_DIR}/../PanguProjectRun.cmake")
+        pangu_project_run_manifest(
+            "${projectTarget}"
+            ${projectModules}
+            ${selected}
+        )
+    endif()
+    pangu_deploy_project_game(
+        "${projectTarget}"
+        "${hostTarget}"
+        ${projectModules}
+        ${selected}
+    )
+endif()
+include("${PANGU_PROJECT_OWNER_SOURCE}/cmake/PanguProject/Project.cmake" OPTIONAL)

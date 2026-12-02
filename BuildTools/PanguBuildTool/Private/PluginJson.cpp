@@ -8,11 +8,9 @@
 
 namespace pg::build::plugin
 {
-namespace
-{
 void AppendQuoted(std::string& output, std::string_view text)
 {
-    constexpr char kDigits[] = "0123456789abcdef";
+    constexpr std::string_view kDigits = "0123456789abcdef";
     output += '"';
     for (const unsigned char value : text)
     {
@@ -43,8 +41,8 @@ void AppendQuoted(std::string& output, std::string_view text)
             if (value < 0x20)
             {
                 output += "\\u00";
-                output += kDigits[value >> 4];
-                output += kDigits[value & 0x0f];
+                output += kDigits.at(value / 16U);
+                output += kDigits.at(value % 16U);
             }
             else
             {
@@ -54,7 +52,6 @@ void AppendQuoted(std::string& output, std::string_view text)
     }
     output += '"';
 }
-} // namespace
 
 std::string PluginsToJson(const std::vector<PluginEntry>& plugins)
 {

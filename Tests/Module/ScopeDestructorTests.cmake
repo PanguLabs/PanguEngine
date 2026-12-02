@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 4.0)
 string(RANDOM LENGTH 16 ALPHABET 0123456789abcdef runId)
+if(NOT DEFINED PANGU_TEST_ROOT)
+    set(PANGU_TEST_ROOT "${CMAKE_CURRENT_BINARY_DIR}")
+endif()
 set(marker "${PANGU_TEST_ROOT}/scope-destructor-${runId}.txt")
 execute_process(
     COMMAND

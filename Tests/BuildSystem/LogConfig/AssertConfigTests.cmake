@@ -38,6 +38,7 @@ foreach(config IN ITEMS Release Debug)
             "-DPANGU_SOURCE_ROOT=${PANGU_SOURCE_ROOT}"
             "-DPANGU_ENGINE_BUILD_ROOT=${root}/EngineArtifacts"
             "-DPANGU_META_HOST_BUILD_ROOT=${PANGU_META_HOST_BUILD_ROOT}"
+            "-DPANGU_META_TOOL_SOURCE_DIR=${PANGU_META_TOOL_SOURCE_DIR}"
             "-DCMAKE_BUILD_TYPE=${config}"
             "-DPANGU_ENABLE_ASSERTS=${asserts}"
             -DPANGU_LOG_COMPILED_MIN_LEVEL=3

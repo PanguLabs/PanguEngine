@@ -4,6 +4,14 @@
 
 接入前先查阅固定版本的 The Forge Samples，核对相关功能的接口用法、资源生命周期和平台处理。接入沿用 The Forge 已有机制，PanguEngine 只添加必要的适配。[The Forge Samples](../../Source/ThirdParty/TheForge/Repo/Examples_3)
 
+## 项目场景和着色器
+
+桌面 Game 宿主通过 `--project <Project.toml>` 选择 Modular 项目，通过 `--scene clear|triangle|indexed-mesh|mesh-transform` 选择 OriginGame 场景。省略场景名时，OriginGame 使用逐帧移动的索引四边形。场景共享同一业务模块和游戏入口。
+
+Project 的 `Shaders/FSL/` 提供所选片元、顶点源码或列表，缺省输入取自 Engine 的 `Shaders/FSL/`。项目的 `mesh-transform.list` 选择矩阵变换着色器。构建将有效输入编译到该项目的 `CompiledShaders/<Forge平台>/`，开发态 Modular 清单 `Project.run.json` 的 `shaderRoot` 指向该集合，`shaders` 列出平台相对路径。单体桌面 Game 从本程序旁的集合读取。Apple 宿主缺少目标 SDK 的 Metal 编译器时，可独立构建原生目标；显式构建项目的着色器目标会报告缺失工具。iOS 包内布局留待移动模板确定。
+
+Application 打开渲染设备时传入所选集合，设备重开时继续传入同一路径。缺少绘制要求的字节码时，诊断给出项目名、平台与相对文件路径。同一项目缩减编译集合时，部署按路径与内容哈希清退未改写的旧产物。用户修改的文件保留，项目绘制只读取所选集合登记的成员。共享宿主旁的 `gpu.cfg`、`gpu.data` 继续按原有位置加载。独立渲染夹具沿用程序旁的着色器布局。[Project 设计规格](../../docs/superpowers/specs/2026-11-28-pangu-project-design.md)
+
 ## 首个三角形
 
 公开的 `GraphicsContext::PresentTriangle` 在同一帧清除颜色附件、使用 Project 提供的三个顶点绘制并请求呈现。顶点使用 X 向右、Y 向上的裁剪空间和线性 RGBA。借用持续到调用返回。位置或颜色包含 NaN 或无穷大时在取图前返回可恢复错误。`Present(LinearColor)` 继续提供清屏入口。图形接口尚未冻结。[设计规格](../../docs/superpowers/specs/2026-11-25-renderer-first-triangle-design.md)

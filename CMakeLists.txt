@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 4.0)
 
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     set(engineStandalone ON)
+    include(cmake/PanguBuildLayout.cmake)
     include(cmake/ValidateBuildEnvironment.cmake)
     project(
         PanguEngine
@@ -9,6 +10,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
             C
             CXX
     )
+    pangu_check_engine_graph()
 else()
     set(engineStandalone OFF)
     project(PanguEngine LANGUAGES CXX)
@@ -23,6 +25,33 @@ include(cmake/Platform/Common/BuildOptions.cmake)
 include(cmake/PanguPlatform.cmake)
 include(cmake/PanguLinkMode.cmake)
 pangu_initialize_link_mode()
+string(TOUPPER "${PANGU_TARGET_KIND}" sharedKind)
+if(
+    PANGU_EXPORT_SHARED_${sharedKind}
+    AND engineStandalone
+    AND (
+        WIN32
+        OR LINUX
+        OR (
+            APPLE
+            AND NOT IOS
+        )
+    )
+    AND PANGU_TARGET_KIND
+        MATCHES
+        "^(Game|Editor)$"
+    AND PANGU_LINK_MODE
+        STREQUAL
+        "Modular"
+    AND PANGU_CONFIGURED_ENGINE_GRAPH
+        STREQUAL
+        "Native"
+    AND NOT CMAKE_CROSSCOMPILING
+)
+    include(cmake/PanguSharedHost.cmake)
+    pangu_check_shared_host_environment()
+    set(exportSharedHost ON)
+endif()
 include(cmake/PanguBuildLayout.cmake)
 pangu_initialize_build_layout()
 include(cmake/PanguRuntimeDeployment.cmake)
@@ -63,6 +92,7 @@ foreach(
     IN
     ITEMS
         Source/ThirdParty/NlohmannJson
+        Source/ThirdParty/TomlPlusPlus
         Source/ThirdParty/Fmt
         Source/ThirdParty/Spdlog
         Source/ThirdParty/Flecs
@@ -99,11 +129,42 @@ if(engineStandalone)
     set(PANGU_ENGINE_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
     include(cmake/PanguPlugins.cmake)
     set(PANGU_ENABLED_PLUGINS "" CACHE STRING "Enabled source Plugin IDs")
-    pangu_add_enabled_plugins(ENGINE_ROOT "${PANGU_ENGINE_SOURCE_DIR}" ENABLED ${PANGU_ENABLED_PLUGINS})
+    set(enginePlugins ${PANGU_ENABLED_PLUGINS})
+    if(exportSharedHost)
+        foreach(id IN LISTS PANGU_SHARED_${sharedKind}_PLUGINS)
+            if(NOT id IN_LIST enginePlugins)
+                list(APPEND enginePlugins "${id}")
+            endif()
+        endforeach()
+    endif()
+    pangu_add_enabled_plugins(ENGINE_ROOT "${PANGU_ENGINE_SOURCE_DIR}" ENABLED ${enginePlugins})
+    include(cmake/PanguProjects.cmake)
+    if((ANDROID OR IOS) AND PANGU_EXTERNAL_PROJECT)
+        if(NOT PANGU_LINK_MODE STREQUAL "Modular")
+            message(FATAL_ERROR "External mobile Engine graphs require Modular. Configure the project root for Monolithic.")
+        endif()
+        include(cmake/PanguEngineRevision.cmake)
+        pangu_validate_project_lock("${PANGU_ENGINE_SOURCE_DIR}" "${PANGU_EXTERNAL_PROJECT}")
+        pangu_add_projects(
+            ENGINE_ROOT
+            "${PANGU_ENGINE_SOURCE_DIR}"
+            PROJECT
+            "${PANGU_EXTERNAL_PROJECT}"
+        )
+    else()
+        pangu_add_projects(
+            ENGINE_ROOT
+            "${PANGU_ENGINE_SOURCE_DIR}"
+        )
+    endif()
 endif()
 
 if(BUILD_TESTING AND PANGU_BUILD_ENGINE_TESTS)
     pangu_add_owned_subdirectory(SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Tests" OWNER engine RELATIVE_BINARY_DIR Tests)
+endif()
+
+if(exportSharedHost)
+    cmake_language(DEFER CALL pangu_export_shared_host)
 endif()
 
 if(PANGU_BUILD_BENCHMARKS AND NOT CMAKE_CROSSCOMPILING)

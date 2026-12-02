@@ -1,5 +1,74 @@
 cmake_minimum_required(VERSION 4.0)
 
+# 从独立工作目录运行已构建的项目宿主；每次观察使用独立的控制文件。
+function(
+    _pangu_observe_project_scene
+    host
+    project
+    target
+    scene
+    cwd
+    color
+)
+    file(MAKE_DIRECTORY "${cwd}")
+    if(CMAKE_HOST_WIN32)
+        set(observer
+            powershell.exe
+            -NoLogo
+            -NoProfile
+            -NonInteractive
+            -ExecutionPolicy
+            Bypass
+            -File
+            "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/ObserveWin32.ps1"
+            -Executable
+            "${host}"
+            -Project
+            "${project}/Project.toml"
+            -WorkingDirectory
+            "${cwd}"
+            -LinkMode
+            Modular
+            -Target
+            "${target}"
+        )
+        set(sceneOption -Scene)
+        set(colorOption -ShaderColor)
+    elseif(CMAKE_HOST_LINUX)
+        set(observer
+            python3
+            "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/ObserveWayland.py"
+            "${host}"
+            "${target}"
+            --project
+            "${project}/Project.toml"
+        )
+        set(sceneOption --scene)
+        set(colorOption --shader-color)
+    else()
+        message(FATAL_ERROR "Scene pixel sampling requires Win32 or Wayland")
+    endif()
+    if(NOT scene STREQUAL "default")
+        list(
+            APPEND observer
+            "${sceneOption}"
+            "${scene}"
+        )
+    endif()
+    if(color)
+        list(
+            APPEND observer
+            "${colorOption}"
+            "${color}"
+        )
+    endif()
+    execute_process(COMMAND ${observer} WORKING_DIRECTORY "${cwd}" COMMAND_ERROR_IS_FATAL ANY TIMEOUT 90)
+endfunction()
+
+if(NOT CMAKE_SCRIPT_MODE_FILE STREQUAL CMAKE_CURRENT_LIST_FILE)
+    return()
+endif()
+
 include("${CMAKE_CURRENT_LIST_DIR}/BuildProject.cmake")
 set(target FirstFrame)
 if(DEFINED PANGU_RENDERER_TEST_TARGET)

@@ -1,10 +1,26 @@
 cmake_minimum_required(VERSION 4.0)
 include("${CMAKE_CURRENT_LIST_DIR}/TestInfrastructureHelpers.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/../NativeEngineFixture.cmake")
+if(CMAKE_HOST_WIN32)
+    string(SHA256 key "${PANGU_TEST_ROOT}")
+    string(SUBSTRING "${key}" 0 16 key)
+    set(PANGU_TEST_ROOT "${PANGU_ENGINE_ROOT}/Build/Windows/Tests/BI/${key}")
+endif()
+set(engineFixture "${PANGU_TEST_ROOT}/Engine")
+_pangu_prepare_native_engine_fixture(
+    "${PANGU_ENGINE_ROOT}"
+    "${engineFixture}"
+    nativeToolArgs
+    Tests
+    Shaders
+    Templates
+)
 _pangu_configure_test_infrastructure_fixture(
-    NAME benchmark-only
-    SOURCE "${PANGU_ENGINE_ROOT}"
+    NAME benchmark-graph
+    SOURCE "${engineFixture}"
     EXPECT pass
     ARGS
+        ${nativeToolArgs}
         -DBUILD_TESTING=OFF
         -DPANGU_BUILD_ENGINE_TESTS=OFF
         -DPANGU_BUILD_BENCHMARKS=ON
@@ -92,10 +108,11 @@ if(
     message(FATAL_ERROR "Invalid benchmark output")
 endif()
 _pangu_configure_test_infrastructure_fixture(
-    NAME benchmark-only
-    SOURCE "${PANGU_ENGINE_ROOT}"
+    NAME benchmark-graph
+    SOURCE "${engineFixture}"
     EXPECT pass
     ARGS
+        ${nativeToolArgs}
         -DBUILD_TESTING=ON
         -DPANGU_BUILD_ENGINE_TESTS=ON
         -DPANGU_BUILD_BENCHMARKS=OFF
@@ -128,10 +145,11 @@ if(
     message(FATAL_ERROR "Engine tests must include MinimalHost targets and smoke without a separate sample option")
 endif()
 _pangu_configure_test_infrastructure_fixture(
-    NAME benchmark-only
-    SOURCE "${PANGU_ENGINE_ROOT}"
+    NAME benchmark-graph
+    SOURCE "${engineFixture}"
     EXPECT pass
     ARGS
+        ${nativeToolArgs}
         -DBUILD_TESTING=ON
         -DPANGU_BUILD_ENGINE_TESTS=ON
         -DPANGU_BUILD_BENCHMARKS=ON
@@ -142,10 +160,11 @@ if(NOT combinedCount EQUAL correctnessCount)
     message(FATAL_ERROR "Enabling benchmarks changed correctness test count")
 endif()
 _pangu_configure_test_infrastructure_fixture(
-    NAME benchmark-only
-    SOURCE "${PANGU_ENGINE_ROOT}"
+    NAME benchmark-graph
+    SOURCE "${engineFixture}"
     EXPECT pass
     ARGS
+        ${nativeToolArgs}
         -DBUILD_TESTING=OFF
         -DPANGU_BUILD_ENGINE_TESTS=OFF
         -DPANGU_BUILD_BENCHMARKS=ON
@@ -178,10 +197,11 @@ if(NOT disabledCount EQUAL 0)
     message(FATAL_ERROR "Switching to benchmark-only retained ${disabledCount} tests")
 endif()
 _pangu_configure_test_infrastructure_fixture(
-    NAME benchmark-only
-    SOURCE "${PANGU_ENGINE_ROOT}"
+    NAME benchmark-graph
+    SOURCE "${engineFixture}"
     EXPECT pass
     ARGS
+        ${nativeToolArgs}
         -DBUILD_TESTING=ON
         -DPANGU_BUILD_ENGINE_TESTS=ON
         -DPANGU_BUILD_BENCHMARKS=OFF
@@ -192,10 +212,11 @@ if(NOT restoredCount EQUAL correctnessCount OR restoredCount EQUAL 0)
     message(FATAL_ERROR "Restoring testing did not restore registrations")
 endif()
 _pangu_configure_test_infrastructure_fixture(
-    NAME benchmark-only
-    SOURCE "${PANGU_ENGINE_ROOT}"
+    NAME benchmark-graph
+    SOURCE "${engineFixture}"
     EXPECT pass
     ARGS
+        ${nativeToolArgs}
         -DBUILD_TESTING=OFF
         -DPANGU_BUILD_ENGINE_TESTS=OFF
         -DPANGU_BUILD_BENCHMARKS=OFF

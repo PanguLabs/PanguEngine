@@ -8,7 +8,7 @@
       "name": "windows",
       "displayName": "Windows Clang 23 / Ninja",
       "inherits": "pangu-ninja",
-      "binaryDir": "${sourceDir}/Build/Windows",
+      "binaryDir": "${sourceDir}/Build/Windows/Editor/Modular/Release/Native",
       "condition": {
         "type": "equals",
         "lhs": "${hostSystemName}",
@@ -19,7 +19,26 @@
         "PANGU_TEST_BUILD_JOBS": "4",
         "CMAKE_C_COMPILER": "$env{LLVM_ROOT}/bin/clang.exe",
         "CMAKE_CXX_COMPILER": "$env{LLVM_ROOT}/bin/clang++.exe",
-        "CMAKE_CXX_COMPILER_CLANG_SCAN_DEPS": "$env{LLVM_ROOT}/bin/clang-scan-deps.exe"
+        "CMAKE_CXX_COMPILER_CLANG_SCAN_DEPS": "$env{LLVM_ROOT}/bin/clang-scan-deps.exe",
+        "PANGU_TARGET_KIND": "Editor"
+      }
+    },
+    {
+      "name": "windows-game-monolithic",
+      "inherits": "windows",
+      "binaryDir": "${sourceDir}/Build/Windows/Game/Monolithic/Release/Native",
+      "cacheVariables": {
+        "PANGU_TARGET_KIND": "Game",
+        "PANGU_LINK_MODE": "Monolithic"
+      }
+    },
+    {
+      "name": "windows-game-modular",
+      "inherits": "windows",
+      "binaryDir": "${sourceDir}/Build/Windows/Game/Modular/Release/Native",
+      "cacheVariables": {
+        "PANGU_TARGET_KIND": "Game",
+        "PANGU_LINK_MODE": "Modular"
       }
     }
   ],
@@ -51,6 +70,14 @@
         "PanguTestsFull"
       ],
       "jobs": 1
+    },
+    {
+      "name": "windows-game-monolithic",
+      "configurePreset": "windows-game-monolithic"
+    },
+    {
+      "name": "windows-game-modular",
+      "configurePreset": "windows-game-modular"
     }
   ],
   "testPresets": [
@@ -107,6 +134,16 @@
         "jobs": 8,
         "noTestsAction": "error"
       }
+    },
+    {
+      "name": "windows-game-monolithic",
+      "inherits": "windows",
+      "configurePreset": "windows-game-monolithic"
+    },
+    {
+      "name": "windows-game-modular",
+      "inherits": "windows",
+      "configurePreset": "windows-game-modular"
     }
   ],
   "workflowPresets": [

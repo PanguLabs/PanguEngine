@@ -2,6 +2,7 @@
 #include "PathEncoding.h"
 #include "PluginDiscovery.h"
 #include "PluginJson.h"
+#include "ProjectManifest.h"
 
 #include <cstddef>
 #include <filesystem>
@@ -14,6 +15,48 @@
 
 namespace
 {
+int RunProjects(const std::vector<std::filesystem::path>& arguments)
+{
+    using pg::build::plugin::PathToUtf8;
+    std::optional<std::filesystem::path> engineRoot;
+    std::optional<std::filesystem::path> projectSelection;
+    for (std::size_t index = 2; index < arguments.size(); index += 2)
+    {
+        const auto key = PathToUtf8(arguments.at(index));
+        if (index + 1 >= arguments.size() || arguments.at(index + 1).empty())
+        {
+            std::cerr << "Missing value for projects option: " << key << '\n';
+            return 2;
+        }
+        if (key == "--engine-root" && !engineRoot)
+        {
+            engineRoot.emplace(arguments.at(index + 1));
+        }
+        else if (key == "--project" && !projectSelection)
+        {
+            projectSelection.emplace(arguments.at(index + 1));
+        }
+        else
+        {
+            std::cerr << "Unknown or duplicate projects option: " << key << '\n';
+            return 2;
+        }
+    }
+    if (!engineRoot)
+    {
+        std::cerr << "Usage: PanguBuildTool projects --engine-root <dir> [--project <dir-or-toml>]\n";
+        return 2;
+    }
+    const auto result = pg::build::project::DiscoverProjectsJson(*engineRoot, projectSelection);
+    if (!result)
+    {
+        std::cerr << result.error() << '\n';
+        return 1;
+    }
+    std::cout << *result << '\n';
+    return 0;
+}
+
 int RunLayout(const std::vector<std::filesystem::path>& arguments)
 {
     using pg::build::plugin::PathToUtf8;
@@ -36,7 +79,7 @@ int RunLayout(const std::vector<std::filesystem::path>& arguments)
             return 2;
         }
     }
-    if (options.size() != 6)
+    if (options.size() != 6U + options.count("--kind") + options.count("--platform"))
     {
         std::cerr << "Unknown layout CLI option\n";
         return 2;
@@ -48,6 +91,9 @@ int RunLayout(const std::vector<std::filesystem::path>& arguments)
         .ProjectBuild = options.at("--project-build"),
         .Mode = PathToUtf8(options.at("--mode")),
         .Config = PathToUtf8(options.at("--config")),
+        .Kind = options.contains("--kind") ? PathToUtf8(options.at("--kind")) : "",
+        .Mobile = options.contains("--platform") &&
+                  (options.at("--platform") == "Android" || options.at("--platform") == "iOS"),
     });
     if (!result)
     {
@@ -80,6 +126,10 @@ int main(int argc, char** argv)
     if (argc >= 2 && PathToUtf8(arguments.at(1)) == "layout")
     {
         return RunLayout(arguments);
+    }
+    if (argc >= 2 && PathToUtf8(arguments.at(1)) == "projects")
+    {
+        return RunProjects(arguments);
     }
     if (argc < 4 || PathToUtf8(arguments.at(1)) != "discover")
     {

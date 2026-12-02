@@ -45,3 +45,7 @@ Platform HAL 的 Module 布局、Window/Input/File/Socket/Thread/VirtualMemory/C
 从 Codex 进入时，使用当前 Agent 的本地文件和终端工具；从 ChatGPT Web 进入时，优先通过已授权的 Desktop Commander 访问本地仓库，不调用 Codex。Linux 通过 `ssh moozen-ubuntu` 登录 Ubuntu 真机，macOS 通过 `ssh moozen-macos` 登录。两者的自动化 SSH 命令均可加 `-o BatchMode=yes`。访问方式以根目录 [AGENTS.md](../../AGENTS.md) 为准；不同平台的路径、Shell、SDK 不能互换。实际 SDK 路径请查阅上述平台工具链文档。
 
 相关契约：[ABI](abi.md)、[Memory](../core/memory-management.md)。
+
+## 项目宿主与游戏包
+
+桌面原生产品支持 Editor Modular、Game Modular 和 Game Monolithic。Windows 独立 RpgGame 已通过三种入口构建和启动，两种游戏包均在搬移后的独立目录通过首帧请求。Android arm64 的两种模式完成最终链接，正式 APK 各在真机运行五个场景和两代窗口。iOS 原生链接按设备架构、平台标记及依赖核验；签名、App 模板与安装验收留到其专项设计。各平台的测试计数、实际画面与设备范围见[项目交付验收](../../docs/superpowers/plans/2026-11-29-pangu-project.md#正式矩阵)。

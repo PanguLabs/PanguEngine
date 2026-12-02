@@ -14,6 +14,8 @@ struct Request
     std::filesystem::path ProjectBuild;
     std::string Mode;
     std::string Config;
+    std::string Kind;
+    bool Mobile{};
 };
 
 struct Layout

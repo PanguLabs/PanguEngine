@@ -4,10 +4,9 @@ if(DEFINED @testList@)
         message(FATAL_ERROR "GoogleTest discovery found no cases for @testTarget@")
     endif()
     block(SCOPE_FOR VARIABLES)
+        include("@CMAKE_CURRENT_FUNCTION_LIST_DIR@/Testing/TestWorkDirectory.cmake")
         foreach(name IN LISTS @testList@)
-            string(SHA256 hash "${name}")
-            set(work "@testRoot@/Work/@testTarget@/${hash}")
-            file(MAKE_DIRECTORY "${work}")
+            _pangu_prepare_test_directory(work "@testRoot@" "@testTarget@" "${name}")
             set_tests_properties(
                 "${name}"
                 PROPERTIES

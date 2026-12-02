@@ -57,3 +57,13 @@ World 预排空的正式回归分别覆盖父实例存活、失败 Scope、Borro
 ## 元数据借用
 
 Ready 且未执行管理操作时，`pg::meta::BorrowTypeInfo<T>(host)` 经生产 Gate 取得仅移动、持有所属 Module Pin 的描述视图。无 Service Module 同样适用；类型查询匹配生成 Owner 与 RTTI，不提供对象实例。Closing 拒绝新借用，旧描述仍可遍历并阻止 FinishShutdown 完成，释放后才可卸载。元数据 Pin 不替代 ScopeBorrow，跨卸载保存字段名等信息须作拥有型复制。正式测试与平台边界见[Meta 测试](../../Tests/Meta/README.md)及[验收](../../docs/superpowers/plans/2026-11-09-pangumeta-tool-validation.md)。
+
+## 项目宿主与平台入口
+
+桌面、Android 和 iOS 项目程序共用 `Source/Runtime/ProjectHost/` 中的宿主入口代码，统一启动和关闭 EngineHost。各宿主目标使用普通 CMake 名称，依赖 `Pangu::EngineHost` 等 Runtime Module。桌面入口负责命令行与模块诊断。Android 项目 APK 的 [android_main](../../Source/Runtime/ProjectHost/AndroidGame.cpp) 从 Activity 的 Intent 读取场景，使用包内的项目配置启动游戏。图形夹具提供独立的 `android_main`；两个入口共用 Application 的 Activity 回调、窗口事件和销毁流程。桌面和 Android 项目均在游戏循环返回后关闭宿主，游戏失败时保留项目错误。
+
+Android 项目支持单个 NativeActivity 的启动、暂停、恢复和退出。切到后台再返回时，同一宿主可撤销并重新挂接窗口。渲染会话由进程独占：如果同一进程中的另一个 Activity 在旧会话释放前尝试打开渲染器，新宿主会因 `RendererError::kBusy` 退出。
+
+iOS 项目 App 的 `main` 调用 `UIApplicationMain`。应用委托在主线程创建窗口和 Metal 视图、启动宿主和 GameEntry，再由 `CADisplayLink` 驱动 Application 的单帧逻辑。应用失活时暂停显示回调并解除绘制表面的挂接，恢复后在后续帧重新挂接。游戏请求结束、发生错误或收到应用终止回调时，依次关闭图形会话、停止 GameEntry、释放借用并关闭宿主。验证范围见[Apple 工具链](../foundation/apple-toolchain.md)。
+
+Modular 桌面产品 `PanguEditor` 与 `PanguGame` 从 `--project <Project.toml>` 选择项目，搬移后的 Game 包从程序旁的 `Project.run.json` 读取部署内容。Editor 激活项目游戏模块以及清单声明的编辑器模块；Game 仅激活游戏侧集合。项目的 GameEntry 在宿主作用域创建，Start 收到所选项目和场景，Frame 驱动图形会话，退出后宿主关闭。单体产品绑定链接时的静态 Catalog，直接运行项目可执行文件即可。

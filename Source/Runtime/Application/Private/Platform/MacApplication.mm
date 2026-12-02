@@ -1,8 +1,15 @@
+#ifdef PG_PROJECT_GRAPHICS_HOST
 #include "../GraphicsApplication.h"
+#include <EngineHost.h>
+#include <utility>
+#else
+#include "../FixtureGraphics.h"
+#endif
 
 #include "NativeSurface.h"
 
 #include <Error.h>
+#include <GameEntry.h>
 #include <RendererTypes.h>
 #include <Result.h>
 
@@ -186,11 +193,23 @@ private:
 } // namespace
 } // namespace pg::app::detail
 
+#ifdef PG_PROJECT_GRAPHICS_HOST
+pg::Status pg::app::detail::RunPlatformGame(const engine::EngineHost& host, GameEntry& entry,
+                                            renderer::RendererOpenDesc desc) noexcept
+{
+    @autoreleasepool
+    {
+        MacWindow window;
+        return RunGameGraphics(host, window, entry, std::move(desc));
+    }
+}
+#else
 int main()
 {
     @autoreleasepool
     {
         pg::app::detail::MacWindow window;
-        return pg::app::detail::GraphicsExitCode(pg::app::detail::RunGraphicsApplication(window));
+        return pg::app::detail::GraphicsExitCode(pg::app::detail::RunFixtureGraphics(window));
     }
 }
+#endif

@@ -1,0 +1,237 @@
+#include "GraphicsApplication.h"
+#include "MobileGameConfig.h"
+#include "ProjectHost.h"
+
+#include <ApplicationModule.h>
+#include <GameEntry.h>
+#include <RendererAccess.h>
+#include <RendererModule.h>
+#include <RendererSession.h>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <expected>
+#include <optional>
+#include <utility>
+#include <vector>
+
+#ifdef PG_PROJECT_STATIC_CATALOG
+#include <GeneratedModuleCatalog.h>
+#else
+#include <dlfcn.h>
+#include <filesystem>
+#endif
+
+#import <Metal/Metal.h>
+#import <QuartzCore/CADisplayLink.h>
+#import <QuartzCore/CAMetalLayer.h>
+#import <UIKit/UIKit.h>
+
+namespace
+{
+using namespace pg;
+using app::detail::GraphicsApplication;
+
+#ifndef PG_PROJECT_STATIC_CATALOG
+// dyld 已链接各项目模块，按 Query 地址定位实际镜像，兼容构建目录和搬移后的 App。
+std::filesystem::path ModuleImagePath(module::QueryModuleFn query)
+{
+    Dl_info info{};
+    // Darwin 的 dladdr 通过 const void* 接收代码地址。
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+    if (dladdr(reinterpret_cast<const void*>(query), &info) != 0 && info.dli_fname != nullptr)
+    {
+        return info.dli_fname;
+    }
+    return {};
+}
+#endif
+
+// UIKit 在主线程串行投递生命周期与显示回调。所有借用均在关闭宿主前释放。
+class IOSGame final
+{
+public:
+    [[nodiscard]] Status Start()
+    {
+        std::vector<module::ModuleLoadCandidate> modules;
+#ifdef PG_PROJECT_STATIC_CATALOG
+        for (const auto& entry : module::GeneratedStaticModuleCatalog().Entries)
+        {
+            modules.emplace_back(module::StaticModuleCandidate{.Query = entry.Query});
+        }
+#else
+        app::detail::AppendSharedGameModules(modules, ModuleImagePath);
+#endif
+        const std::array queries{renderer::QueryRendererModule, app::QueryApplicationModule};
+        if (auto status = project::StartProjectHost(Host, modules, queries); !status)
+        {
+            return status;
+        }
+        auto game = app::detail::BorrowGameEntry(Host, app::detail::kGameModule);
+        if (!game)
+        {
+            return std::unexpected(game.error());
+        }
+        if (auto status = (*game)->Start(app::detail::kGameName, {}); !status)
+        {
+            return status;
+        }
+        Entry = std::move(*game);
+        const auto access = renderer::AcquireRenderer(Host);
+        if (!access)
+        {
+            return std::unexpected(access.error());
+        }
+        auto session = access->TryBorrow();
+        if (!session)
+        {
+            return std::unexpected(session.error());
+        }
+        Renderer = std::move(*session);
+        Graphics.emplace(*Renderer, renderer::RendererOpenDesc{
+                                        .Quad = Entry->GetQuad(),
+                                        .ProjectName = std::string{app::detail::kGameName},
+                                        .ShaderFiles = app::detail::GameShaders(),
+                                    });
+        return Graphics->Open();
+    }
+
+    [[nodiscard]] Result<app::LoopControl> Frame(UIView* view)
+    {
+        const auto bounds = view.bounds.size;
+        const auto scale = view.contentScaleFactor;
+        const renderer::PixelSize size{
+            .Width = static_cast<std::uint32_t>(std::lround(bounds.width * scale)),
+            .Height = static_cast<std::uint32_t>(std::lround(bounds.height * scale)),
+        };
+        if (size.Width == 0 || size.Height == 0)
+        {
+            return app::LoopControl::kContinue;
+        }
+        const renderer::MetalSurface surface{.View = (__bridge void*)view, .Layer = (__bridge void*)view.layer};
+        return Graphics->Frame(*Entry, {.Surface = renderer::NativeSurface{surface}, .Size = size});
+    }
+
+    [[nodiscard]] Status Pause() { return Graphics->RetireDrawable(); }
+
+    [[nodiscard]] Status Stop()
+    {
+        const auto closed = Graphics ? Graphics->Close() : Status{};
+        Graphics.reset();
+        Renderer.Release();
+        if (Entry)
+        {
+            Entry->Stop();
+            Entry.Release();
+        }
+        const auto stopped = Host.GetState() == engine::HostState::kReady ? project::CloseProjectHost(Host) : Status{};
+        return closed ? stopped : closed;
+    }
+
+private:
+    engine::EngineHost Host;
+    module::ScopeBorrow<app::GameEntry> Entry;
+    module::ScopeBorrow<renderer::RendererSession> Renderer;
+    std::optional<GraphicsApplication> Graphics;
+};
+} // namespace
+
+@interface PanguMetalView : UIView
+@end
+
+@implementation PanguMetalView
++ (Class)layerClass
+{
+    return CAMetalLayer.class;
+}
+@end
+
+@interface PanguIOSAppDelegate : UIResponder <UIApplicationDelegate>
+@property(nonatomic, strong) UIWindow* window;
+@end
+
+@implementation PanguIOSAppDelegate
+{
+    std::optional<IOSGame> Game;
+    CADisplayLink* DisplayLink;
+}
+@synthesize window = Window;
+
+- (void)stopGame
+{
+    [DisplayLink invalidate];
+    DisplayLink = nil;
+    if (Game)
+    {
+        pg::app::detail::GraphicsExitCode(Game->Stop());
+        Game.reset();
+    }
+}
+
+- (BOOL)application:(UIApplication*)application didFinishLaunchingWithOptions:(NSDictionary*)options
+{
+    self.window = [[UIWindow alloc] initWithFrame:CGRectZero];
+    self.window.frame = self.window.screen.bounds;
+    UIViewController* controller = [[UIViewController alloc] init];
+    controller.view = [[PanguMetalView alloc] initWithFrame:self.window.bounds];
+    CAMetalLayer* layer = (CAMetalLayer*)controller.view.layer;
+    layer.device = MTLCreateSystemDefaultDevice();
+    controller.view.contentScaleFactor = self.window.screen.scale;
+    self.window.rootViewController = controller;
+    [self.window makeKeyAndVisible];
+    if (const auto started = Game.emplace().Start(); !started)
+    {
+        pg::app::detail::GraphicsExitCode(started);
+        [self stopGame];
+        return NO;
+    }
+    DisplayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(drawFrame:)];
+    DisplayLink.paused = YES;
+    [DisplayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    return YES;
+}
+
+- (void)drawFrame:(CADisplayLink*)sender
+{
+    const auto frame = Game->Frame(self.window.rootViewController.view);
+    if (!frame)
+    {
+        pg::app::detail::GraphicsExitCode(std::unexpected(frame.error()));
+    }
+    if (!frame || *frame == pg::app::LoopControl::kStop)
+    {
+        [self stopGame];
+    }
+}
+
+- (void)applicationDidBecomeActive:(UIApplication*)application
+{
+    DisplayLink.paused = NO;
+}
+
+- (void)applicationWillResignActive:(UIApplication*)application
+{
+    DisplayLink.paused = YES;
+    if (Game)
+    {
+        if (const auto paused = Game->Pause(); !paused)
+        {
+            pg::app::detail::GraphicsExitCode(paused);
+            [self stopGame];
+        }
+    }
+}
+
+- (void)applicationWillTerminate:(UIApplication*)application
+{
+    [self stopGame];
+}
+@end
+
+int main(int argc, char** argv)
+{
+    @autoreleasepool
+    {
+        return UIApplicationMain(argc, argv, nil, NSStringFromClass(PanguIOSAppDelegate.class));
+    }
+}

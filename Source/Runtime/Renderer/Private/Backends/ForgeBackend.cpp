@@ -11,11 +11,15 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <expected>
 #include <format>
 #include <limits>
 #include <memory>
+#include <optional>
+#include <print>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <variant>
@@ -36,7 +40,6 @@
 #endif
 #elif !defined(__ANDROID__) && !defined(_WIN32)
 #include <filesystem>
-#include <optional>
 #include <ranges>
 #include <span>
 #include <system_error>
@@ -152,21 +155,6 @@ static_assert(sizeof(FslHeader) == 36 && sizeof(FslVariant) == 24);
         nextPayload = variant.Offset + variant.Size;
     }
     return found && nextPayload == size;
-}
-
-[[nodiscard]] bool ShaderBinaryAvailable(const char* name, std::uint64_t requiredVariant) noexcept
-{
-    std::array<char, FS_MAX_PATH> path{};
-    constexpr auto kMaxPathLength = FS_MAX_PATH - 1;
-    const auto bytes =
-        std::format_to_n(path.begin(), kMaxPathLength, "{}/{}{}", getShaderPlatformName(), name, kShaderSuffix).size;
-    FileStream stream{.pIO = nullptr, .mMode = FM_READ, .mUser = {}};
-    if (bytes > kMaxPathLength || !fsOpenStreamFromPath(RD_SHADER_BINARIES, path.data(), FM_READ, &stream))
-    {
-        return false;
-    }
-    const bool valid = ValidateShaderContainer(stream, requiredVariant);
-    return fsCloseStream(&stream) && valid;
 }
 
 struct GpuTriangleVertex
@@ -375,6 +363,8 @@ private:
 
     [[nodiscard]] Status OpenRuntime(RendererOpenDesc desc) noexcept;
     [[nodiscard]] Status OpenCommands() noexcept;
+    [[nodiscard]] bool ShaderBinaryAvailable(const char* name, std::uint64_t variant,
+                                             bool directoryAvailable) const noexcept;
     [[nodiscard]] Status OpenGeometryShader(bool transformed) noexcept;
     [[nodiscard]] Status OpenTransformBuffer() noexcept;
     void OpenLoader() noexcept;
@@ -409,6 +399,8 @@ private:
     Semaphore* QuadUploadReady{};
     Pipeline* TrianglePipeline{};
     bool ShaderDirectoryAvailable{};
+    std::string ProjectName;
+    std::optional<std::vector<std::string>> ShaderFiles;
     bool RootSignatureReady{};
     bool ResourceLoaderReady{};
 };
@@ -439,6 +431,8 @@ Status ForgeBackend::OpenRuntime(RendererOpenDesc desc) noexcept
     initLog(nullptr, DEFAULT_LOG_LEVEL); // NOLINT(misc-include-cleaner)
     Runtime = RuntimeState::kLog;
 
+    ProjectName = std::move(desc.ProjectName);
+    ShaderFiles = std::move(desc.ShaderFiles);
 #ifndef __ANDROID__
     std::array<char, FS_MAX_PATH> directory{};
     if (!ForgeResourceDirectory(directory))
@@ -447,17 +441,23 @@ Status ForgeBackend::OpenRuntime(RendererOpenDesc desc) noexcept
     }
     fsSetPathForResourceDir(pSystemFileIO, RD_OTHER_FILES, directory.data());
     fsSetPathForResourceDir(pSystemFileIO, RD_GPU_CONFIG, directory.data());
-    constexpr std::string_view kShaderDirectory = "CompiledShaders/";
+    std::string_view shaderDirectory = "CompiledShaders/";
+    if (!desc.ShaderRoot.empty())
+    {
+        desc.ShaderRoot += '/';
+        shaderDirectory = desc.ShaderRoot;
+        directory.front() = '\0';
+    }
     const auto shaderOffset = std::string_view{directory.data()}.size();
     const auto shaderRelativeBytes = std::string_view{getShaderPlatformName()}.size() + 1 + kLongestShaderFile.size() +
                                      std::string_view{kShaderSuffix}.size() + 1;
-    if (shaderOffset + kShaderDirectory.size() <= directory.size() - shaderRelativeBytes)
+    if (shaderOffset + shaderDirectory.size() <= directory.size() - shaderRelativeBytes)
     {
-        kShaderDirectory.copy(&directory.at(shaderOffset), kShaderDirectory.size());
-        directory.at(shaderOffset + kShaderDirectory.size()) = '\0';
+        shaderDirectory.copy(&directory.at(shaderOffset), shaderDirectory.size());
+        directory.at(shaderOffset + shaderDirectory.size()) = '\0';
         fsSetPathForResourceDir(pSystemFileIO, RD_SHADER_BINARIES, directory.data());
         ShaderDirectoryAvailable = true;
-        TransformDirectoryAvailable = shaderOffset + kShaderDirectory.size() + shaderRelativeBytes -
+        TransformDirectoryAvailable = shaderOffset + shaderDirectory.size() + shaderRelativeBytes -
                                           kLongestShaderFile.size() + std::string_view{kTransformShaderFile}.size() <=
                                       directory.size();
     }
@@ -674,6 +674,32 @@ Result<AcquireResult> ForgeBackend::Acquire() noexcept
     return AcquireResult::kReady;
 }
 
+bool ForgeBackend::ShaderBinaryAvailable(const char* name, std::uint64_t variant,
+                                         bool directoryAvailable) const noexcept
+{
+    std::array<char, FS_MAX_PATH> path{};
+    constexpr auto kMaxPathLength = FS_MAX_PATH - 1;
+    const auto bytes =
+        std::format_to_n(path.begin(), kMaxPathLength, "{}/{}{}", getShaderPlatformName(), name, kShaderSuffix).size;
+    FileStream stream{.pIO = nullptr, .mMode = FM_READ, .mUser = {}};
+    if (directoryAvailable && bytes <= kMaxPathLength &&
+        (!ShaderFiles || std::ranges::find(*ShaderFiles, std::string_view{path.data()}) != ShaderFiles->end()) &&
+        fsOpenStreamFromPath(RD_SHADER_BINARIES, path.data(), FM_READ, &stream))
+    {
+        const bool valid = ValidateShaderContainer(stream, variant);
+        if (fsCloseStream(&stream) && valid)
+        {
+            return true;
+        }
+    }
+    if (!ProjectName.empty())
+    {
+        std::println(stderr, "Project {}: shader unavailable: CompiledShaders/{}/{}{}", ProjectName,
+                     getShaderPlatformName(), name, kShaderSuffix);
+    }
+    return false;
+}
+
 Status ForgeBackend::OpenGeometryShader(bool transformed) noexcept
 {
     std::uint64_t variant = 0;
@@ -681,10 +707,11 @@ Status ForgeBackend::OpenGeometryShader(bool transformed) noexcept
     variant = Device->pGpu->mDescriptorIndexingExtension;
 #endif
     const auto* vertexFile = transformed ? kTransformShaderFile : kVertexShaderFile;
-    if (!(transformed ? TransformDirectoryAvailable : ShaderDirectoryAvailable) ||
-        !ShaderBinaryAvailable(vertexFile, variant) || !ShaderBinaryAvailable(kFragmentShaderFile, variant)
+    if (!ShaderBinaryAvailable(vertexFile, variant,
+                               transformed ? TransformDirectoryAvailable : ShaderDirectoryAvailable) ||
+        !ShaderBinaryAvailable(kFragmentShaderFile, variant, ShaderDirectoryAvailable)
 #ifdef DIRECT3D12
-        || !ShaderBinaryAvailable(kGraphicsRootFile, variant)
+        || !ShaderBinaryAvailable(kGraphicsRootFile, variant, ShaderDirectoryAvailable)
 #endif
     )
     {
@@ -1149,6 +1176,8 @@ void ForgeBackend::Close() noexcept
 {
     CloseTriangleResources();
     ShaderDirectoryAvailable = false;
+    ProjectName.clear();
+    ShaderFiles.reset();
     TransformDirectoryAvailable = false;
     if (CommandFence != nullptr)
     {

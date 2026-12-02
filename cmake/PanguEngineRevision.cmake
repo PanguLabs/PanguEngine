@@ -63,6 +63,12 @@ function(pangu_validate_engine_revision)
     if(NOT shaStatus EQUAL 0)
         message(FATAL_ERROR "Pangu Engine revision cannot read Git HEAD for ${PER_SOURCE_DIR}: ${shaError}")
     endif()
+    set(mismatch
+        "Pangu Engine Git lock mismatch: checkout ${PER_SOURCE_DIR}; expected ${PER_EXPECTED_COMMIT}; actual ${actualSha}"
+    )
+    if(NOT PER_ALLOW_LOCAL_OVERRIDE AND NOT actualSha STREQUAL PER_EXPECTED_COMMIT)
+        message(FATAL_ERROR "${mismatch}; set PANGU_ENGINE_ALLOW_LOCAL_OVERRIDE=ON only for local development")
+    endif()
 
     execute_process(
         COMMAND
@@ -109,9 +115,7 @@ function(pangu_validate_engine_revision)
         set(dirty ON)
     endif()
     if(NOT actualSha STREQUAL PER_EXPECTED_COMMIT OR dirty OR submoduleBroken)
-        set(reason
-            "Pangu Engine Git lock mismatch: expected ${PER_EXPECTED_COMMIT}; actual ${actualSha}; dirty=${dirty}; submodule_broken=${submoduleBroken}"
-        )
+        set(reason "${mismatch}; dirty=${dirty}; submodule_broken=${submoduleBroken}")
         if(NOT dirtyFiles STREQUAL "")
             string(APPEND reason "; tracked=${dirtyFiles}")
         endif()
@@ -124,4 +128,36 @@ function(pangu_validate_engine_revision)
             message(FATAL_ERROR "${reason}; set PANGU_ENGINE_ALLOW_LOCAL_OVERRIDE=ON only for local development")
         endif()
     endif()
+endfunction()
+
+function(pangu_validate_project_lock engineRoot selection)
+    cmake_path(ABSOLUTE_PATH selection BASE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" NORMALIZE)
+    if(IS_DIRECTORY "${selection}")
+        set(root "${selection}")
+    else()
+        cmake_path(GET selection PARENT_PATH root)
+    endif()
+    set(lock "${root}/Engine.commit")
+    if(NOT EXISTS "${lock}")
+        message(FATAL_ERROR "Missing project Engine.commit: ${lock}")
+    endif()
+    file(READ "${lock}" expected)
+    string(STRIP "${expected}" expected)
+    set_property(
+        DIRECTORY
+        APPEND
+        PROPERTY
+            CMAKE_CONFIGURE_DEPENDS
+                "${lock}"
+    )
+    option(PANGU_ENGINE_ALLOW_LOCAL_OVERRIDE "Explicitly bypass Engine Git lock for local development" OFF)
+    # 缓存调用方可以传入空 BOOL；默认仍执行严格校验。
+    if(PANGU_ENGINE_ALLOW_LOCAL_OVERRIDE STREQUAL "")
+        set(PANGU_ENGINE_ALLOW_LOCAL_OVERRIDE OFF)
+    endif()
+    pangu_validate_engine_revision(
+        SOURCE_DIR "${engineRoot}"
+        EXPECTED_COMMIT "${expected}"
+        ALLOW_LOCAL_OVERRIDE "${PANGU_ENGINE_ALLOW_LOCAL_OVERRIDE}"
+    )
 endfunction()

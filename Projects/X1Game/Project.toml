@@ -1,0 +1,8 @@
+[project]
+name = "X1Game"
+
+[modules]
+game = "X1Game"
+
+[plugins]
+editor = [{ id = "x1.inspector", modules = ["X1Inspector"] }]

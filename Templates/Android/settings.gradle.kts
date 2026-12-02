@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "PanguNativeActivityCheck"
+rootProject.name = "PanguAndroid"
 include(":app")

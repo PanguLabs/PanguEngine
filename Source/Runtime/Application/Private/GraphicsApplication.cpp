@@ -1,7 +1,9 @@
 #include "GraphicsApplication.h"
 
+#include <ApplicationModule.h>
 #include <EngineHost.h>
 #include <Error.h>
+#include <GameEntry.h>
 #include <HostOperation.h>
 #include <HostStartupConfig.h>
 #include <LogTypes.h>
@@ -14,44 +16,31 @@
 #include <Result.h>
 
 #include <array>
-#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <expected>
 #include <optional>
 #include <print>
+#include <utility>
 
 namespace pg::app
 {
 namespace detail
 {
-class GraphicsApplication final
+Status GraphicsApplication::Open() noexcept { return Session.Open(OpenDesc); }
+Status GraphicsApplication::Close() noexcept { return Session.Close(); }
+
+Result<LoopControl> GraphicsApplication::Frame(GameEntry& entry, const Drawable& drawable) noexcept
 {
-public:
-    explicit GraphicsApplication(renderer::RendererSession& session, renderer::RendererOpenDesc desc) noexcept
-        : Session(session)
-        , OpenDesc(desc)
+    CurrentDrawable = drawable;
+    GraphicsContext context(*this);
+    const auto frame = entry.Frame(context);
+    if (frame && FrameFailure)
     {
+        return std::unexpected(*FrameFailure);
     }
-
-    [[nodiscard]] Status Run(DesktopWindow& window) noexcept;
-    [[nodiscard]] Result<FrameResult> Present(auto draw) noexcept;
-    [[nodiscard]] Status Reopen() noexcept;
-    [[nodiscard]] Status RetireDrawable() noexcept;
-
-private:
-    [[nodiscard]] Status RunFrames(DesktopWindow& window) noexcept;
-    [[nodiscard]] Status SynchronizeDrawable(const Drawable& drawable) noexcept;
-
-    // 外层 ScopeBorrow 在整个 GraphicsApplication 生命周期内保持有效。
-    renderer::RendererSession& Session; // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members)
-    renderer::RendererOpenDesc OpenDesc;
-    std::optional<Drawable> CurrentDrawable;
-    std::optional<Error> FrameFailure;
-    renderer::SurfaceId Attached;
-    renderer::PixelSize AttachedSize{};
-    std::uint64_t Generation{};
-};
+    return frame;
+}
 
 Status GraphicsApplication::Reopen() noexcept
 {
@@ -141,9 +130,8 @@ Result<FrameResult> GraphicsApplication::Present(auto draw) noexcept
     return frame;
 }
 
-Status GraphicsApplication::RunFrames(DesktopWindow& window) noexcept
+Status GraphicsApplication::RunFrames(DesktopWindow& window, GameEntry& entry) noexcept
 {
-    GraphicsContext context(*this);
     for (;;)
     {
         const auto drawable = window.Poll();
@@ -155,7 +143,6 @@ Status GraphicsApplication::RunFrames(DesktopWindow& window) noexcept
         {
             return {};
         }
-        CurrentDrawable = **drawable;
         const auto size = (**drawable).Size;
         if (size.Width == 0 || size.Height == 0)
         {
@@ -166,14 +153,10 @@ Status GraphicsApplication::RunFrames(DesktopWindow& window) noexcept
             continue;
         }
 
-        const auto frame = OnFrame(context);
+        const auto frame = Frame(entry, **drawable);
         if (!frame)
         {
             return std::unexpected(frame.error());
-        }
-        if (FrameFailure)
-        {
-            return std::unexpected(*FrameFailure);
         }
         if (*frame == LoopControl::kStop)
         {
@@ -182,37 +165,51 @@ Status GraphicsApplication::RunFrames(DesktopWindow& window) noexcept
     }
 }
 
-Status GraphicsApplication::Run(DesktopWindow& window) noexcept
+Status GraphicsApplication::Run(DesktopWindow& window, GameEntry& entry) noexcept
 {
-    const auto opened = Session.Open(OpenDesc);
-    const auto frames = opened ? RunFrames(window) : opened;
-    const auto closed = Session.Close();
+    const auto opened = Open();
+    const auto frames = opened ? RunFrames(window, entry) : opened;
+    const auto closed = Close();
     return frames ? closed : frames;
 }
 
-Status RunGraphicsSession(renderer::RendererSession& session, DesktopWindow& window,
+Status RunGraphicsSession(renderer::RendererSession& session, DesktopWindow& window, GameEntry& entry,
                           renderer::RendererOpenDesc desc) noexcept
 {
-#ifdef PG_APPLICATION_INDEXED_MESH
-    desc.Quad = &kIndexedQuad;
-#endif
-    GraphicsApplication app(session, desc);
+    desc.Quad = entry.GetQuad();
+    GraphicsApplication app(session, std::move(desc));
     window.ActiveApplication = &app;
-    const auto result = app.Run(window);
+    const auto result = app.Run(window, entry);
     window.ActiveApplication = nullptr;
     return result;
 }
 
-Status DesktopWindow::Run(renderer::RendererSession& session) noexcept { return RunGraphicsSession(session, *this); }
+Status DesktopWindow::Run(renderer::RendererSession& session, GameEntry& entry,
+                          renderer::RendererOpenDesc desc) noexcept
+{
+    return RunGraphicsSession(session, *this, entry, std::move(desc));
+}
 
 Status DesktopWindow::RetireDrawable() noexcept
 {
     return ActiveApplication != nullptr ? ActiveApplication->RetireDrawable() : Status{};
 }
 
-Status RunGraphicsApplication(GraphicsApplicationPlatform& platform) noexcept
+Status RunGameGraphics(const engine::EngineHost& host, GraphicsApplicationPlatform& platform, GameEntry& entry,
+                       renderer::RendererOpenDesc desc) noexcept
 {
-    const std::array<module::QueryModuleFn, 1> queries{renderer::QueryRendererModule};
+    const auto access = renderer::AcquireRenderer(host);
+    if (!access)
+    {
+        return std::unexpected(access.error());
+    }
+    const auto borrow = access->TryBorrow();
+    return borrow ? platform.Run(**borrow, entry, std::move(desc)) : Status{std::unexpected(borrow.error())};
+}
+
+Status RunGraphicsApplication(GraphicsApplicationPlatform& platform, GameEntry& entry) noexcept
+{
+    const std::array<module::QueryModuleFn, 2> queries{renderer::QueryRendererModule, QueryApplicationModule};
     const engine::HostStartupConfig config{
         .AdditionalResidentQueries = queries,
         .ResidentBindings = {},
@@ -223,24 +220,7 @@ Status RunGraphicsApplication(GraphicsApplicationPlatform& platform) noexcept
     engine::EngineHost host;
     engine::HostOperationReport report;
     const auto started = host.Start(config, report);
-    const auto frames = [&] -> Status
-    {
-        if (!started)
-        {
-            return started;
-        }
-        const auto renderer = renderer::AcquireRenderer(host);
-        if (!renderer)
-        {
-            return std::unexpected(renderer.error());
-        }
-        const auto borrow = renderer->TryBorrow();
-        if (!borrow)
-        {
-            return std::unexpected(borrow.error());
-        }
-        return platform.Run(**borrow);
-    }();
+    const auto frames = started ? RunGameGraphics(host, platform, entry) : started;
     const auto begun = host.BeginShutdown(report);
     const auto closed = host.TryFinishShutdown(report);
     if (!frames)

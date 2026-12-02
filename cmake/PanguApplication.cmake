@@ -36,6 +36,19 @@ function(pangu_require_graphics_renderer)
     )
 endfunction()
 
+function(pangu_require_game_application)
+    if(TARGET Pangu::Application)
+        return()
+    endif()
+    pangu_require_graphics_renderer()
+    pangu_add_owned_subdirectory(
+        SOURCE_DIR "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../Source/Runtime/Application"
+        OWNER engine
+        RELATIVE_BINARY_DIR Source/Runtime/Application
+        EXCLUDE_FROM_ALL
+    )
+endfunction()
+
 function(_pangu_stage_win32_graphics_runtime targetName)
     get_property(sdkVersion TARGET TheForge PROPERTY PANGU_D3D12_AGILITY_SDK_VERSION)
     set(agilityEntry
@@ -52,7 +65,7 @@ function(_pangu_stage_win32_graphics_runtime targetName)
     )
     target_sources("${targetName}" PRIVATE "${agilityEntry}")
 
-    _pangu_set_graphics_runtime_files("${targetName}" PANGU_D3D12_RUNTIME_FILES)
+    _pangu_set_platform_graphics_runtime_files("${targetName}")
     get_property(agilityFiles TARGET TheForge PROPERTY PANGU_D3D12_AGILITY_FILES)
     set_property(
         TARGET
@@ -83,6 +96,16 @@ function(_pangu_set_graphics_runtime_files targetName fileProperty)
             PANGU_GRAPHICS_RUNTIME_FILES
                 "${runtimeFiles}"
     )
+endfunction()
+
+function(_pangu_set_platform_graphics_runtime_files targetName)
+    if(WIN32)
+        _pangu_set_graphics_runtime_files("${targetName}" PANGU_D3D12_RUNTIME_FILES)
+    elseif(APPLE AND NOT IOS)
+        _pangu_set_graphics_runtime_files("${targetName}" PANGU_METAL_RUNTIME_FILES)
+    elseif(LINUX)
+        _pangu_set_graphics_runtime_files("${targetName}" PANGU_VULKAN_RUNTIME_FILES)
+    endif()
 endfunction()
 
 # Apple 语言须在应用入口和 Forge 的共同目录作用域启用。
@@ -164,7 +187,6 @@ function(_pangu_add_application)
         add_executable("${arg_TARGET}" ${arg_SOURCES})
         set(applicationOutputProperty RUNTIME_OUTPUT_DIRECTORY)
     endif()
-    target_include_directories("${arg_TARGET}" PRIVATE "${applicationSource}/Public")
     target_link_libraries(
         "${arg_TARGET}"
         PRIVATE
@@ -182,95 +204,7 @@ function(_pangu_add_application)
                 "${applicationOutputDirectory}"
     )
     if(arg_KIND STREQUAL "GRAPHICS")
-        set(entryTarget "${arg_TARGET}EngineEntry")
-        if(WIN32)
-            set(platformEntry Win32.cpp)
-            set(platformLink user32)
-        elseif(ANDROID)
-            set(platformEntry Android.cpp)
-            set(platformLink
-                android
-                log
-            )
-        elseif(APPLE AND NOT IOS)
-            set(platformEntry MacApplication.mm)
-            find_library(platformLink AppKit REQUIRED NO_CACHE)
-            find_library(quartzCore QuartzCore REQUIRED NO_CACHE)
-            list(APPEND platformLink "${quartzCore}")
-        elseif(LINUX)
-            _pangu_require_wayland()
-            set(platformEntry Wayland.cpp)
-            set(platformLink ThirdParty::WaylandWindow)
-        else()
-            message(FATAL_ERROR "Pangu graphical Application has no entry point for ${CMAKE_SYSTEM_NAME}")
-        endif()
-        pangu_require_graphics_renderer()
-        add_library(
-            "${entryTarget}"
-            OBJECT
-            "${applicationSource}/Private/GraphicsApplication.cpp"
-            "${applicationSource}/Private/Platform/${platformEntry}"
-        )
-        if(arg_INDEXED_MESH)
-            target_compile_definitions("${entryTarget}" PRIVATE PG_APPLICATION_INDEXED_MESH)
-        endif()
-        target_link_libraries(
-            "${entryTarget}"
-            PRIVATE
-                PanguBuildOptions
-                Pangu::EngineHost
-                Pangu::Renderer
-                ${platformLink}
-        )
-        target_include_directories(
-            "${entryTarget}"
-            PRIVATE
-                "${applicationSource}/Public"
-                "${rendererSource}/Private"
-        )
-        if(WIN32)
-            target_compile_definitions(
-                "${entryTarget}"
-                PRIVATE
-                    NOMINMAX
-                    WIN32_LEAN_AND_MEAN
-                    UNICODE
-                    _UNICODE
-            )
-            _pangu_stage_win32_graphics_runtime("${arg_TARGET}")
-        elseif(ANDROID)
-            set(nativeAppGlue "${CMAKE_ANDROID_NDK}/sources/android/native_app_glue")
-            target_sources("${entryTarget}" PRIVATE "${nativeAppGlue}/android_native_app_glue.c")
-            target_include_directories("${entryTarget}" SYSTEM PRIVATE "${nativeAppGlue}")
-            set_property(
-                TARGET
-                    "${entryTarget}"
-                PROPERTY
-                    POSITION_INDEPENDENT_CODE
-                        ON
-            )
-        elseif(APPLE AND NOT IOS)
-            target_compile_options("${entryTarget}" PRIVATE "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>")
-            set_target_properties(
-                "${entryTarget}"
-                PROPERTIES
-                    OBJCXX_STANDARD
-                        23
-                    OBJCXX_STANDARD_REQUIRED
-                        ON
-                    OBJCXX_EXTENSIONS
-                        OFF
-            )
-            _pangu_set_graphics_runtime_files("${arg_TARGET}" PANGU_METAL_RUNTIME_FILES)
-        elseif(LINUX)
-            _pangu_set_graphics_runtime_files("${arg_TARGET}" PANGU_VULKAN_RUNTIME_FILES)
-        endif()
-        target_link_libraries(
-            "${arg_TARGET}"
-            PRIVATE
-                "${entryTarget}"
-                Pangu::Renderer
-        )
+        _pangu_attach_graphics_platform("${arg_TARGET}" OFF "${arg_INDEXED_MESH}")
         if(arg_TRIANGLE_SHADERS OR arg_MESH_TRANSFORM_SHADERS)
             set(shaderOptions)
             if(arg_MESH_TRANSFORM_SHADERS)
@@ -292,7 +226,110 @@ function(_pangu_add_application)
         endif()
     else()
         target_sources("${arg_TARGET}" PRIVATE "${applicationSource}/Private/HeadlessMain.cpp")
-        target_include_directories("${arg_TARGET}" PRIVATE "${rendererSource}/Public")
+        target_include_directories(
+            "${arg_TARGET}"
+            PRIVATE
+                "${applicationSource}/Public"
+                "${rendererSource}/Public"
+        )
     endif()
     pangu_stage_host_runtime(TARGET "${arg_TARGET}" APPLICATION)
+endfunction()
+
+function(_pangu_attach_graphics_platform targetName projectHost indexedMesh)
+    set(applicationSource "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../Source/Runtime/Application")
+    set(rendererSource "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../Source/Runtime/Renderer")
+    set(entryTarget "${targetName}EngineEntry")
+    if(WIN32)
+        set(platformEntry Win32.cpp)
+        set(platformLink user32)
+    elseif(ANDROID)
+        set(platformEntry Android.cpp)
+        set(platformLink
+            android
+            log
+        )
+    elseif(APPLE AND NOT IOS)
+        set(platformEntry MacApplication.mm)
+        find_library(platformLink AppKit REQUIRED NO_CACHE)
+        find_library(quartzCore QuartzCore REQUIRED NO_CACHE)
+        list(APPEND platformLink "${quartzCore}")
+    elseif(LINUX)
+        _pangu_require_wayland()
+        set(platformEntry Wayland.cpp)
+        set(platformLink ThirdParty::WaylandWindow)
+    else()
+        message(FATAL_ERROR "Pangu graphical Application has no entry point for ${CMAKE_SYSTEM_NAME}")
+    endif()
+    pangu_require_game_application()
+    add_library("${entryTarget}" OBJECT "${applicationSource}/Private/Platform/${platformEntry}")
+    if(projectHost AND NOT ANDROID)
+        target_compile_definitions("${entryTarget}" PRIVATE PG_PROJECT_GRAPHICS_HOST)
+    endif()
+    if(indexedMesh)
+        target_compile_definitions("${entryTarget}" PRIVATE PG_APPLICATION_INDEXED_MESH)
+    endif()
+    target_link_libraries(
+        "${entryTarget}"
+        PRIVATE
+            PanguBuildOptions
+            Pangu::EngineHost
+            Pangu::Application
+            ${platformLink}
+    )
+    target_include_directories(
+        "${entryTarget}"
+        PRIVATE
+            "${applicationSource}/Public"
+            "${rendererSource}/Private"
+    )
+    if(WIN32)
+        target_compile_definitions(
+            "${entryTarget}"
+            PRIVATE
+                NOMINMAX
+                WIN32_LEAN_AND_MEAN
+                UNICODE
+                _UNICODE
+        )
+        _pangu_stage_win32_graphics_runtime("${targetName}")
+    elseif(ANDROID)
+        set(nativeAppGlue "${CMAKE_ANDROID_NDK}/sources/android/native_app_glue")
+        if(projectHost)
+            target_include_directories("${targetName}" PRIVATE "${applicationSource}/Private" "${rendererSource}/Private")
+            target_include_directories("${targetName}" SYSTEM PRIVATE "${nativeAppGlue}")
+        else()
+            target_sources("${entryTarget}" PRIVATE "${applicationSource}/Private/Platform/Android/FixtureMain.cpp")
+        endif()
+        target_sources("${entryTarget}" PRIVATE "${nativeAppGlue}/android_native_app_glue.c")
+        target_include_directories("${entryTarget}" SYSTEM PRIVATE "${nativeAppGlue}")
+        set_property(
+            TARGET
+                "${entryTarget}"
+            PROPERTY
+                POSITION_INDEPENDENT_CODE
+                    ON
+        )
+    elseif(APPLE AND NOT IOS)
+        target_compile_options("${entryTarget}" PRIVATE "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>")
+        set_target_properties(
+            "${entryTarget}"
+            PROPERTIES
+                OBJCXX_STANDARD
+                    23
+                OBJCXX_STANDARD_REQUIRED
+                    ON
+                OBJCXX_EXTENSIONS
+                    OFF
+        )
+    endif()
+    if(NOT WIN32)
+        _pangu_set_platform_graphics_runtime_files("${targetName}")
+    endif()
+    target_link_libraries(
+        "${targetName}"
+        PRIVATE
+            "${entryTarget}"
+            Pangu::Application
+    )
 endfunction()

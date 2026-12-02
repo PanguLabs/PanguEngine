@@ -140,9 +140,23 @@ foreach(index RANGE 0 ${last})
         list(APPEND arguments "${value}")
         if(value MATCHES "^-DPANGU_TEST_ROOT=(.*)$")
             set(root "${CMAKE_MATCH_1}")
+            set(expectedRoot "${PANGU_TEST_BUILD_ROOT}/Tests/Work")
+            if(
+                CMAKE_HOST_WIN32
+                AND name
+                    MATCHES
+                    "^((PluginIntegration|ProjectIntegration)[.]|Renderer[.]ProjectShaders$)"
+            )
+                set(expectedRoot "${PANGU_ENGINE_ROOT}/Build/Windows/T")
+                file(REAL_PATH "${PANGU_TEST_BUILD_ROOT}" graph)
+                file(READ "${root}.owner" owner)
+                if(NOT owner STREQUAL "${graph}\n${name}")
+                    message(FATAL_ERROR "${name}: incorrect nested test owner at ${root}")
+                endif()
+            endif()
             string(
                 FIND "${root}/"
-                "${PANGU_TEST_BUILD_ROOT}/Tests/Work/"
+                "${expectedRoot}/"
                 inWorkRoot
             )
             if(NOT inWorkRoot EQUAL 0 OR root IN_LIST mutableRoots)

@@ -258,13 +258,11 @@ if(PANGU_LINK_MODE STREQUAL "Monolithic")
             RUNTIME_OUTPUT_DIRECTORY
                 "${CMAKE_BINARY_DIR}/Bin"
     )
-    string(SHA256 destructorWorkKey "ScopeDestructor")
     pangu_register_test(
         NAME ScopeDestructor
         COMMAND
             "${CMAKE_COMMAND}"
             "-DPANGU_SCOPE_TEST=$<TARGET_FILE:PanguScopeDestructorFixture>"
-            "-DPANGU_TEST_ROOT=${CMAKE_BINARY_DIR}/Tests/Work/${destructorWorkKey}"
             -P
             "${CMAKE_CURRENT_SOURCE_DIR}/ScopeDestructorTests.cmake"
         BOUNDARY integration

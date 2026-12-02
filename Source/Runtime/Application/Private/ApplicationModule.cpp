@@ -1,0 +1,30 @@
+#include <ApplicationModule.h>
+
+#include <ModuleDescriptor.h>
+#include <RendererModule.h>
+#include <Result.h>
+
+#include <array>
+
+namespace pg::app
+{
+namespace
+{
+constexpr std::array kDependencies{
+    module::ModuleDependency{.Id = renderer::kRendererModuleId, .Version = {.Major = 1}},
+};
+constexpr module::ModuleDefinition kDefinition{
+    .Descriptor =
+        {
+            .Id = kApplicationModuleId,
+            .Version = {.Major = 1},
+            .Dependencies = kDependencies,
+            .DisplayName = "Application",
+            .BuildIdentity = {},
+        },
+    .RegisterModule = [](module::RegistrationContext& /*context*/) noexcept -> Status { return {}; },
+};
+} // namespace
+
+const module::ModuleDefinition* QueryApplicationModule() noexcept { return &kDefinition; }
+} // namespace pg::app

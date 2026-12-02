@@ -1,10 +1,17 @@
+#ifdef PG_PROJECT_GRAPHICS_HOST
 #include "../GraphicsApplication.h"
+#include <EngineHost.h>
+#include <utility>
+#else
+#include "../FixtureGraphics.h"
+#endif
 
 #include "NativeSurface.h"
 
 #include <windows.h> // IWYU pragma: keep
 
 #include <Error.h>
+#include <GameEntry.h>
 #include <Result.h>
 #include <errhandlingapi.h>
 #include <libloaderapi.h>
@@ -139,9 +146,19 @@ private:
 } // namespace
 } // namespace pg::app::detail
 
+#ifdef PG_PROJECT_GRAPHICS_HOST
+pg::Status pg::app::detail::RunPlatformGame(const engine::EngineHost& host, GameEntry& entry,
+                                            renderer::RendererOpenDesc desc) noexcept
+{
+    Win32Window window;
+    const auto created = window.Create();
+    return created ? RunGameGraphics(host, window, entry, std::move(desc)) : created;
+}
+#else
 int main()
 {
     pg::app::detail::Win32Window window;
     const auto created = window.Create();
-    return pg::app::detail::GraphicsExitCode(created ? pg::app::detail::RunGraphicsApplication(window) : created);
+    return pg::app::detail::GraphicsExitCode(created ? pg::app::detail::RunFixtureGraphics(window) : created);
 }
+#endif

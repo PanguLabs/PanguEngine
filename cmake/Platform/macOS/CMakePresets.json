@@ -8,7 +8,7 @@
       "name": "macos",
       "displayName": "macOS MacPorts Clang 23 / Ninja",
       "inherits": "pangu-ninja",
-      "binaryDir": "$env{HOME}/PanguEngineBuild/macOS",
+      "binaryDir": "$env{HOME}/PanguEngineBuild/macOS/Editor/Modular/Release/Native",
       "condition": {
         "type": "equals",
         "lhs": "${hostSystemName}",
@@ -17,7 +17,26 @@
       "toolchainFile": "${sourceDir}/cmake/Platform/macOS/Toolchain.cmake",
       "cacheVariables": {
         "PANGU_LINK_MODE": "Modular",
-        "CMAKE_CXX_COMPILER_CLANG_SCAN_DEPS": "$env{LLVM_ROOT}/bin/clang-scan-deps"
+        "CMAKE_CXX_COMPILER_CLANG_SCAN_DEPS": "$env{LLVM_ROOT}/bin/clang-scan-deps",
+        "PANGU_TARGET_KIND": "Editor"
+      }
+    },
+    {
+      "name": "macos-game-monolithic",
+      "inherits": "macos",
+      "binaryDir": "$env{HOME}/PanguEngineBuild/macOS/Game/Monolithic/Release/Native",
+      "cacheVariables": {
+        "PANGU_TARGET_KIND": "Game",
+        "PANGU_LINK_MODE": "Monolithic"
+      }
+    },
+    {
+      "name": "macos-game-modular",
+      "inherits": "macos",
+      "binaryDir": "$env{HOME}/PanguEngineBuild/macOS/Game/Modular/Release/Native",
+      "cacheVariables": {
+        "PANGU_TARGET_KIND": "Game",
+        "PANGU_LINK_MODE": "Modular"
       }
     }
   ],
@@ -49,6 +68,14 @@
         "PanguTestsFull"
       ],
       "jobs": 1
+    },
+    {
+      "name": "macos-game-monolithic",
+      "configurePreset": "macos-game-monolithic"
+    },
+    {
+      "name": "macos-game-modular",
+      "configurePreset": "macos-game-modular"
     }
   ],
   "testPresets": [
@@ -101,6 +128,16 @@
       "execution": {
         "noTestsAction": "error"
       }
+    },
+    {
+      "name": "macos-game-monolithic",
+      "inherits": "macos",
+      "configurePreset": "macos-game-monolithic"
+    },
+    {
+      "name": "macos-game-modular",
+      "inherits": "macos",
+      "configurePreset": "macos-game-modular"
     }
   ],
   "workflowPresets": [

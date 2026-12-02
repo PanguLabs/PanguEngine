@@ -10,6 +10,12 @@ function(pangu_discover_plugins)
         )
     endif()
 
+    string(SHA256 cacheKey "${PDP_ENGINE_ROOT}|${PDP_PROJECT_ROOT}")
+    get_property(cached GLOBAL PROPERTY "PANGU_DISCOVERED_${cacheKey}")
+    if(cached)
+        set("${PDP_OUTPUT_JSON}" "${cached}" PARENT_SCOPE)
+        return()
+    endif()
     # 只追踪当前工具的固定源码输入；不遍历插件的源码文件。
     set(toolRoot "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../BuildTools/PanguBuildTool")
     set(thirdParty "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../Source/ThirdParty/TomlPlusPlus")
@@ -210,6 +216,12 @@ function(pangu_discover_plugins)
         endforeach()
     endif()
     set("${PDP_OUTPUT_JSON}" "${output}" PARENT_SCOPE)
+    set_property(
+        GLOBAL
+        PROPERTY
+            "PANGU_DISCOVERED_${cacheKey}"
+                "${output}"
+    )
     message(STATUS "PanguBuildTool discovered ${count} source plugins")
 endfunction()
 
@@ -285,31 +297,195 @@ function(pangu_add_enabled_plugins)
     endif()
     foreach(id IN LISTS enabled)
         set(owner "${pluginOrigin_${id}}")
-        set(testsEnabled OFF)
-        if(owner STREQUAL "engine")
-            if(PANGU_BUILD_ENGINE_TESTS)
-                set(testsEnabled ON)
-            endif()
-        else()
-            set(testsEnabled "${projectTests}")
-        endif()
-        pangu_test_context(OWNER "${owner}" ENABLED "${testsEnabled}" PLUGIN_ID "${id}")
-        if(owner STREQUAL "engine")
-            set(sourceRoot "${PAEP_ENGINE_ROOT}")
-        else()
+        set(sourceRoot "${PAEP_ENGINE_ROOT}")
+        if(owner STREQUAL project)
             set(sourceRoot "${PAEP_PROJECT_ROOT}")
         endif()
-        file(
-            RELATIVE_PATH
-            relative
-            "${sourceRoot}"
-            "${pluginSource_${id}}"
-        )
-        pangu_add_owned_subdirectory(
-            SOURCE_DIR "${pluginSource_${id}}"
-            OWNER "${owner}"
-            RELATIVE_BINARY_DIR "${relative}"
-            EXCLUDE_FROM_ALL
-        )
+        _pangu_add_plugin("${id}" "${pluginSource_${id}}" "${owner}" "${sourceRoot}" "${projectTests}")
     endforeach()
+endfunction()
+
+function(
+    _pangu_add_plugin
+    id
+    source
+    owner
+    sourceRoot
+    projectTests
+)
+    get_property(added GLOBAL PROPERTY "PANGU_PLUGIN_ADDED_${id}")
+    if(added STREQUAL source)
+        return()
+    elseif(added)
+        message(FATAL_ERROR "Duplicate Plugin ID ${id}: ${added} and ${source}")
+    endif()
+    if(PANGU_SHARED_HOST_CONSUMER AND owner STREQUAL "engine")
+        message(FATAL_ERROR "Engine plugin ${id} must be built by the shared ${PANGU_TARGET_KIND} producer")
+    endif()
+    set_property(
+        GLOBAL
+        PROPERTY
+            "PANGU_PLUGIN_ADDED_${id}"
+                "${source}"
+    )
+    set(PANGU_PLUGIN_ID "${id}")
+    set(PANGU_PLUGIN_SOURCE "${source}")
+    set(testsEnabled OFF)
+    if(owner STREQUAL "engine")
+        if(PANGU_PROJECT_OWNER_BUILD)
+            pangu_owned_build_root(engineBuild engine)
+            set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${engineBuild}/Bin")
+            set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${engineBuild}/Lib")
+            set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${engineBuild}/Lib")
+        endif()
+        if(PANGU_BUILD_ENGINE_TESTS)
+            set(testsEnabled ON)
+        endif()
+    else()
+        set(testsEnabled "${projectTests}")
+    endif()
+    pangu_test_context(OWNER "${owner}" ENABLED "${testsEnabled}" PLUGIN_ID "${id}")
+    file(
+        RELATIVE_PATH
+        relative
+        "${sourceRoot}"
+        "${source}"
+    )
+    pangu_add_owned_subdirectory(
+        SOURCE_DIR "${source}"
+        OWNER "${owner}"
+        RELATIVE_BINARY_DIR "${relative}"
+        EXCLUDE_FROM_ALL
+    )
+endfunction()
+
+function(
+    _pangu_select_project_plugins
+    engineRoot
+    projectRoot
+    name
+    kind
+    requests
+)
+    file(REAL_PATH "${engineRoot}" engineReal)
+    file(REAL_PATH "${projectRoot}" projectReal)
+    if(engineReal STREQUAL projectReal)
+        message(FATAL_ERROR "Engine and project roots point to the same real directory: ${engineRoot}, ${projectRoot}")
+    endif()
+    set(visibleIds)
+    foreach(owner IN ITEMS engine project)
+        set(root "${${owner}Root}")
+        pangu_discover_plugins(ENGINE_ROOT "${root}" OUTPUT_JSON plugins)
+        string(JSON count LENGTH "${plugins}" plugins)
+        math(EXPR last "${count} - 1")
+        if(count GREATER 0)
+            foreach(index RANGE ${last})
+                string(
+                    JSON id
+                    GET "${plugins}"
+                    plugins
+                    ${index}
+                    id
+                )
+                string(
+                    JSON source
+                    GET "${plugins}"
+                    plugins
+                    ${index}
+                    source_dir
+                )
+                get_property(previous GLOBAL PROPERTY "PANGU_VISIBLE_PLUGIN_${id}")
+                get_property(previousRoot GLOBAL PROPERTY "PANGU_PLUGIN_ROOT_${id}")
+                if(previous AND (NOT previous STREQUAL source OR NOT previousRoot STREQUAL root))
+                    message(
+                        FATAL_ERROR
+                        "Duplicate Plugin ID ${id}: ${previous} (${previousRoot}) and ${source} (${root})"
+                    )
+                endif()
+                set_property(
+                    GLOBAL
+                    PROPERTY
+                        "PANGU_PLUGIN_ROOT_${id}"
+                            "${root}"
+                )
+                set_property(
+                    GLOBAL
+                    PROPERTY
+                        "PANGU_VISIBLE_PLUGIN_${id}"
+                            "${source}"
+                )
+                set("source_${id}" "${source}")
+                list(APPEND visibleIds "${id}")
+                set("root_${id}" "${root}")
+                set("owner_${id}" "${owner}")
+            endforeach()
+        endif()
+    endforeach()
+    string(TOLOWER "${kind}" key)
+    string(JSON count LENGTH "${requests}" "${key}")
+    set(selected)
+    if(count GREATER 0)
+        math(EXPR last "${count} - 1")
+        foreach(index RANGE ${last})
+            string(
+                JSON id
+                GET "${requests}"
+                "${key}"
+                ${index}
+                id
+            )
+            string(
+                JSON modules
+                GET "${requests}"
+                "${key}"
+                ${index}
+                modules
+            )
+            if(NOT id IN_LIST visibleIds)
+                message(FATAL_ERROR "${name} ${kind}: invisible plugin ${id}, modules ${modules}")
+            endif()
+            _pangu_add_plugin("${id}" "${source_${id}}" "${owner_${id}}" "${root_${id}}" OFF)
+            string(JSON length LENGTH "${modules}")
+            if(length GREATER 0)
+                math(EXPR end "${length} - 1")
+                foreach(i RANGE ${end})
+                    string(JSON module GET "${modules}" ${i})
+                    get_property(target GLOBAL PROPERTY "PANGU_PLUGIN_MODULE:${id}:${module}")
+                    if(NOT DEFINED target)
+                        message(
+                            FATAL_ERROR
+                            "${name} ${kind}: plugin ${id} does not provide module ${module} (${source_${id}})"
+                        )
+                    endif()
+                    list(APPEND selected "${target}")
+                endforeach()
+            endif()
+        endforeach()
+    endif()
+    list(REMOVE_DUPLICATES selected)
+    set_property(
+        GLOBAL
+        PROPERTY
+            "PANGU_PROJECT_PLUGINS_${name}_${kind}"
+                "${selected}"
+    )
+endfunction()
+
+function(pangu_resolve_project_plugins)
+    cmake_parse_arguments(PARSE_ARGV 0 arg "" "OUT;PROJECT;KIND" "")
+    if(
+        arg_UNPARSED_ARGUMENTS
+        OR arg_KEYWORDS_MISSING_VALUES
+        OR NOT DEFINED
+            arg_OUT
+        OR NOT DEFINED
+            arg_PROJECT
+        OR NOT arg_KIND
+            MATCHES
+            "^(Game|Editor)$"
+    )
+        message(FATAL_ERROR "pangu_resolve_project_plugins requires OUT <var> PROJECT <name> KIND <Game|Editor>")
+    endif()
+    get_property(selected GLOBAL PROPERTY "PANGU_PROJECT_PLUGINS_${arg_PROJECT}_${arg_KIND}")
+    set("${arg_OUT}" "${selected}" PARENT_SCOPE)
 endfunction()

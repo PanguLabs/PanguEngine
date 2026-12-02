@@ -8,7 +8,7 @@
       "name": "linux",
       "displayName": "Linux Clang 23 / libc++ / Ninja",
       "inherits": "pangu-ninja",
-      "binaryDir": "$env{HOME}/PanguEngineBuild/Linux",
+      "binaryDir": "$env{HOME}/PanguEngineBuild/Linux/Editor/Modular/Release/Native",
       "condition": {
         "type": "equals",
         "lhs": "${hostSystemName}",
@@ -17,7 +17,26 @@
       "toolchainFile": "${sourceDir}/cmake/Platform/Linux/Toolchain.cmake",
       "cacheVariables": {
         "PANGU_LINK_MODE": "Modular",
-        "CMAKE_CXX_COMPILER_CLANG_SCAN_DEPS": "$env{LLVM_ROOT}/bin/clang-scan-deps"
+        "CMAKE_CXX_COMPILER_CLANG_SCAN_DEPS": "$env{LLVM_ROOT}/bin/clang-scan-deps",
+        "PANGU_TARGET_KIND": "Editor"
+      }
+    },
+    {
+      "name": "linux-game-monolithic",
+      "inherits": "linux",
+      "binaryDir": "$env{HOME}/PanguEngineBuild/Linux/Game/Monolithic/Release/Native",
+      "cacheVariables": {
+        "PANGU_TARGET_KIND": "Game",
+        "PANGU_LINK_MODE": "Monolithic"
+      }
+    },
+    {
+      "name": "linux-game-modular",
+      "inherits": "linux",
+      "binaryDir": "$env{HOME}/PanguEngineBuild/Linux/Game/Modular/Release/Native",
+      "cacheVariables": {
+        "PANGU_TARGET_KIND": "Game",
+        "PANGU_LINK_MODE": "Modular"
       }
     }
   ],
@@ -49,6 +68,14 @@
         "PanguTestsFull"
       ],
       "jobs": 1
+    },
+    {
+      "name": "linux-game-monolithic",
+      "configurePreset": "linux-game-monolithic"
+    },
+    {
+      "name": "linux-game-modular",
+      "configurePreset": "linux-game-modular"
     }
   ],
   "testPresets": [
@@ -101,6 +128,16 @@
       "execution": {
         "noTestsAction": "error"
       }
+    },
+    {
+      "name": "linux-game-monolithic",
+      "inherits": "linux",
+      "configurePreset": "linux-game-monolithic"
+    },
+    {
+      "name": "linux-game-modular",
+      "inherits": "linux",
+      "configurePreset": "linux-game-modular"
     }
   ],
   "workflowPresets": [

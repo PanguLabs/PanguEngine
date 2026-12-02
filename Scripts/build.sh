@@ -9,11 +9,11 @@ PanguEngine 本机构建（Linux / macOS / iOS）
       bash Scripts/build.sh --action <操作> [选项]
 无参数仅显示帮助，不执行构建。详细说明见 Scripts/README.md。
 
-操作          平台              用途
-help          全部              显示构建清单与参数（也可用 --help / --list）
-configure     全部              仅配置 CMake
-build         全部              配置并构建普通 ALL，或 --target 指定目标
-runtime       全部              关闭测试、基准，仅构建正式引擎目标
+操作          可选目标平台       用途
+help          —                 显示构建清单与参数（也可用 --help / --list）
+configure     Linux/macOS/iOS   仅配置 CMake
+build         Linux/macOS/iOS   配置并构建所选平台的默认目标，或 --target 指定目标
+runtime       Linux/macOS/iOS   关闭测试、基准，仅构建正式引擎目标
 fast          Linux/macOS       配置、准备并运行快速测试集合
 precommit     Linux/macOS       配置、准备并运行提交前测试集合
 full          Linux/macOS       配置、准备并运行完整测试集合
@@ -25,6 +25,8 @@ mobile-link   iOS               编译根工程并验证真实 Module 最终链�
   --config Release|Debug               默认 Release
   --link-mode Modular|Monolithic      桌面默认 Modular，iOS 默认 Monolithic
   --target <目标名>                    仅用于 build，传入实际 CMake Target 名
+  --project <目录或 Project.toml>     构建一个桌面项目（Editor Modular、Game Modular/Monolithic）
+  --kind Editor|Game                  桌面默认 Editor，Monolithic 与 iOS 默认 Game
   --jobs <正整数>                      可选构建并行数，省略时沿用现有 Preset/环境
   --fresh                             显式请求 cmake --fresh 重新配置
   --dry-run                           只显示命令，不检查工具链或执行构建
@@ -40,6 +42,7 @@ mobile-link 不运行设备程序，不代表打包或签名；源码锁校验�
 示例：
   bash Scripts/build.sh fast
   bash Scripts/build.sh build --config Debug --target PanguEngineHost
+  bash Scripts/build.sh build --kind Game --target PanguGame
   bash Scripts/build.sh full --link-mode Monolithic --dry-run
   bash Scripts/build.sh build --platform ios
   bash Scripts/build.sh mobile-link --platform ios --link-mode Modular
@@ -63,6 +66,8 @@ platform=$host_platform
 config=Release
 link_mode=''
 target=''
+project=''
+kind=''
 jobs=''
 fresh=0
 dry_run=0
@@ -72,7 +77,7 @@ while [ "$#" -gt 0 ]; do
         --help|-h|--list) action=help; action_set=1; shift ;;
         --fresh) fresh=1; shift ;;
         --dry-run) dry_run=1; shift ;;
-        --action|--platform|--config|--link-mode|--target|--jobs)
+        --action|--platform|--config|--link-mode|--target|--jobs|--project|--kind)
             option=$1
             [ "$#" -ge 2 ] && [ -n "$2" ] && [[ $2 != -* ]] || fail "$option 需要参数值"
             case "$option" in
@@ -83,6 +88,8 @@ while [ "$#" -gt 0 ]; do
                 --config) config=$2 ;;
                 --link-mode) link_mode=$2 ;;
                 --target) target=$2 ;;
+                --project) project=$2 ;;
+                --kind) kind=$2 ;;
                 --jobs) jobs=$2 ;;
             esac
             shift 2 ;;
@@ -105,6 +112,7 @@ case "$config" in Release|Debug) ;; *) fail 'Config 必须为 Release 或 Debug'
 case "$link_mode" in ''|Modular|Monolithic) ;; *) fail 'LinkMode 必须为 Modular 或 Monolithic' ;; esac
 if [ -n "$jobs" ] && ! [[ $jobs =~ ^[1-9][0-9]*$ ]]; then fail 'Jobs 必须为正整数'; fi
 if [ -n "$target" ] && [ "$action" != build ]; then fail 'Target 仅用于 build'; fi
+case "$kind" in ''|Editor|Game) ;; *) fail 'Kind 必须为 Editor 或 Game' ;; esac
 if [ "$action" = help ]; then usage; exit 0; fi
 
 case "$host_platform:$platform" in
@@ -123,6 +131,16 @@ if [ "$action" = mobile-link ] && { [ "$mobile" -ne 1 ] || [ "$config" != Releas
 fi
 if [ -z "$link_mode" ]; then
     if [ "$mobile" -eq 1 ]; then link_mode=Monolithic; else link_mode=Modular; fi
+fi
+if [ -n "$project" ] && { [ "$action" != build ] || [ "$mobile" -eq 1 ]; }; then
+    fail '--project 仅用于 Linux/macOS build'
+fi
+if [ -z "$kind" ]; then
+    if [ "$mobile" -eq 1 ] || [ "$link_mode" = Monolithic ]; then kind=Game; else kind=Editor; fi
+fi
+if [ "$kind" = Editor ]; then
+    [ "$mobile" -eq 0 ] || fail 'iOS 仅支持 Kind Game'
+    [ "$link_mode" = Modular ] || fail 'Kind Editor 仅支持 Modular 链接模式'
 fi
 
 source_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -146,6 +164,13 @@ if [ "$dry_run" -eq 0 ]; then
     fi
 fi
 
+if [ -n "$project" ]; then
+    case "$project" in /*) ;; *) project="$PWD/$project" ;; esac
+    run cmake "-Dmanifest=$project" "-Dconfig=$config" "-Dtarget=$target" "-Dkind=$kind" \
+        "-DlinkMode=$link_mode" "-Djobs=$jobs" "-Dfresh=$fresh" -P "$source_root/cmake/BuildDesktopProject.cmake"
+    exit 0
+fi
+
 testing=ON
 if [ "$action" = runtime ] || { [ "$mobile" -eq 1 ] && [ "$action" != mobile-link ]; }; then testing=OFF; fi
 benchmarks=OFF
@@ -154,14 +179,29 @@ configure_args=(--preset "$preset" "-DCMAKE_BUILD_TYPE=$config" "-DPANGU_LINK_MO
     "-DBUILD_TESTING=$testing" "-DPANGU_BUILD_ENGINE_TESTS=$testing"
     "-DPANGU_BUILD_BENCHMARKS=$benchmarks" "-DPANGU_BUILD_META_BENCHMARKS=$benchmarks")
 [ "$fresh" -eq 0 ] || configure_args+=(--fresh)
+explicit_graph=0
+if [ "$mobile" -eq 0 ] && { [ "$config" != Release ] || [ "$kind" = Game ]; }; then
+    explicit_graph=1
+    native_graph="$build_root/$kind/$link_mode/$config/Native"
+    configure_args+=(-B "$native_graph" "-DPANGU_TARGET_KIND=$kind")
+fi
 
-printf '源码：%s\n构建：%s；%s / %s；操作 %s\n' "$source_root" "$build_root" "$config" "$link_mode" "$action"
+printf '源码：%s\n构建：%s；%s / %s / %s；操作 %s\n' "$source_root" "$build_root" "$config" "$kind" "$link_mode" "$action"
 cd -- "$source_root"
 run cmake "${configure_args[@]}"
 if [ "$action" != configure ]; then
     build_preset=$preset
     [ "$test_action" -eq 0 ] || build_preset=$preset-$action
     build_args=(--build --preset "$build_preset")
+    if [ "$explicit_graph" -eq 1 ]; then
+        build_args=(--build "$native_graph")
+        case "$action" in
+            fast) build_args+=(--target PanguTestsFast) ;;
+            precommit) build_args+=(--target PanguTestsPrecommit) ;;
+            full) build_args+=(--target PanguTestsFull) ;;
+        esac
+        if [ "$test_action" -eq 1 ] && [ -z "$jobs" ]; then build_args+=(--parallel 1); fi
+    fi
     [ -z "$jobs" ] || build_args+=(--parallel "$jobs")
     if [ -n "$target" ]; then build_args+=(--target "$target")
     elif [ "$action" = benchmarks ]; then
@@ -169,7 +209,11 @@ if [ "$action" != configure ]; then
     fi
     run cmake "${build_args[@]}"
 fi
-if [ "$test_action" -eq 1 ]; then run ctest --preset "$preset-$action"; fi
+if [ "$test_action" -eq 1 ]; then
+    test_args=(--preset "$preset-$action")
+    [ "$explicit_graph" -eq 0 ] || test_args+=(--test-dir "$native_graph")
+    run ctest "${test_args[@]}"
+fi
 if [ "$action" = mobile-link ]; then
     link_args=("-DPANGU_ENGINE_SOURCE_DIR=$source_root"
         "-DPANGU_TEST_ROOT=$build_root/Tests/ModuleLinkModes/$link_mode" "-DPANGU_TARGET_PRESET=$preset"

@@ -182,3 +182,9 @@ ProjectIntegration.PluginTestOwnership.Project、ProjectIntegration.PluginTestOw
 正式用例位于 `Tests/EngineHost`，覆盖 Startup、Failure、Shutdown、Scope、ServiceAccess、Concurrency 和 Modular 真实物理卸载；`Tests/Module/ScopeResourceAccessTests.cpp` 覆盖底层精确查询。MinimalHostSmoke 及其夹具位于 `Tests/EngineHost/Fixtures/MinimalHost`，随 Engine 测试固定进入 precommit/full，独立 Project 保留消费集合/部署/增量/双模式测试。Modular 的 ModuleRegression 构建最小宿主并运行旧 Module Mono 和新增 EngineHost Mono，不能仅以根 Modular 用例替代。
 
 失败阶段测试配置真实可观测业务候选，确认常驻失败不继续业务 Query；并发测试检查每次竞态 TryBorrow 的成功值或失败错误，若竞态成功则保留 Borrow 至关闭后，确认其独立阻止完成，不要求调度必然产生成功。规格补强对应 `NonBusyStopFailurePreservesStartupFailure` 与 `QueriedAccessSurvivesPhysicalUnload`，分别验证 E1/E2 分离和新具名令牌跨真实卸载。实际三桌面双模式和两移动双模式证据统一记录于[EngineHost 验收](../docs/superpowers/plans/2026-11-07-engine-host-lifecycle-validation.md)，移动仅最终链接/宿主检查，不运行交叉 GTest。
+
+## 项目产品与交付验收
+
+`ProjectIntegration.Manifest`、`Layout`、`NativeTargets`、`EditorActivation`、`ExternalSwitch`、`ProjectPlugins`、`GameEntry`、`Deployment` 与 `AndroidPackage` 按各自主机条件登记，分别检查清单、源码及产物归属、原生依赖、激活、外部图切换、插件隔离、业务渲染、可搬移目录与 Android 包隔离。ExternalSwitch 在正式共享 checkout 上验证修订；Linux 单项超时为 1800 秒。Engine CTest 使用引擎自带夹具，独立 RpgGame 在其仓库中维护产品身份与首帧启动断言。
+
+Windows 项目和插件的嵌套图以及 Renderer.ProjectShaders 在 `Build/Windows/T/<短键>` 生成可变夹具，避免宿主图目录、用例名与工具输出名叠加超过 Windows 文件名上限。短键由顶层构建图的物理路径与完整 CTest 名派生；同级 owner 文件保留两者，运行内按原先的 stage 和 runId 隔离。GoogleTest 仍为每个用例单独生成 XML。

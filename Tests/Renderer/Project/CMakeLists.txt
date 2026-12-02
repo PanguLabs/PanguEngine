@@ -70,7 +70,8 @@ if(PANGU_RENDERER_TEST_TRIANGLE OR PANGU_RENDERER_TEST_TRIANGLE_LINK)
     )
     file(
         GENERATE OUTPUT "${CMAKE_BINARY_DIR}/${drawTarget}Artifacts.cmake"
-        CONTENT "set(executable [==[$<TARGET_FILE:${drawTarget}>]==])\n"
+        CONTENT
+            "set(executable [==[$<TARGET_FILE:${drawTarget}>]==])\nset(application [==[$<TARGET_FILE:PanguApplication>]==])\n"
     )
 endif()
 file(

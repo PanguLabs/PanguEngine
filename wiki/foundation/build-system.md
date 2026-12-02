@@ -42,7 +42,7 @@ pangu_initialize()
 已实现 `BuildTools/PanguBuildTool`、`cmake/PanguPlugins.cmake` 的发现/启用接线及 `cmake/PanguEngineRevision.cmake` 的 Project Git 锁定校验。`ENGINE_ROOT` / `PROJECT_ROOT` 参数指向持有 `Plugins/` 的工程根。Engine standalone 默认启用内部测试；嵌入 Project 时内部测试默认关闭，父级拥有 `BUILD_TESTING`，需要时另开 `PANGU_BUILD_ENGINE_TESTS`。Project 及 Game/Editor STATIC Catalog、Assets 和显式 SHARED 部署以正式测试夹具验收；ModuleManager 原生 Loader 的当前实现与双模式实际验收见[新验收](../../docs/superpowers/plans/2026-11-06-module-manager-link-modes-validation.md)；PanguMetaTool 首版现已单独实现，App 发布未因此实现。平台命令、结果和性能证据见[本次验收](../../docs/superpowers/plans/2026-11-04-source-plugins-project-build-validation.md)。
 
 Project Git 锁校验使用 `git --no-optional-locks` 只读查询，禁止因状态检查刷新共享源码的 Git 索引。
-HEAD、tracked dirty、子模块及显式 override 的判定保持不变；查询失败或真实不一致仍拒绝，不重试吞错。
+严格检查在实际 HEAD 与锁不同后立即报告 checkout、期望与实际 SHA。HEAD 匹配时继续检查 tracked dirty 和递归子模块；显式本地 override 也收集完整状态。
 
 ## CMake Target 命名与职责（Frozen）
 
@@ -86,13 +86,21 @@ Linux 和 macOS 只为应用及其实际链接的本地共享库启用部署搜�
 
 正式构建输出**按宿主文件系统隔离**：Windows/Android 使用 Windows NTFS；Ubuntu 真机使用本地 ext4；macOS/iOS 使用 macOS APFS。源码仍为 Windows 上唯一工作区，Linux 与 macOS 直接从 SMB 挂载读取同一份源码；不再要求正式构建输出都位于源码仓库内。不再借用 `.probe/` 存放正式构建结果：
 
-| 目标平台 | 构建宿主 / 文件系统 | 正式 BinaryDir（相对于宿主） |
+| 目标平台 | 构建宿主 / 文件系统 | Engine 平台根（相对于宿主） |
 | --- | --- | --- |
 | Windows | Windows / NTFS | `${sourceDir}/Build/Windows` |
 | Linux | Ubuntu 真机 / ext4 | `$HOME/PanguEngineBuild/Linux` |
 | macOS | macOS / APFS | `$HOME/PanguEngineBuild/macOS` |
 | Android | Windows / NTFS | `${sourceDir}/Build/Android` |
 | iOS | macOS / APFS | `$HOME/PanguEngineBuild/iOS` |
+
+正式 preset 的 BinaryDir 为平台根下的 `<Game|Editor>/<Monolithic|Modular>/Release/Native`。桌面短名默认 Editor + Modular，另提供 `<平台>-game-modular` 和 `<平台>-game-monolithic`。移动短名默认 Game + Monolithic。其他配置使用独立 binary dir。Engine 顶层持有 Ninja 图，`pangu_add_project_directory(SOURCE_DIR ... BUILD_ROOT ... NAME ...)` 将业务子目录接入同一张图。Windows/Android 的项目平台根位于项目自己的 `Build/<平台>`，Linux/macOS/iOS 使用 `$HOME/PanguProjectBuild/<项目名>/<平台>`。各根记录真实源码目录，拒绝不同源码占用；子目录保存本项目的对象、生成物和产物。旧独立夹具继续支持仅传链接模式，单体模式推导 Game。
+
+桌面 Editor 和 Game 的 Modular 构建支持[按项目发起构建](../../Scripts/README.md#按项目构建桌面-editor-和-game)。引擎 Native 图生产通用宿主、Runtime 和所需的引擎插件。外部项目在自己的 `<用途>/Modular/<配置>/Native/` 中保存消费图和项目产物，通过 CMake 构建树导入目标消费引擎。内部和外部项目可分别发起构建，再用同一宿主按清单启动。曾使用 `Intermediate/` 保存消费图的项目，首次构建时在 `Native/` 重新配置。
+
+桌面原先的 `<平台>-foreign` 与 `<平台>-game-modular-foreign` presets 已退役。原来通过 `-DPANGU_EXTERNAL_PROJECT` 传入的桌面项目，改用脚本的 `-Project`（Windows）或 `--project`（Linux、macOS）。旧桌面构建树重新配置时会提示迁移。`PANGU_EXTERNAL_PROJECT` 保留给移动端的外部 Modular 构建，Android Gradle 使用此选项生成独立打包图。
+
+内部项目由 `Projects/<名称>/Project.toml` 声明游戏模块及可选的编辑器模块。`<名称>ForGame` 与 `<名称>ForEditor` 分别准备对应宿主和项目模块，`<名称>DeployGame` 在项目所属配置的 `Deploy/` 生成独立运行目录。桌面按项目入口也可构建 Game Monolithic。内部项目走引擎 Native 图的单项目目标，外部项目走自己的 CMake 顶层，复用 `Templates/PanguProject/CMakeLists.txt` 的接入契约。外部项目在根目录的 `Engine.commit` 写入完整 Engine 提交标识，正式配置设置 `PANGU_ENGINE_ALLOW_LOCAL_OVERRIDE=OFF`。[项目构建图决策](../decisions/0020-project-graphs.md)
 
 通过 `ssh moozen-ubuntu` 登录 Ubuntu 真机，自动化 SSH 可加 `-o BatchMode=yes`。从 SMB3/CIFS 挂载的源码目录 `/home/moozen/WindowsGit/PanguEngine` 执行 `cmake --preset linux`、`cmake --build --preset linux`、`ctest --preset linux`，所有正式 Linux 构建文件写入 ext4 的 `/home/moozen/PanguEngineBuild/Linux`。新宿主首次配置时由 preset 创建本地构建树，不复用旧宿主的 CMake Cache。
 

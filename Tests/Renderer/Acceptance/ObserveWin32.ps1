@@ -1,7 +1,12 @@
 param(
     [Parameter(Mandatory = $true)][string]$Executable,
     [Parameter(Mandatory = $true)][ValidateSet('Modular', 'Monolithic')][string]$LinkMode,
-    [ValidateSet('FirstFrame', 'FirstTriangle', 'IndexedMesh', 'MeshTransform')][string]$Target = 'FirstFrame'
+    [ValidateSet('FirstFrame', 'FirstTriangle', 'IndexedMesh', 'MeshTransform')][string]$Target = 'FirstFrame',
+    [string]$Project,
+    [string]$Scene,
+    [string]$WorkingDirectory,
+    [ValidateSet('Red', 'Green')][string]$ShaderColor,
+    [switch]$VerifyPackage
 )
 
 $ErrorActionPreference = 'Stop'
@@ -118,10 +123,11 @@ public sealed class ObservedRenderer : IDisposable
     public string Output { get { lock (output) { return output.ToString(); } } }
     public string Errors { get { lock (errors) { return errors.ToString(); } } }
 
-    public ObservedRenderer(string executable, string frameLabel)
+    public ObservedRenderer(string executable, string frameLabel) : this(executable, frameLabel, "", null) {}
+    public ObservedRenderer(string executable, string frameLabel, string arguments, string workingDirectory)
     {
-        var settings = new ProcessStartInfo(executable);
-        settings.WorkingDirectory = System.IO.Path.GetDirectoryName(executable);
+        var settings = new ProcessStartInfo(executable, arguments);
+        settings.WorkingDirectory = workingDirectory ?? System.IO.Path.GetDirectoryName(executable);
         settings.UseShellExecute = false;
         settings.CreateNoWindow = true;
         settings.RedirectStandardOutput = true;
@@ -233,7 +239,7 @@ $transform = $Target -eq 'MeshTransform'
 $isIndexed = $Target -eq 'IndexedMesh' -or $transform
 $frameLabel = if ($isTriangle) { 'first-triangle' } elseif ($isIndexed) { 'indexed-mesh' } else { 'first-frame' }
 [RendererDesktop]::UsePhysicalPixels()
-if ($isTriangle) {
+if ($isTriangle -and !$Project -and !$Scene) {
     Test-ShaderRejection 'MissingFragment' 'Graph.frag' { param($path) Remove-Item -LiteralPath $path }
     Test-ShaderRejection 'MissingRootSignature' 'default.rootsig' { param($path) Remove-Item -LiteralPath $path }
     Test-ShaderRejection 'EmptyFragment' 'Graph.frag' { param($path) [IO.File]::WriteAllBytes($path, [byte[]]@()) }
@@ -248,12 +254,28 @@ if ($isTriangle) {
     }
 }
 
-$run = [ObservedRenderer]::new($Executable, $frameLabel)
+$launchArguments = @()
+if ($Project) { $launchArguments += @('--project', ('"' + $Project + '"')) }
+if ($Scene) { $launchArguments += @('--scene', $Scene) }
+if (!$WorkingDirectory) { $WorkingDirectory = [IO.Path]::GetDirectoryName($Executable) }
+$run = [ObservedRenderer]::new($Executable, $frameLabel, ($launchArguments -join ' '), $WorkingDirectory)
 try {
     Wait-For { $run.App.Refresh(); $run.App.MainWindowHandle -ne [IntPtr]::Zero } 'the Win32 window'
     $window = $run.App.MainWindowHandle
     $sizeA = [RendererDesktop]::ClientSize($window)
-    if ($isIndexed) {
+    if ($ShaderColor) {
+        $wanted = if ($ShaderColor -eq 'Red') { '#FF0000' } else { '#00FF00' }
+        $updatedColors = @($wanted, $wanted, '#000000', '#000000')
+        Read-TrianglePixels 'project shader' $updatedColors
+        if (!$VerifyPackage) {
+            [IO.File]::WriteAllText((Join-Path $WorkingDirectory 'stop'), '')
+            if (!$run.App.WaitForExit(15000) -or $run.App.ExitCode -ne 0) {
+                throw "Project shader fixture failed to stop (exit=$($run.App.ExitCode))"
+            }
+            return
+        }
+    }
+    elseif ($isIndexed) {
         $quadColors = '#00BC00', '#BC0000', '#000000'
         Write-Output (Read-TrianglePixels 'initial quad' $quadColors)
         if ($transform) {
@@ -316,13 +338,22 @@ try {
     }
 
     $loaded = @{}
+    $directory = [IO.Path]::GetDirectoryName($Executable)
     foreach ($module in $run.App.Modules) {
-        if ($module.ModuleName -match '^(PanguRenderer|D3D12Core|amd_ags_x64)[.]dll$') {
+        $packaged = Join-Path $directory $module.ModuleName
+        if ($VerifyPackage -and (Test-Path -LiteralPath $packaged -PathType Leaf) -and $packaged -ne $module.FileName) {
+            throw "Packaged library resolved elsewhere: $($module.FileName)"
+        }
+        if ($VerifyPackage -and
+            !$module.FileName.StartsWith("$directory\", [StringComparison]::OrdinalIgnoreCase) -and
+            !$module.FileName.StartsWith("$env:SystemRoot\", [StringComparison]::OrdinalIgnoreCase)) {
+            throw "Loaded outside the package or Windows system directories: $($module.FileName)"
+        }
+        if ($module.ModuleName -match '^(Pangu.*|D3D12Core|amd_ags_x64)[.]dll$') {
             $loaded[$module.ModuleName] = $module.FileName
             Write-Output "Loaded $($module.FileName)"
         }
     }
-    $directory = $run.App.StartInfo.WorkingDirectory
     if ($loaded['D3D12Core.dll'] -ne (Join-Path $directory 'D3D12/D3D12Core.dll') -or
         $loaded['amd_ags_x64.dll'] -ne (Join-Path $directory 'amd_ags_x64.dll')) {
         throw "$Target did not load its deployed D3D12 Agility and AMD runtime"

@@ -4,6 +4,9 @@ file(READ "${compileDatabase}" commands)
 string(JSON commandCount LENGTH "${commands}")
 set(callbackCount 0)
 math(EXPR lastEntry "${commandCount} - 1")
+if(NOT DEFINED callbackPath)
+    set(callbackPath "[/\\\\]Project[/\\\\]${target}[.]cpp$")
+endif()
 foreach(index RANGE 0 "${lastEntry}")
     string(
         JSON source
@@ -11,7 +14,7 @@ foreach(index RANGE 0 "${lastEntry}")
         "${index}"
         file
     )
-    if(source MATCHES "[/\\\\]Project[/\\\\]${target}[.]cpp$")
+    if(source MATCHES "${callbackPath}")
         string(
             JSON callbackObject
             GET "${commands}"

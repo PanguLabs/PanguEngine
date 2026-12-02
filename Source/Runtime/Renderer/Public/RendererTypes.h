@@ -6,6 +6,8 @@
 #include <compare>
 #include <cstdint>
 #include <optional>
+#include <string>
+#include <vector>
 
 struct ANativeActivity;
 
@@ -24,6 +26,14 @@ struct RendererOpenDesc
 #endif
     // 仅在 Open 期间借用，完成上传后由设备持有缓冲。
     const IndexedQuad* Quad{};
+    // UTF-8 的绝对路径，定位清单选择的 CompiledShaders 目录。
+    // 显式默认值使原有指定初始化调用可省略新字段，避免缺省字段诊断。
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    std::string ShaderRoot{};
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    std::string ProjectName{};
+    // 空表是显式空集。独立应用省略选择，继续使用自身部署的文件。
+    std::optional<std::vector<std::string>> ShaderFiles = std::nullopt;
 };
 
 struct LinearColor

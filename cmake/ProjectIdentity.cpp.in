@@ -1,0 +1,21 @@
+#include <@header@>
+
+#include <ModuleIdentity.h>
+#include <array>
+
+namespace
+{
+// 目标编译器求值源码身份。宿主构建工具读取此专用对象，交叉构建无需执行目标代码。
+struct IdentityRecord
+{
+    char Boundary{};
+    std::array<char, 16> Prefix{};
+    std::array<char, 32> Id{};
+    char Terminator{};
+};
+static_assert(sizeof(IdentityRecord) == 50);
+[[gnu::used]] constexpr IdentityRecord kIdentity{
+    .Prefix = {'P', 'a', 'n', 'g', 'u', 'M', 'o', 'd', 'u', 'l', 'e', 'I', 'd', 'V', '0', '1'},
+    .Id = pg::module::FormatModuleId(@symbol@),
+};
+} // namespace

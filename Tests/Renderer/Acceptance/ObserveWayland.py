@@ -1,11 +1,11 @@
 """在独立的嵌套 Wayland 桌面验证呈现像素、调整窗口尺寸和关闭。"""
 
+import argparse
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
-import sys
 import tempfile
 import time
 
@@ -45,7 +45,7 @@ def windows(node):
         yield from windows(child)
 
 
-def observe(executable, target, runtime):
+def observe(args, runtime):
     tools = dict(os.environ)
     loader_debug = tools.pop("LD_DEBUG", None)
     parent_display = Path(tools["XDG_RUNTIME_DIR"]) / tools.get("WAYLAND_DISPLAY", "wayland-0")
@@ -71,15 +71,18 @@ def observe(executable, target, runtime):
                     return str(ipc), display.name
 
             tools["SWAYSOCK"], tools["WAYLAND_DISPLAY"] = wait_for("nested Wayland compositor", sockets)
-            verify_window(executable, target, tools, loader_debug)
+            verify_window(args, tools, loader_debug)
         finally:
             stop_process(compositor)
 
 
-def verify_window(executable, target, tools, loader_debug):
+def verify_window(args, tools, loader_debug):
     app_env = dict(tools)
-    if loader_debug:
-        app_env["LD_DEBUG"] = loader_debug
+    if args.loader_trace:
+        app_env.pop("LD_LIBRARY_PATH", None)
+    if args.loader_trace or loader_debug:
+        app_env["LD_DEBUG"] = "libs" if args.loader_trace else loader_debug
+    target = args.target
     triangle = target == "FirstTriangle"
     transformed = target == "MeshTransform"
     indexed = target == "IndexedMesh" or transformed
@@ -88,12 +91,17 @@ def verify_window(executable, target, tools, loader_debug):
     resized = (560, 360)
     # stderr 由外层部署验收读取，用于核对应用实际加载的 Pangu 模块。
     progress = Path(f"{label}.stdout")
-    with progress.open("w") as stream:
-        app = subprocess.Popen([executable], env=app_env, stdout=stream)
+    with progress.open("w") as stream, open(args.loader_trace or os.devnull, "w") as trace:
+        command_line = [args.executable]
+        if args.project:
+            command_line.extend(["--project", args.project])
+        if args.scene:
+            command_line.extend(["--scene", args.scene])
+        app = subprocess.Popen(command_line, env=app_env, stdout=stream, stderr=trace if args.loader_trace else None)
         try:
             def sample(size, positions, expected, tolerance):
                 ensure_running(app)
-                if f"Adding Vulkan swapchain @ {size[0]}x{size[1]}" not in progress.read_text():
+                if not args.shader_color and f"Adding Vulkan swapchain @ {size[0]}x{size[1]}" not in progress.read_text():
                     return False
                 tree = json.loads(command(["swaymsg", "-r", "-t", "get_tree"], tools))
                 view = next((w for w in windows(tree) if w.get("pid") == app.pid
@@ -125,6 +133,17 @@ def verify_window(executable, target, tools, loader_debug):
             def resize():
                 control(f"resize set width {resized[0]} px height {resized[1]} px")
 
+            if args.shader_color:
+                wanted = "ff0000" if args.shader_color == "Red" else "00ff00"
+                _, pixels = wait_for(
+                    "project shader color",
+                    lambda: sample(initial, [(25, 40), (25, 60), (75, 40)], [wanted, wanted, "000000"], 4),
+                )
+                print(f"{args.project}: {pixels}", flush=True)
+                control("kill")
+                if app.wait(timeout=8) != 0:
+                    raise RuntimeError(f"Project shader fixture exited with {app.returncode}")
+                return
             if indexed:
                 positions = ((31.25, 31.25), (68.75, 68.75), (5, 5))
                 colors = ("00BC00", "BC0000", "000000")
@@ -194,5 +213,11 @@ def verify_window(executable, target, tools, loader_debug):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="pg-", dir=os.environ["XDG_RUNTIME_DIR"]) as directory:
-        target = sys.argv[2] if len(sys.argv) > 2 else "FirstFrame"
-        observe(sys.argv[1], target, Path(directory))
+        parser = argparse.ArgumentParser()
+        parser.add_argument("executable")
+        parser.add_argument("target", nargs="?", default="FirstFrame")
+        parser.add_argument("--loader-trace")
+        parser.add_argument("--project")
+        parser.add_argument("--scene")
+        parser.add_argument("--shader-color", choices=["Red", "Green"])
+        observe(parser.parse_args(), Path(directory))

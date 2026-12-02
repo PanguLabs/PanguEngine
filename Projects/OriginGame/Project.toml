@@ -1,0 +1,6 @@
+[project]
+name = "OriginGame"
+
+[modules]
+game = "OriginGame"
+editor = "OriginEditor"

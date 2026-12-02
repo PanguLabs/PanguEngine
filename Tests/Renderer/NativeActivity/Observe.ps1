@@ -2,6 +2,8 @@
     [Parameter(Mandatory)][string]$LogPath,
     [string]$AndroidSdk = $env:ANDROID_HOME,
     [string]$Serial,
+    [string]$ProjectPackage,
+    [ValidateSet('clear', 'triangle', 'indexed-mesh', 'mesh-transform')][string]$Scene,
     [switch]$ClearFrame,
     [switch]$IndexedMesh,
     [switch]$MeshTransform
@@ -10,7 +12,7 @@
 $ErrorActionPreference = 'Stop'
 $adb = Join-Path $AndroidSdk 'platform-tools/adb.exe'
 $device = if ($Serial) { @('-s', $Serial) } else { @() }
-$package = 'com.pangulabs.nativeactivitycheck.gradle.agdk'
+$package = if ($ProjectPackage) { $ProjectPackage } else { 'com.pangulabs.nativeactivitycheck.gradle.agdk' }
 $activity = "$package/android.app.NativeActivity"
 $frameTag = if ($IndexedMesh -or $MeshTransform) { 'PanguIndexedMesh' } elseif ($ClearFrame) { 'PanguFirstFrame' } else { 'PanguFirstTriangle' }
 . (Join-Path $PSScriptRoot 'SurfaceFlinger.ps1')
@@ -42,7 +44,14 @@ function Wait-ActivityPresentation([int]$generation, $previous = $null) {
                 ($previous.Layer -notmatch '#\d+$' -or $presentation.Layer -ne $previous.Layer)))) {
             @($presentation.Layer) + $presentation.Latency |
                 Set-Content -LiteralPath "$LogPath.surface-$generation" -Encoding utf8
-            if ($ClearFrame -or (Save-GeometryScreenshot "$LogPath.window-$generation.png" $generation)) {
+            $framePath = "$LogPath.window-$generation.png"
+            if ((!$ProjectPackage -and $ClearFrame) -or (Save-GeometryScreenshot $framePath $generation)) {
+                if ($ProjectPackage -and (!$Scene -or $Scene -eq 'mesh-transform')) {
+                    $before = $script:meshCenter
+                    Start-Sleep -Milliseconds 450
+                    if (!(Save-GeometryScreenshot "$LogPath.motion-$generation.png" $generation) -or
+                        [Math]::Abs($script:meshCenter - $before) -lt 2) { continue }
+                }
                 return $presentation
             }
         }
@@ -69,7 +78,7 @@ function Save-GeometryScreenshot([string]$path, [int]$generation) {
 
     # 索引网格的期望值使用 sRGB，解码时应用设备截图内嵌的 ICC 配置。
     $bitmap = [System.Drawing.Bitmap]::new($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($path),
-                                          ($IndexedMesh.IsPresent -or $MeshTransform.IsPresent))
+                                          ($IndexedMesh.IsPresent -or $MeshTransform.IsPresent -or $ProjectPackage))
     try {
         $expected = if ($generation -eq 1) { @('6C6CDA', 'A0A095', '000000', '000000') }
                     else { @('000000', '000000', '6CDA6C', 'A095A0') }
@@ -84,6 +93,42 @@ function Save-GeometryScreenshot([string]$path, [int]$generation) {
             $positions = @(@(31.25, 31.25), @(68.75, 68.75), @(5, 50))
             $expected = @('00BC00', 'BC0000', '000000')
             $tolerances = @(32, 32, 4)
+        }
+        if ($ProjectPackage) {
+            switch ($Scene) {
+                'clear' {
+                    $positions = @(@(25, 40), @(75, 60))
+                    $expected = @('3F99C8', '3F99C8')
+                    $tolerances = @(24, 24)
+                }
+                'triangle' {
+                    $expected = @('6C6CDA', 'A0A095', '000000', '000000')
+                    $tolerances = @(36, 20, 4, 4)
+                }
+                'indexed-mesh' {
+                    $positions = @(@(31.25, 31.25), @(68.75, 68.75), @(5, 50))
+                    $expected = @('00BC00', 'BC0000', '000000')
+                    $tolerances = @(32, 32, 4)
+                }
+                default {
+                    # 四边形水平移动。采样两条扫描线，验证红绿插值和空白背景。
+                    $samples = @(foreach ($y in 42, 50, 58) {
+                        foreach ($x in 2..98) {
+                            $bitmap.GetPixel([int]($bitmap.Width * $x / 100), [int]($bitmap.Height * $y / 100))
+                        }
+                    })
+                    $red = @($samples | Where-Object { $_.R -gt 80 -and $_.G -lt 20 -and $_.B -lt 20 }).Count
+                    $green = @($samples | Where-Object { $_.G -gt 80 -and $_.R -lt 20 -and $_.B -lt 20 }).Count
+                    $black = @($samples | Where-Object { ($_.R + $_.G + $_.B) -lt 12 }).Count
+                    $columns = @(for ($i = 0; $i -lt $samples.Count; $i++) {
+                        if (($samples[$i].R + $samples[$i].G) -gt 80) { 2 + $i % 97 }
+                    })
+                    if (!$columns.Count) { return $false }
+                    $script:meshCenter = ($columns | Measure-Object -Average).Average
+                    "red=$red green=$green black=$black center=$script:meshCenter" | Set-Content -LiteralPath "$path.pixels"
+                    return ($red -ge 5 -and $green -ge 5 -and $black -ge 120)
+                }
+            }
         }
         $colors = @(foreach ($position in $positions) {
             $pixel = $bitmap.GetPixel([Math]::Floor($bitmap.Width * $position[0] / 100),
@@ -107,12 +152,13 @@ Invoke-Device shell pm path $package | Out-Null
 Invoke-Device shell am force-stop $package | Out-Null
 try {
     if ($MeshTransform) { Invoke-Device shell setprop debug.pangu.mesh_pose L }
-    Invoke-Device shell am start -W -n $activity | Out-Null
+    $sceneArgs = if ($Scene) { @('--es', 'scene', $Scene) } else { @() }
+    Invoke-Device shell am start -W -n $activity @sceneArgs | Out-Null
     $activityPid = (Invoke-Device shell pidof $package | Select-Object -First 1)
     if ($activityPid -notmatch '^\d+$') { throw 'NativeActivity 进程启动失败。' }
     Wait-ActivityLog 'window-ready generation=1$'
     $firstPresentation = Wait-ActivityPresentation 1
-    Wait-ActivityLog 'vulkan-present-requests=120$'
+    if (!$ProjectPackage) { Wait-ActivityLog 'vulkan-present-requests=120$' }
 
     Invoke-Device shell am start -W -a android.intent.action.MAIN -c android.intent.category.HOME | Out-Null
     Wait-ActivityLog 'activity-paused$'
@@ -121,6 +167,12 @@ try {
     Invoke-Device shell am start -W -n $activity | Out-Null
     Wait-ActivityLog 'window-ready generation=2$'
     $null = Wait-ActivityPresentation 2 $firstPresentation
+    if ($ProjectPackage) {
+        Invoke-Device shell am start -W -a android.intent.action.MAIN -c android.intent.category.HOME | Out-Null
+        Wait-ActivityLog 'window-retired generation=2$'
+        "已验证 $package 两代窗口的 SurfaceFlinger 呈现与场景像素。"
+        return
+    }
     if ($MeshTransform) { Invoke-Device shell setprop debug.pangu.mesh_pose D }
     Wait-ActivityLog 'host-closed$'
 

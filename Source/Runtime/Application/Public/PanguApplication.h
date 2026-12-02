@@ -1,5 +1,10 @@
 #pragma once
 
+#if __has_include(<PanguApplicationExport.h>)
+#include <PanguApplicationExport.h>
+#else
+#define PG_APPLICATION_API
+#endif
 #include <RendererTypes.h> // IWYU pragma: export
 #include <Result.h>        // IWYU pragma: export
 
@@ -30,8 +35,8 @@ namespace detail
 class GraphicsApplication;
 }
 
-// 只在 OnFrame 回调期间借用，操作由窗口线程串行执行。
-class GraphicsContext final
+// 只在帧回调期间借用，操作由窗口线程串行执行。
+class PG_APPLICATION_API GraphicsContext final
 {
 public:
     GraphicsContext(const GraphicsContext&) = delete;

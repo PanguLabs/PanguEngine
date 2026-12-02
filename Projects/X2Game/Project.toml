@@ -1,0 +1,5 @@
+[project]
+name = "X2Game"
+
+[modules]
+game = "X2Game"
