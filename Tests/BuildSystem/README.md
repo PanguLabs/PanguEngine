@@ -6,7 +6,7 @@
 | 目录 / 文件 | 职责 |
 | --- | --- |
 | `PluginIntegration/` | 源码插件构建接线、宿主工具引导、源码和文件链接变化引发的失效重建；集中登记相关插件与 Project 回归 |
-| `ProjectIntegration/` | 独立 Project 通过 FindPanguEngine / pangu_initialize 接入 Engine 的测试脚本、共享辅助函数，以及 MyGame / Engine Plugin 夹具；覆盖包发现、版本锁定、启用、协作、链接、部署和移动最终链接 |
+| `ProjectIntegration/` | Engine 生产图、正式 Project 消费图与独占源码嵌入的夹具；覆盖包发现、冷配置、版本锁定、插件、ABI、增量、锁、清理、部署及移动最终链接 |
 | `TestInfrastructure/` | 测试注册、分类、依赖与基准隔离、构建工具测试准备及 workflow 完整性 |
 | `ModuleLinkModes/` | Monolithic / Modular 配置与切换、三个桌面平台的旧运行库清理和用户文件保护、跨模式回归及独立 SharedProject 接入 |
 | `PanguMeta/` | Meta 注册、增量、失败恢复、BuildRoot 归属与 Project 切换 |
@@ -16,6 +16,8 @@
 Windows 的 `ProjectIntegration.SharedEditor` 在隔离的源码夹具内分别构建内部和外部项目，验证同一编辑器激活两者、引擎和项目插件归属、单文件增量、公开头跨图失效，以及版本锁和编译环境不兼容时的拒绝路径。
 
 Windows 的 `ProjectIntegration.SharedGame` 验证 Game 与 Editor 的插件选择、共享宿主和引擎插件的私有运行库部署、C++ 与 Shader 的增量构建，以及隐藏原构建目录后的实际像素呈现。
+
+`ProjectIntegration.ExternalSwitch` 先由宿主工具读取实际内置清单，为每个项目单独配置和构建 `ForEditor`，再检查共享引擎和外部产物的严格版本锁、移包运行与身份校验。`ProjectIntegration.BuildOwnership` 通过进程间屏障验证构建与部署的锁、纯清理和失败重试。`ProjectIntegration.MonolithicReuse` 核对 A→B→A 的真实 Ninja 动作和独立 Catalog。`ProjectIntegration.AndroidPackage` 比较 CLI 与 AGP 的实际原生配置、共享根、Swappy 输入和 APK 内容。
 
 ## 路径迁移
 

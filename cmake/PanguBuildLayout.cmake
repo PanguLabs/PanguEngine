@@ -1,62 +1,208 @@
 include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/PanguBuildTool.cmake")
 
+function(_pangu_reject_config_root_migration root)
+    message(
+        FATAL_ERROR
+        "Pangu configuration root migration for '${root}'. "
+        "Back up the old directory before any direct CMake reconfigure, then configure into an empty directory."
+    )
+endfunction()
+
+function(_pangu_config_path_disk_case path output)
+    cmake_path(GET path FILENAME name)
+    if(name STREQUAL "")
+        if(path MATCHES "^[a-z]:/$")
+            string(TOUPPER "${path}" path)
+        endif()
+        set("${output}" "${path}" PARENT_SCOPE)
+        return()
+    endif()
+    cmake_path(GET path PARENT_PATH parent)
+    _pangu_config_path_disk_case("${parent}" parent)
+    # Windows GLOB 返回磁盘拼写。优先精确命中，兼容可区分大小写的目录。
+    string(
+        REGEX REPLACE "(\\[|\\])"
+        "[\\1]"
+        pattern
+        "${parent}/${name}"
+    )
+    file(GLOB matches LIST_DIRECTORIES TRUE RELATIVE "${parent}" "${pattern}")
+    list(LENGTH matches count)
+    if(count EQUAL 1 AND NOT name IN_LIST matches)
+        list(GET matches 0 name)
+    endif()
+    cmake_path(APPEND parent "${name}")
+    set("${output}" "${parent}" PARENT_SCOPE)
+endfunction()
+
+function(_pangu_config_real_path path output)
+    file(REAL_PATH "${path}" resolved)
+    if(CMAKE_HOST_WIN32)
+        _pangu_config_path_disk_case("${resolved}" resolved)
+    endif()
+    set("${output}" "${resolved}" PARENT_SCOPE)
+endfunction()
+
+function(_pangu_claim_config_root root role source)
+    if(NOT IS_ABSOLUTE "${root}" OR NOT IS_ABSOLUTE "${source}" OR NOT IS_DIRECTORY "${source}")
+        message(FATAL_ERROR "Configuration root and existing source directory must be absolute: '${root}', '${source}'")
+    endif()
+    file(MAKE_DIRECTORY "${root}")
+    _pangu_config_real_path("${root}" root)
+    _pangu_config_real_path("${source}" source)
+    cmake_path(
+        IS_PREFIX
+        root
+        "${source}"
+        NORMALIZE
+        overlapsSource
+    )
+    if(overlapsSource)
+        message(FATAL_ERROR "Configuration root '${root}' overlaps its source '${source}'")
+    endif()
+    file(LOCK "${root}/.pangu-config-root.lock" GUARD FUNCTION TIMEOUT 30)
+    if(NOT role STREQUAL "LegacyProject" AND EXISTS "${root}/.pangu-embedded-owner")
+        _pangu_reject_config_root_migration("${root}")
+    endif()
+    set(marker "${root}/.pangu-config-root")
+    set(identity "PanguConfigRoot 1\n${role}\n${source}\n")
+    if(EXISTS "${marker}")
+        file(READ "${marker}" existing)
+        if(existing STREQUAL identity)
+            return()
+        endif()
+        if(NOT existing MATCHES "^PanguConfigRoot 1\n(Engine|Project|EmbeddedProject|LegacyProject)\n(.+)\n$")
+            _pangu_reject_config_root_migration("${root}")
+        endif()
+        set(existingRole "${CMAKE_MATCH_1}")
+        set(existingSource "${CMAKE_MATCH_2}")
+        if(existingRole STREQUAL "LegacyProject" AND NOT role STREQUAL "LegacyProject")
+            _pangu_reject_config_root_migration("${root}")
+        endif()
+        # 只有原拼写仍指向目录时，才允许匹配不同的 Windows 拼写。
+        if(
+            CMAKE_HOST_WIN32 AND existingRole STREQUAL role AND IS_ABSOLUTE "${existingSource}"
+            AND IS_DIRECTORY "${existingSource}"
+        )
+            _pangu_config_path_disk_case("${existingSource}" existingSource)
+            if(existingSource STREQUAL source)
+                return()
+            endif()
+        endif()
+        message(
+            FATAL_ERROR
+            "Configuration root owner conflict at '${root}': ${existingRole} '${existingSource}' and ${role} '${source}'"
+        )
+    endif()
+
+    # --fresh 已删除旧 cache 和 CMakeFiles，独立目录中的产品对象仍可识别。
+    foreach(
+        entry
+        IN
+        ITEMS
+            CMakeCache.txt
+            build.ninja
+            Bin
+            Lib
+            Generated
+            Targets
+            Deploy
+    )
+        if(EXISTS "${root}/${entry}")
+            _pangu_reject_config_root_migration("${root}")
+        endif()
+    endforeach()
+    file(GLOB legacyContexts LIST_DIRECTORIES TRUE "${root}/External-*")
+    foreach(context IN LISTS legacyContexts)
+        cmake_path(GET context FILENAME contextName)
+        string(LENGTH "${contextName}" contextLength)
+        if(IS_DIRECTORY "${context}" AND contextLength EQUAL 25 AND contextName MATCHES "^External-[0-9a-f]+$")
+            _pangu_reject_config_root_migration("${root}")
+        endif()
+    endforeach()
+    file(WRITE "${marker}.tmp" "${identity}")
+    file(RENAME "${marker}.tmp" "${marker}")
+endfunction()
+
+function(pangu_claim_config_root)
+    cmake_parse_arguments(PARSE_ARGV 0 arg "" "ROOT;ROLE;SOURCE" "")
+    if(arg_UNPARSED_ARGUMENTS OR arg_KEYWORDS_MISSING_VALUES OR NOT arg_ROLE MATCHES "^(Engine|Project)$")
+        message(FATAL_ERROR "pangu_claim_config_root requires ROOT, ROLE Engine|Project and SOURCE")
+    endif()
+    _pangu_claim_config_root("${arg_ROOT}" "${arg_ROLE}" "${arg_SOURCE}")
+endfunction()
+
+function(pangu_engine_platform_build_root engineRoot output)
+    set(platform "${CMAKE_SYSTEM_NAME}")
+    if(NOT platform AND CMAKE_TOOLCHAIN_FILE MATCHES "android[.]toolchain[.]cmake$")
+        set(platform Android)
+    elseif(NOT platform AND CMAKE_TOOLCHAIN_FILE MATCHES "/iOS/Toolchain[.]cmake$")
+        set(platform iOS)
+    endif()
+    if(NOT platform)
+        set(platform "${CMAKE_HOST_SYSTEM_NAME}")
+    endif()
+    if(platform STREQUAL "Darwin")
+        set(platform macOS)
+    endif()
+    if(platform MATCHES "^(Windows|Android)$")
+        set(platformRoot "${engineRoot}/Build/${platform}")
+    elseif(platform MATCHES "^(Linux|macOS|iOS)$")
+        set(platformRoot "$ENV{HOME}/PanguEngineBuild/${platform}")
+    else()
+        return()
+    endif()
+    set("${output}" "${platformRoot}" PARENT_SCOPE)
+endfunction()
+
+function(pangu_claim_standalone_engine_config_root)
+    pangu_engine_platform_build_root("${CMAKE_CURRENT_SOURCE_DIR}" platformRoot)
+    if(NOT IS_DIRECTORY "${platformRoot}")
+        return()
+    endif()
+    _pangu_config_real_path("${platformRoot}" platformRoot)
+    _pangu_config_real_path("${CMAKE_BINARY_DIR}" root)
+    cmake_path(RELATIVE_PATH root BASE_DIRECTORY "${platformRoot}" OUTPUT_VARIABLE relativeRoot)
+    if(relativeRoot MATCHES "^(Game|Editor)/(Modular|Monolithic)/[a-zA-Z0-9_]+$")
+        pangu_claim_config_root(ROOT "${root}" ROLE Engine SOURCE "${CMAKE_CURRENT_SOURCE_DIR}")
+    elseif(CMAKE_HOST_WIN32 AND relativeRoot MATCHES "^([^/]+/[^/]+)/([a-zA-Z0-9_]+)$")
+        string(TOLOWER "${CMAKE_MATCH_1}" actualTarget)
+        set(config "${CMAKE_MATCH_2}")
+        foreach(target IN ITEMS Game/Modular Game/Monolithic Editor/Modular Editor/Monolithic)
+            string(TOLOWER "${target}" targetKey)
+            if(actualTarget STREQUAL targetKey AND IS_DIRECTORY "${platformRoot}/${target}/${config}")
+                _pangu_config_real_path("${platformRoot}/${target}/${config}" expected)
+                if(expected STREQUAL root)
+                    pangu_claim_config_root(ROOT "${root}" ROLE Engine SOURCE "${CMAKE_CURRENT_SOURCE_DIR}")
+                endif()
+                return()
+            endif()
+        endforeach()
+    endif()
+endfunction()
+
 function(pangu_check_engine_graph)
     set(graph "${PANGU_CONFIGURED_ENGINE_GRAPH}")
+    if(PANGU_EXTERNAL_PROJECT)
+        unset(PANGU_EXTERNAL_PROJECT CACHE)
+        message(FATAL_ERROR "PANGU_EXTERNAL_PROJECT is retired. Use cmake/ProjectConsumer with PANGU_PROJECT_MANIFEST, or -PpanguProject in Templates/Android.")
+    endif()
+    if(PANGU_LEGACY_NATIVE_PROJECTS OR PANGU_EXPORT_SHARED_EDITOR OR PANGU_EXPORT_SHARED_GAME)
+        message(FATAL_ERROR "The legacy project graph is retired. Use cmake/ProjectConsumer with PANGU_PROJECT_MANIFEST and a separate build directory.")
+    endif()
     if(NOT ANDROID AND NOT IOS)
         if(graph STREQUAL "Foreign" OR CMAKE_BINARY_DIR MATCHES "/Foreign/(Game|Editor)/Modular/[^/]+$")
             message(FATAL_ERROR "Desktop Foreign build trees are retired. Use Scripts/build.ps1 build -Project or Scripts/build.sh build --project.")
         endif()
-        if(PANGU_EXTERNAL_PROJECT)
-            unset(PANGU_EXTERNAL_PROJECT CACHE)
-            message(FATAL_ERROR "PANGU_EXTERNAL_PROJECT is reserved for mobile builds. Use Scripts/build.ps1 build -Project or Scripts/build.sh build --project.")
-        endif()
         set(PANGU_CONFIGURED_ENGINE_GRAPH Native CACHE INTERNAL "Engine graph owner")
         return()
     endif()
-    # 移动端外部 Modular 项目仍配置单独的构建图，Android Gradle 依赖该入口。
-    if(NOT graph)
-        if(CMAKE_BINARY_DIR MATCHES "/(Game|Editor)/(Modular|Monolithic)/[^/]+/Native$")
-            set(graph Native)
-        elseif(PANGU_EXTERNAL_PROJECT)
-            set(graph Foreign)
-        else()
-            set(graph Native)
-        endif()
+    if(graph STREQUAL "Foreign" OR PANGU_ANDROID_PROJECT)
+        unset(PANGU_ANDROID_PROJECT CACHE)
+        message(FATAL_ERROR "Use the project consumer for mobile games, or select -PpanguProject in Templates/Android.")
     endif()
-    if(graph STREQUAL "Native" AND PANGU_EXTERNAL_PROJECT)
-        # CMake 在配置失败时也会保存命令行缓存；恢复原图以支持直接构建。
-        unset(PANGU_EXTERNAL_PROJECT CACHE)
-        message(
-            FATAL_ERROR
-            "Native mobile Engine graph cannot select an external project. Configure a separate build directory."
-        )
-    endif()
-    if(graph STREQUAL "Foreign" AND NOT PANGU_EXTERNAL_PROJECT)
-        if(PANGU_LAST_EXTERNAL_PROJECT)
-            set(PANGU_EXTERNAL_PROJECT "${PANGU_LAST_EXTERNAL_PROJECT}" CACHE STRING "Selected external project" FORCE)
-        endif()
-        message(
-            FATAL_ERROR
-            "External mobile Engine graph requires PANGU_EXTERNAL_PROJECT."
-        )
-    endif()
-    set(PANGU_CONFIGURED_ENGINE_GRAPH "${graph}" CACHE INTERNAL "Engine graph owner")
-    if(PANGU_EXTERNAL_PROJECT)
-        set(PANGU_LAST_EXTERNAL_PROJECT
-            "${PANGU_EXTERNAL_PROJECT}"
-            CACHE INTERNAL
-            "Last external project in this graph"
-        )
-    endif()
-endfunction()
-
-function(pangu_external_graph_context output)
-    file(REAL_PATH "${CMAKE_SOURCE_DIR}" topSource)
-    file(REAL_PATH "${CMAKE_BINARY_DIR}" graphRoot)
-    string(SHA256 identity "${topSource}|${graphRoot}")
-    string(SUBSTRING "${identity}" 0 16 identity)
-    set("${output}" "External-${identity}" PARENT_SCOPE)
+    set(PANGU_CONFIGURED_ENGINE_GRAPH Native CACHE INTERNAL "Engine graph owner")
 endfunction()
 
 function(pangu_initialize_build_layout)
@@ -82,24 +228,6 @@ function(pangu_initialize_build_layout)
             "${PANGU_TARGET_KIND}"
         )
     endif()
-    if(
-        CMAKE_SOURCE_DIR
-            STREQUAL
-            CMAKE_CURRENT_SOURCE_DIR
-        AND NOT PANGU_EXTERNAL_PROJECT
-        AND NOT PANGU_ANDROID_ASSET_ROOT
-        AND NOT PANGU_NATIVE_ACTIVITY_SHADER_OUTPUT_ROOT
-    )
-        set(context Native)
-    else()
-        pangu_external_graph_context(context)
-    endif()
-    set_property(
-        GLOBAL
-        PROPERTY
-            PANGU_LAYOUT_GRAPH_CONTEXT
-                "${context}"
-    )
     pangu_prepare_build_tool(tool)
     get_property(toolRoot GLOBAL PROPERTY PANGU_BUILD_TOOL_SOURCE)
     set_property(
@@ -353,10 +481,10 @@ function(pangu_add_project_directory)
     file(REAL_PATH "${arg_SOURCE_DIR}" source)
     cmake_path(NORMAL_PATH arg_BUILD_ROOT OUTPUT_VARIABLE normalizedRoot)
     file(MAKE_DIRECTORY "${normalizedRoot}")
-    file(REAL_PATH "${normalizedRoot}" platformRoot)
+    file(REAL_PATH "${normalizedRoot}" buildRoot)
     cmake_path(
         IS_PREFIX
-        platformRoot
+        buildRoot
         "${source}"
         NORMALIZE
         overlapsSource
@@ -365,27 +493,25 @@ function(pangu_add_project_directory)
         set(arg_ENTRY_DIR "${source}")
     endif()
     if(overlapsSource OR NOT EXISTS "${arg_ENTRY_DIR}/CMakeLists.txt")
-        message(FATAL_ERROR "Invalid project owner source or build root: ${source}, ${platformRoot}")
+        message(FATAL_ERROR "Invalid project owner source or build root: ${source}, ${buildRoot}")
     endif()
-    _pangu_claim_project_root("${platformRoot}" "${source}" "")
     set_property(
         GLOBAL
         PROPERTY
             PANGU_LAYOUT_PER_TARGET
                 ON
     )
-    get_property(kind GLOBAL PROPERTY PANGU_LAYOUT_KIND)
-    get_property(context GLOBAL PROPERTY PANGU_LAYOUT_GRAPH_CONTEXT)
     set(PANGU_PROJECT_OWNER_SOURCE "${source}")
-    set(PANGU_PROJECT_OWNER_BUILD "${platformRoot}/${kind}/${PANGU_LINK_MODE}/${CMAKE_BUILD_TYPE}/${context}")
     file(REAL_PATH "${CMAKE_BINARY_DIR}" graphRoot)
-    set(previousGraphRoot "")
-    if(PANGU_SHARED_HOST_CONSUMER AND graphRoot STREQUAL PANGU_PROJECT_OWNER_BUILD)
-        # 旧消费图使用同级 Intermediate，产物已经归当前项目的 Native 所有。
-        cmake_path(GET graphRoot PARENT_PATH previousGraphRoot)
-        cmake_path(APPEND previousGraphRoot Intermediate)
+    if(PANGU_PROJECT_CONSUMER)
+        set(PANGU_PROJECT_OWNER_BUILD "${graphRoot}")
+    else()
+        _pangu_claim_project_root("${buildRoot}" "${source}")
+        get_property(kind GLOBAL PROPERTY PANGU_LAYOUT_KIND)
+        set(PANGU_PROJECT_OWNER_BUILD "${buildRoot}/${kind}/${PANGU_LINK_MODE}/${CMAKE_BUILD_TYPE}")
+        _pangu_claim_config_root("${PANGU_PROJECT_OWNER_BUILD}" EmbeddedProject "${source}")
+        _pangu_claim_project_root("${PANGU_PROJECT_OWNER_BUILD}" "${graphRoot}")
     endif()
-    _pangu_claim_project_root("${PANGU_PROJECT_OWNER_BUILD}" "${graphRoot}" "${previousGraphRoot}")
     set(PANGU_PROJECT_NAME "${arg_NAME}")
     set(PANGU_SOURCE_OWNER project)
     set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${PANGU_PROJECT_OWNER_BUILD}/Bin")
@@ -395,7 +521,7 @@ function(pangu_add_project_directory)
     _pangu_configure_owned_targets("${PANGU_PROJECT_OWNER_BUILD}/Targets" project)
 endfunction()
 
-function(_pangu_claim_project_root root source previousSource)
+function(_pangu_claim_project_root root source)
     file(MAKE_DIRECTORY "${root}")
     file(LOCK "${root}/.pangu-owner.lock" GUARD FUNCTION TIMEOUT 30)
     set(marker "${root}/.pangu-owner")
@@ -404,9 +530,7 @@ function(_pangu_claim_project_root root source previousSource)
         if(existing STREQUAL source)
             return()
         endif()
-        if(NOT previousSource OR NOT existing STREQUAL previousSource)
-            message(FATAL_ERROR "Project output owner conflict: '${existing}' and '${source}' at '${root}'")
-        endif()
+        message(FATAL_ERROR "Project output owner conflict: '${existing}' and '${source}' at '${root}'")
     endif()
     file(WRITE "${marker}.tmp" "${source}")
     file(RENAME "${marker}.tmp" "${marker}")

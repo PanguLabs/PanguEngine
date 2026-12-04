@@ -10,11 +10,61 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 
 namespace pg::build::layout
 {
 namespace
 {
+[[nodiscard]] std::expected<std::string_view, std::string>
+ValidateConfiguration(std::string_view kind, std::string_view mode, std::string_view config, bool mobile)
+{
+    if (mode != "Monolithic" && mode != "Modular")
+    {
+        return std::unexpected("Build layout mode must be Monolithic|Modular");
+    }
+    if (config.empty() || config.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") !=
+                              std::string_view::npos)
+    {
+        return std::unexpected("Build layout requires a valid single configuration");
+    }
+    if (kind.empty())
+    {
+        kind = mobile || mode == "Monolithic" ? "Game" : "Editor";
+    }
+    if ((kind != "Game" && kind != "Editor") || (kind == "Editor" && (mobile || mode == "Monolithic")))
+    {
+        return std::unexpected("Unsupported Pangu target: " + std::string(kind) + " / " + std::string(mode));
+    }
+    return kind;
+}
+
+[[nodiscard]] std::expected<std::filesystem::path, std::string> NormalizeRoot(const std::filesystem::path& path)
+{
+    if (!path.is_absolute())
+    {
+        return std::unexpected("Source/build root must be absolute: " + plugin::PathToUtf8(path));
+    }
+    std::error_code error;
+    auto normalized = std::filesystem::weakly_canonical(path, error);
+    if (error)
+    {
+        return std::unexpected("Cannot normalize source/build root: " + error.message());
+    }
+    return normalized;
+}
+
+[[nodiscard]] std::expected<void, std::string> ValidateBuildRoot(const std::filesystem::path& path)
+{
+    std::error_code error;
+    const bool exists = std::filesystem::exists(path, error);
+    if (error || (exists && !std::filesystem::is_directory(path, error)))
+    {
+        return std::unexpected("Invalid build root must be a directory: " + plugin::PathToUtf8(path));
+    }
+    return {};
+}
+
 std::string Quote(std::string_view input)
 {
     constexpr std::string_view kDigits = "0123456789abcdef";
@@ -81,39 +131,22 @@ std::expected<void, std::string> WriteIfChanged(const std::filesystem::path& pat
 
 std::expected<Layout, std::string> Resolve(const Request& request)
 {
-    if (request.Mode != "Monolithic" && request.Mode != "Modular")
+    const auto kind = ValidateConfiguration(request.Kind, request.Mode, request.Config, request.Mobile);
+    if (!kind)
     {
-        return std::unexpected("Build layout mode must be Monolithic|Modular");
+        return std::unexpected(kind.error());
     }
-    if (request.Config.empty() ||
-        request.Config.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") !=
-            std::string::npos)
-    {
-        return std::unexpected("Build layout requires a valid single configuration");
-    }
-    Request roots = request;
-    if (roots.Kind.empty())
-    {
-        roots.Kind = roots.Mobile || roots.Mode == "Monolithic" ? "Game" : "Editor";
-    }
-    if ((roots.Kind != "Game" && roots.Kind != "Editor") ||
-        (roots.Kind == "Editor" && (roots.Mobile || roots.Mode == "Monolithic")))
-    {
-        return std::unexpected("Unsupported Pangu target: " + roots.Kind + " / " + roots.Mode);
-    }
+    auto roots = request;
+    roots.Kind = *kind;
     const std::array paths{&roots.EngineSource, &roots.EngineBuild, &roots.ProjectSource, &roots.ProjectBuild};
     for (auto* path : paths)
     {
-        if (!path->is_absolute())
+        auto normalized = NormalizeRoot(*path);
+        if (!normalized)
         {
-            return std::unexpected("Source/build root must be absolute: " + plugin::PathToUtf8(*path));
+            return std::unexpected(normalized.error());
         }
-        std::error_code error;
-        *path = std::filesystem::weakly_canonical(*path, error);
-        if (error)
-        {
-            return std::unexpected("Cannot normalize source/build root: " + error.message());
-        }
+        *path = *std::move(normalized);
     }
     for (const auto* source : {&roots.EngineSource, &roots.ProjectSource})
     {
@@ -133,11 +166,9 @@ std::expected<Layout, std::string> Resolve(const Request& request)
     }
     for (const auto* build : {&roots.EngineBuild, &roots.ProjectBuild})
     {
-        std::error_code error;
-        const bool exists = std::filesystem::exists(*build, error);
-        if (error || (exists && !std::filesystem::is_directory(*build, error)))
+        if (const auto validated = ValidateBuildRoot(*build); !validated)
         {
-            return std::unexpected("Invalid build root must be a directory: " + plugin::PathToUtf8(*build));
+            return std::unexpected(validated.error());
         }
     }
     const auto context = roots.EngineBuild / "Generated" / "BuildContext";
@@ -146,6 +177,57 @@ std::expected<Layout, std::string> Resolve(const Request& request)
         .CurrentProject = context / "CurrentProject.json",
         .CurrentContext = context / "CurrentContext.h",
     };
+}
+
+std::expected<std::filesystem::path, std::string> ResolveConfigRoot(const std::filesystem::path& platformRoot,
+                                                                    std::string_view kind, std::string_view mode,
+                                                                    std::string_view config)
+{
+    const auto validatedKind = ValidateConfiguration(kind, mode, config, false);
+    if (!validatedKind)
+    {
+        return std::unexpected(validatedKind.error());
+    }
+    const auto platform = NormalizeRoot(platformRoot);
+    if (!platform)
+    {
+        return std::unexpected(platform.error());
+    }
+    if (const auto validated = ValidateBuildRoot(*platform); !validated)
+    {
+        return std::unexpected(validated.error());
+    }
+    auto requestedRoot = *platform;
+    for (const auto component : {*validatedKind, mode, config})
+    {
+        requestedRoot /= component;
+        std::error_code error;
+        const auto entry = std::filesystem::symlink_status(requestedRoot, error);
+        if (entry.type() == std::filesystem::file_type::not_found)
+        {
+            continue;
+        }
+        if (error)
+        {
+            return std::unexpected("Cannot inspect configuration root: " + error.message());
+        }
+        // Windows 的 Junction 在标准库中也不是普通 directory 类型。
+        if (!std::filesystem::is_directory(entry))
+        {
+            return std::unexpected("Configuration root suffix is redirected or is not a directory: " +
+                                   plugin::PathToUtf8(requestedRoot));
+        }
+    }
+    auto root = NormalizeRoot(requestedRoot);
+    if (!root)
+    {
+        return root;
+    }
+    if (*root == *platform || !Contains(*platform, *root))
+    {
+        return std::unexpected("Configuration root must be inside the platform root: " + plugin::PathToUtf8(*root));
+    }
+    return root;
 }
 
 std::string ToJson(const Layout& layout)

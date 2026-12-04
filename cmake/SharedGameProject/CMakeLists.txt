@@ -1,10 +1,3 @@
 cmake_minimum_required(VERSION 4.0)
-include("../ValidateBuildEnvironment.cmake")
-project(
-    PanguGameProject
-    LANGUAGES
-        C
-        CXX
-)
-set(expectedKind Game)
-include("../PanguImportSharedHost.cmake")
+project(PanguRetiredSharedGame LANGUAGES NONE)
+message(FATAL_ERROR "SharedGameProject is retired. Use cmake/ProjectConsumer with PANGU_PROJECT_MANIFEST and an empty build directory.")

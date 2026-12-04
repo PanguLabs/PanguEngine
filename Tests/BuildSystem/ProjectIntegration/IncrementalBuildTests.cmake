@@ -1,13 +1,15 @@
 cmake_minimum_required(VERSION 4.0)
 include("${CMAKE_CURRENT_LIST_DIR}/ProjectTestHelpers.cmake")
 
+# 夹具反复重配宿主工具，使用本次测试的 Meta 缓存以保持 no-op 断言独立。
+set(PANGU_META_HOST_BUILD_ROOT "${PANGU_TEST_ROOT}/Tests")
+
 # 仅复制待变更的构建工具及其头依赖；Engine Runtime 始终使用真实共享源码。
 set(mirror "${PANGU_TEST_ROOT}/ToolMirror")
 file(
     MAKE_DIRECTORY
         "${mirror}/cmake"
         "${mirror}/BuildTools"
-        "${mirror}/Source/ThirdParty/TomlPlusPlus/Repo"
 )
 file(
     COPY
@@ -16,16 +18,17 @@ file(
     DESTINATION "${mirror}/cmake"
 )
 file(COPY "${PANGU_ENGINE_SOURCE_DIR}/BuildTools/PanguBuildTool" DESTINATION "${mirror}/BuildTools")
-file(
-    COPY
-        "${PANGU_ENGINE_SOURCE_DIR}/Source/ThirdParty/TomlPlusPlus/CMakeLists.txt"
-    DESTINATION "${mirror}/Source/ThirdParty/TomlPlusPlus"
-)
-file(
-    COPY
-        "${PANGU_ENGINE_SOURCE_DIR}/Source/ThirdParty/TomlPlusPlus/Repo/include"
-    DESTINATION "${mirror}/Source/ThirdParty/TomlPlusPlus/Repo"
-)
+foreach(dependency IN ITEMS TomlPlusPlus NlohmannJson)
+    if(dependency STREQUAL "TomlPlusPlus")
+        set(includeDir include)
+    else()
+        set(includeDir single_include)
+    endif()
+    set(dependencySource "${PANGU_ENGINE_SOURCE_DIR}/Source/ThirdParty/${dependency}")
+    set(dependencyMirror "${mirror}/Source/ThirdParty/${dependency}")
+    file(COPY "${dependencySource}/CMakeLists.txt" DESTINATION "${dependencyMirror}")
+    file(COPY "${dependencySource}/Repo/${includeDir}" DESTINATION "${dependencyMirror}/Repo")
+endforeach()
 file(MAKE_DIRECTORY "${mirror}/cmake/Platform/Linux")
 file(
     COPY

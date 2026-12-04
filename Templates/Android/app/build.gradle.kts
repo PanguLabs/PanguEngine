@@ -68,7 +68,6 @@ val selectedProject = providers.gradleProperty("panguProject").orNull?.let {
     require(directory.resolve("Project.toml").isFile) { "Missing Project.toml in $directory" }
     directory
 }
-val externalProject = selectedProject?.takeUnless { it.parentFile == engine.dir("Projects").asFile.canonicalFile }
 val indexedMesh = providers.gradleProperty("panguIndexedMesh").orElse("false").get().toBooleanStrict()
 val meshTransform = providers.gradleProperty("panguMeshTransform").orElse("false").get().toBooleanStrict()
 require(!(meshTransform && indexedMesh)) { "Choose one indexed mesh fixture" }
@@ -125,11 +124,15 @@ android {
                 "-DPANGU_BUILD_NATIVE_ACTIVITY_MESH_TRANSFORM=${if (meshTransform) "ON" else "OFF"}",
                 "-DPANGU_BUILD_TRIANGLE_SHADER_CHECK=ON",
             )
-            if (selectedProject != null) arguments += listOf("-DBUILD_TESTING=OFF", "-DPANGU_TARGET_KIND=Game",
-                "-DPANGU_ANDROID_PROJECT=${selectedProject.invariantSeparatorsPath}")
-            if (externalProject != null) arguments += if (panguLinkMode == "Modular")
-                "-DPANGU_EXTERNAL_PROJECT=${externalProject.invariantSeparatorsPath}"
-            else "-DPANGU_ENGINE_SOURCE_DIR=${engine.asFile.canonicalFile.invariantSeparatorsPath}"
+            if (selectedProject != null) {
+                // AGP 直接运行生成的 Ninja 命令，必须在构造其原生模型时选择同一生成器入口。
+                val launcher = gradleBuildRoot.file("Launcher/PanguProjectBuildLauncher.exe").asFile.invariantSeparatorsPath
+                arguments += listOf("-DBUILD_TESTING=OFF", "-DPANGU_TARGET_KIND=Game",
+                    "-DPANGU_PROJECT_MANIFEST=${selectedProject.resolve("Project.toml").invariantSeparatorsPath}",
+                    "-DPANGU_ENGINE_SOURCE_DIR=${engine.asFile.canonicalFile.invariantSeparatorsPath}",
+                    "-DPANGU_ANDROID_PROJECT=${selectedProject.invariantSeparatorsPath}",
+                    "-DPANGU_ANDROID_GRADLE_LAUNCHER=$launcher", "-DCMAKE_MAKE_PROGRAM=$launcher")
+            }
             targets += if (selectedProject == null) "PanguNativeActivityCheck" else "PanguPackagedGame"
         }
     }
@@ -143,8 +146,8 @@ android {
     }
 
     externalNativeBuild.cmake {
-        path = if (externalProject != null && panguLinkMode == "Monolithic") externalProject.resolve("CMakeLists.txt")
-            else engine.file("CMakeLists.txt").asFile
+        path = selectedProject?.let { it.resolve("CMakeLists.txt").takeIf(File::isFile)
+            ?: engine.file("cmake/ProjectConsumer/CMakeLists.txt").asFile } ?: engine.file("CMakeLists.txt").asFile
         version = "4.1.2"
         buildStagingDirectory = gradleBuildRoot.dir("CMake").asFile
     }
@@ -157,8 +160,6 @@ androidComponents.onVariants { variant ->
     checkNotNull(variant.externalNativeBuild).arguments.add(
         "-D${if (selectedProject == null) "PANGU_NATIVE_ACTIVITY_SHADER_OUTPUT_ROOT" else "PANGU_ANDROID_ASSET_ROOT"}:PATH=${nativeShaderRoot.asFile.invariantSeparatorsPath}",
     )
-    val engineCache = engine.dir("Build/Android/Gradle/${android.defaultConfig.applicationId}/$panguLinkMode/${gradleBuildRoot.asFile.name}/${variant.name}")
-    checkNotNull(variant.externalNativeBuild).arguments.add("-DPANGU_ENGINE_BUILD_ROOT:PATH=${engineCache.asFile.invariantSeparatorsPath}")
     val stageForgeAssets = tasks.register<StageForgeAssets>(variant.computeTaskName("stage", "ForgeAssets")) {
         // 合并原生库的产物依赖该变体的 CMake 目标，后者同时生成着色器。
         dependsOn(variant.artifacts.get(SingleArtifact.MERGED_NATIVE_LIBS))

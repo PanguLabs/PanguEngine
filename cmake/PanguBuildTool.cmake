@@ -50,6 +50,11 @@ function(pangu_prepare_build_tool outputVariable)
         set(binary "${CMAKE_BINARY_DIR}/BuildTools/PanguBuildTool")
     endif()
     set(hostToolchainArgs)
+    if(PANGU_ANDROID_GRADLE_LAUNCHER)
+        # SDK CMake 自带的 Ninja 1.12 不支持按 NUL 分隔且保留原始路径的 inputs 查询。
+        find_program(hostNinja NAMES ninja PATHS ENV PATH NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH REQUIRED)
+        list(APPEND hostToolchainArgs "-DCMAKE_MAKE_PROGRAM:FILEPATH=${hostNinja}")
+    endif()
     if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
         # 独立工具缓存由本函数拥有；清除旧 libstdc++ 初始化值，重用宿主原生策略。
         list(
@@ -77,9 +82,13 @@ function(pangu_prepare_build_tool outputVariable)
         message(FATAL_ERROR "PanguBuildTool host configure failed (${status}):\n${output}\n${error}")
     endif()
 
+    set(targets PanguBuildTool)
+    if(ARGC GREATER 2)
+        list(APPEND targets "${ARGV2}")
+    endif()
     execute_process(
         COMMAND
-            "${CMAKE_COMMAND}" --build "${binary}" --target PanguBuildTool
+            "${CMAKE_COMMAND}" --build "${binary}" --target ${targets}
         RESULT_VARIABLE status
         OUTPUT_VARIABLE output
         ERROR_VARIABLE error

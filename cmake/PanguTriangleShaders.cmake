@@ -437,6 +437,9 @@ function(pangu_stage_project_shaders projectTarget root)
         get_property(files TARGET "${projectTarget}_Shaders" PROPERTY PANGU_SHADER_BINARIES)
     endif()
     configure_file("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/StageRuntimeFiles.cmake.in" "${script}" @ONLY)
+    if(PANGU_PROJECT_CONSUMER)
+        set_property(GLOBAL APPEND PROPERTY PANGU_PROJECT_CLEAN_SCRIPTS "${script}")
+    endif()
     add_custom_command(
         OUTPUT
             "${stamp}"

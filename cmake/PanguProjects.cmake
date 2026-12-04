@@ -8,7 +8,6 @@ include("${CMAKE_CURRENT_LIST_DIR}/PanguApplication.cmake")
 
 function(pangu_add_linked_project_host targetName gameTarget gameModule)
     get_property(PANGU_TARGET_KIND GLOBAL PROPERTY PANGU_LAYOUT_KIND)
-    get_property(hostContext GLOBAL PROPERTY PANGU_LAYOUT_GRAPH_CONTEXT)
     if(WIN32 OR LINUX OR (APPLE AND NOT IOS))
         set(projectGraphicsHost ON)
     endif()
@@ -43,22 +42,24 @@ macro(pangu_add_projects)
     unset(panguProjectArgs_PROJECT)
 endmacro()
 
+function(pangu_add_engine_host)
+    pangu_require_game_application()
+    get_property(PANGU_TARGET_KIND GLOBAL PROPERTY PANGU_LAYOUT_KIND)
+    if((WIN32 OR LINUX OR (APPLE AND NOT IOS)) AND PANGU_TARGET_KIND STREQUAL "Game")
+        set(projectGraphicsHost ON)
+    endif()
+    pangu_owned_build_root(hostRoot engine)
+    pangu_add_owned_subdirectory(
+        SOURCE_DIR "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../Source/Runtime/ProjectHost"
+        OWNER engine
+        RELATIVE_BINARY_DIR Source/Runtime/ProjectHost
+    )
+endfunction()
+
 function(_pangu_add_projects engineRoot selectedProject)
     # 项目子目录沿用该变量定位所选 Engine 的插件目录。
     set(arg_ENGINE_ROOT "${engineRoot}")
     set(selection)
-    if(ANDROID AND PANGU_ANDROID_PROJECT AND "${selectedProject}" STREQUAL "")
-        file(REAL_PATH "${engineRoot}/Projects" projectsDirectory)
-        file(REAL_PATH "${PANGU_ANDROID_PROJECT}" selectedDirectory)
-        cmake_path(GET selectedDirectory PARENT_PATH parentDirectory)
-        if(NOT projectsDirectory STREQUAL parentDirectory)
-            message(
-                FATAL_ERROR
-                "External Android packages require the project entry point for Monolithic or Gradle's external Modular graph"
-            )
-        endif()
-        set(selectedProject "${PANGU_ANDROID_PROJECT}")
-    endif()
     if(NOT "${selectedProject}" STREQUAL "")
         cmake_path(ABSOLUTE_PATH selectedProject BASE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" NORMALIZE)
         set(selection
@@ -81,20 +82,17 @@ function(_pangu_add_projects engineRoot selectedProject)
     endif()
     get_property(PANGU_TARGET_KIND GLOBAL PROPERTY PANGU_LAYOUT_KIND)
     add_custom_target("Pangu${PANGU_TARGET_KIND}" ALL)
-    get_property(hostContext GLOBAL PROPERTY PANGU_LAYOUT_GRAPH_CONTEXT)
+    # 项目子目录也使用此开关配置 Game 着色器与部署。
     if((WIN32 OR LINUX OR (APPLE AND NOT IOS)) AND PANGU_TARGET_KIND STREQUAL "Game")
         set(projectGraphicsHost ON)
     endif()
     if(NOT PANGU_SHARED_HOST_CONSUMER)
-        pangu_require_game_application()
-        pangu_owned_build_root(hostRoot engine)
-        pangu_add_owned_subdirectory(
-            SOURCE_DIR "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../Source/Runtime/ProjectHost"
-            OWNER engine
-            RELATIVE_BINARY_DIR Source/Runtime/ProjectHost
-        )
+        set(embeddedProjectRoot "${CMAKE_BINARY_DIR}/Projects")
+        pangu_add_engine_host()
     endif()
-    add_dependencies("Pangu${PANGU_TARGET_KIND}" PanguProjectHost)
+    if(TARGET PanguProjectHost)
+        add_dependencies("Pangu${PANGU_TARGET_KIND}" PanguProjectHost)
+    endif()
     string(JSON count LENGTH "${projects}")
     if(count EQUAL 0)
         return()
@@ -125,14 +123,10 @@ function(_pangu_add_projects engineRoot selectedProject)
                 CMAKE_CONFIGURE_DEPENDS
                     "${manifest}"
         )
-        if(CMAKE_SYSTEM_NAME MATCHES "^(Windows|Android)$")
-            set(platformRoot "${root}/Build/${CMAKE_SYSTEM_NAME}")
+        if(PANGU_PROJECT_CONSUMER)
+            set(projectBuildRoot "${CMAKE_BINARY_DIR}")
         else()
-            set(platform "${CMAKE_SYSTEM_NAME}")
-            if(platform STREQUAL Darwin)
-                set(platform macOS)
-            endif()
-            set(platformRoot "$ENV{HOME}/PanguProjectBuild/${name}/${platform}")
+            set(projectBuildRoot "${embeddedProjectRoot}/${name}")
         endif()
         string(
             JSON requests
@@ -143,7 +137,7 @@ function(_pangu_add_projects engineRoot selectedProject)
         pangu_add_project_directory(
             SOURCE_DIR "${root}"
             NAME "${name}"
-            BUILD_ROOT "${platformRoot}"
+            BUILD_ROOT "${projectBuildRoot}"
             ENTRY_DIR "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/PanguProject"
         )
     endforeach()

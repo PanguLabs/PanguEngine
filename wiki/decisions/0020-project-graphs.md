@@ -1,6 +1,6 @@
 # ADR-0020：按项目来源选择构建图
 
-> Status：Accepted。本文替代 [ADR-0017](0017-standalone-pangu-meta.md) 第 11 条的单当前项目约束。Meta 的源码归属与目标生成规则继续适用。
+> Status：Superseded by [ADR-0021](0021-engine-project-build-graphs.md)。本文记录此前按项目来源选择构建图的决定。对 [ADR-0017](0017-standalone-pangu-meta.md) 第 11 条单当前项目约束的替代仍然适用。
 
 ## 背景
 

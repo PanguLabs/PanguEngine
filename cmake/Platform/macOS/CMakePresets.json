@@ -8,7 +8,7 @@
       "name": "macos",
       "displayName": "macOS MacPorts Clang 23 / Ninja",
       "inherits": "pangu-ninja",
-      "binaryDir": "$env{HOME}/PanguEngineBuild/macOS/Editor/Modular/Release/Native",
+      "binaryDir": "$env{HOME}/PanguEngineBuild/macOS/Editor/Modular/Release",
       "condition": {
         "type": "equals",
         "lhs": "${hostSystemName}",
@@ -18,13 +18,14 @@
       "cacheVariables": {
         "PANGU_LINK_MODE": "Modular",
         "CMAKE_CXX_COMPILER_CLANG_SCAN_DEPS": "$env{LLVM_ROOT}/bin/clang-scan-deps",
-        "PANGU_TARGET_KIND": "Editor"
+        "PANGU_TARGET_KIND": "Editor",
+        "PANGU_ENGINE_PRODUCER": true
       }
     },
     {
       "name": "macos-game-monolithic",
       "inherits": "macos",
-      "binaryDir": "$env{HOME}/PanguEngineBuild/macOS/Game/Monolithic/Release/Native",
+      "binaryDir": "$env{HOME}/PanguEngineBuild/macOS/Game/Monolithic/Release",
       "cacheVariables": {
         "PANGU_TARGET_KIND": "Game",
         "PANGU_LINK_MODE": "Monolithic"
@@ -33,7 +34,7 @@
     {
       "name": "macos-game-modular",
       "inherits": "macos",
-      "binaryDir": "$env{HOME}/PanguEngineBuild/macOS/Game/Modular/Release/Native",
+      "binaryDir": "$env{HOME}/PanguEngineBuild/macOS/Game/Modular/Release",
       "cacheVariables": {
         "PANGU_TARGET_KIND": "Game",
         "PANGU_LINK_MODE": "Modular"

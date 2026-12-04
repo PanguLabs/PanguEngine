@@ -37,7 +37,7 @@ file(
     APPEND "${external}/cmake/PanguProject/Project.cmake"
     [=[
 add_library(FixtureAdapter SHARED "${PANGU_PROJECT_OWNER_SOURCE}/Adapter.cpp")
-target_link_libraries(FixtureAdapter PRIVATE FixtureBridge)
+target_link_libraries(FixtureAdapter PRIVATE PanguBuildOptions FixtureBridge)
 target_link_libraries(X1Game_X1Game PRIVATE FixtureAdapter)
 ]=]
 )
@@ -69,7 +69,8 @@ file(WRITE "${gameFile}" "${gameSource}")
 file(COPY "${origin}/Shaders" DESTINATION "${external}")
 file(COPY "${engine}/Shaders/FSL/Graph.frag.fsl" DESTINATION "${external}/Shaders/FSL")
 set(host "${binary}/Bin/PanguGame.exe")
-set(layout "Build/Windows/Game/Modular/Release/Native")
+_pangu_build_external_direct()
+set(layout "Build/Windows/Game/Modular/Release")
 set(shader "CompiledShaders/DIRECT3D12/Graph.frag")
 
 function(_pangu_build_game project name)

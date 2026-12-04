@@ -200,6 +200,11 @@ foreach(
     _pangu_require_build_output("${platform}")
     _pangu_require_build_output("-DCMAKE_BUILD_TYPE=Release")
     _pangu_require_build_output("-DPANGU_LINK_MODE=Modular")
+    _pangu_require_build_output("ConfigureEngineRoot.cmake")
+    string(REPLACE "\\" "/" normalizedOutput "${output}")
+    if(NOT normalizedOutput MATCHES "-B [^\n]*Editor/Modular/Release[' ]*\r?\n")
+        message(FATAL_ERROR "Default configure must select the formal Editor configuration root: ${output}")
+    endif()
     if(action STREQUAL "runtime")
         _pangu_require_build_output("-DBUILD_TESTING=OFF")
         _pangu_require_build_output("-DPANGU_BUILD_ENGINE_TESTS=OFF")
@@ -265,12 +270,14 @@ _pangu_require_build_output("--fresh")
 _pangu_require_build_output("--parallel")
 if(CMAKE_HOST_WIN32)
     _pangu_require_build_output("'Target With Spaces'")
-    _pangu_require_build_output([=[Game\Monolithic\Debug\Native]=])
+    _pangu_require_build_output([=[Game\Monolithic\Debug]=])
+    _pangu_reject_build_output([=[Game\Monolithic\Debug\Native]=])
     set(projectFlag -Project)
     set(kindFlag -Kind)
 else()
     _pangu_require_build_output("Target\\ With\\ Spaces")
-    _pangu_require_build_output("Game/Monolithic/Debug/Native")
+    _pangu_require_build_output("Game/Monolithic/Debug")
+    _pangu_reject_build_output("Game/Monolithic/Debug/Native")
     set(projectFlag --project)
     set(kindFlag --kind)
 endif()
@@ -278,17 +285,27 @@ _pangu_require_build_output("-DPANGU_TARGET_KIND=Game")
 _pangu_run_build_script(0 build ${dry} ${projectFlag} "game with spaces/Project.toml" ${kindFlag} Game ${targetFlag} MyGameDeployGame)
 _pangu_require_build_output("-Dkind=Game")
 _pangu_require_build_output("-Dtarget=MyGameDeployGame")
+if(CMAKE_HOST_WIN32)
+    _pangu_require_build_output([=[caller\game with spaces\Project.toml]=])
+else()
+    _pangu_require_build_output("caller/game\\ with\\ spaces/Project.toml")
+endif()
 _pangu_run_build_script(0 build ${dry} ${projectFlag} MyGame)
+if(CMAKE_HOST_WIN32)
+    _pangu_require_build_output([=[caller\MyGame]=])
+else()
+    _pangu_require_build_output("caller/MyGame")
+endif()
 _pangu_require_build_output("-Dkind=Editor")
 _pangu_require_build_output("-DlinkMode=Modular")
 file(
     TO_NATIVE_PATH
-    "Game/Modular/Release/Native"
+    "Game/Modular/Release"
     gameModularPath
 )
 file(
     TO_NATIVE_PATH
-    "Game/Modular/Debug/Native"
+    "Game/Modular/Debug"
     gameModularDebugPath
 )
 _pangu_run_build_script(
@@ -393,6 +410,16 @@ _pangu_run_build_script(
 _pangu_require_build_output("Kind Editor 仅支持 Modular")
 
 if(CMAKE_HOST_WIN32 OR CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
+    foreach(mode IN ITEMS Modular Monolithic)
+        foreach(config IN ITEMS Debug Release)
+            _pangu_run_build_script(0 build ${dry} ${platformFlag} ${mobile} ${modeFlag} ${mode} ${configFlag} ${config})
+            string(REPLACE "\\" "/" output "${output}")
+            if(NOT output MATCHES "-B [^\n]*Game/${mode}/${config}[' ]*\r?\n"
+                OR NOT output MATCHES "--build [^\n]*Game/${mode}/${config}[' ]*\r?\n")
+                message(FATAL_ERROR "Configure and build must select the same mobile configuration root: ${output}")
+            endif()
+        endforeach()
+    endforeach()
     _pangu_run_build_script(
         0
         build
@@ -433,6 +460,10 @@ if(CMAKE_HOST_WIN32 OR CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
         Modular
     )
     _pangu_require_build_output("CrossCompileTests.cmake")
+    string(REPLACE "\\" "/" output "${output}")
+    if(NOT output MATCHES "-DPANGU_ENGINE_BUILD_ROOT=[^\n]*Game/Modular/Release")
+        message(FATAL_ERROR "mobile-link must check its configured Release root: ${output}")
+    endif()
     _pangu_require_build_output("-DPANGU_LINK_MODE=Modular")
     _pangu_require_build_output("-DBUILD_TESTING=ON")
     _pangu_run_build_script(

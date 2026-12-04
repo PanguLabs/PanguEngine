@@ -1,5 +1,44 @@
 cmake_minimum_required(VERSION 4.0)
 include("${CMAKE_CURRENT_LIST_DIR}/ProjectTestHelpers.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/SharedHostFixture.cmake")
+
+_pangu_prepare_engine_producer()
+file(MAKE_DIRECTORY "${producer}/Projects/OriginGame")
+file(WRITE "${producer}/Projects/OriginGame/Project.toml" "invalid manifest = [")
+_pangu_run_project_command(PASS "" ${configureProducer})
+file(READ "${producerBuild}/compile_commands.json" commands)
+_pangu_reject_test_text("${commands}" "OriginGame_")
+set(consumer "${PANGU_TEST_ROOT}/EmptyConsumer")
+file(MAKE_DIRECTORY "${consumer}")
+file(WRITE "${consumer}/CMakeLists.txt" [=[
+cmake_minimum_required(VERSION 4.0)
+project(EmptyConsumer LANGUAGES C CXX)
+include("${PANGU_ENGINE_BUILD_ROOT}/Generated/Engine/Config.cmake")
+if(NOT TARGET Pangu::Module)
+    message(FATAL_ERROR "Missing Engine imports")
+endif()
+get_target_property(type Pangu::Module TYPE)
+if(PANGU_LINK_MODE STREQUAL "Modular")
+    if(NOT TARGET PanguProjectHost OR NOT type STREQUAL "SHARED_LIBRARY")
+        message(FATAL_ERROR "Missing shared Engine host or Module")
+    endif()
+    add_library(UsageCheck OBJECT "${PANGU_ENGINE_SOURCE_DIR}/Source/Runtime/Foundation/Private/Error.cpp")
+    target_link_libraries(UsageCheck PRIVATE PanguMetaUsage_PanguModule)
+elseif(TARGET PanguProjectHost OR NOT type STREQUAL "STATIC_LIBRARY")
+    message(FATAL_ERROR "Expected shareable static Engine libraries")
+endif()
+]=])
+_pangu_run_project_command(PASS "" "${CMAKE_COMMAND}" -G Ninja -S "${consumer}" -B "${consumer}/Build"
+    ${projectCompilerArgs} -DCMAKE_BUILD_TYPE=Release -DPANGU_TARGET_KIND=Editor -DPANGU_LINK_MODE=Modular
+    "-DPANGU_ENGINE_BUILD_ROOT=${producerBuild}" "-DPANGU_ENGINE_SOURCE_DIR=${producer}")
+_pangu_run_project_command(PASS "" "${CMAKE_COMMAND}" --build "${producerBuild}")
+include("${CMAKE_CURRENT_LIST_DIR}/EnginePluginSdkFixture.cmake")
+_pangu_test_engine_plugin_sdk()
+set(staticBuild "${PANGU_TEST_ROOT}/M")
+_pangu_run_project_command(PASS "" ${configureProducer} -B "${staticBuild}" -DPANGU_TARGET_KIND=Game -DPANGU_LINK_MODE=Monolithic)
+_pangu_run_project_command(PASS "" "${CMAKE_COMMAND}" -G Ninja -S "${consumer}" -B "${consumer}/Static"
+    ${projectCompilerArgs} -DCMAKE_BUILD_TYPE=Release -DPANGU_TARGET_KIND=Game -DPANGU_LINK_MODE=Monolithic
+    "-DPANGU_ENGINE_BUILD_ROOT=${staticBuild}" "-DPANGU_ENGINE_SOURCE_DIR=${producer}")
 
 foreach(argument IN ITEMS NAME ENGINE_ROOT)
     if(argument STREQUAL NAME)
@@ -72,7 +111,6 @@ cmake_minimum_required(VERSION 4.0)
 project(NativeProjects LANGUAGES C CXX)
 add_subdirectory("${PANGU_ENGINE_SOURCE_DIR}" Engine EXCLUDE_FROM_ALL)
 include("${PANGU_ENGINE_SOURCE_DIR}/cmake/PanguProjects.cmake")
-set(ENV{HOME} "${CMAKE_CURRENT_SOURCE_DIR}")
 if(DEFINED SELECTION)
     pangu_add_projects(ENGINE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}" PROJECT "${SELECTION}")
 else()
@@ -120,7 +158,7 @@ foreach(kind IN ITEMS Game Editor)
             B_C
             OFF
     )
-        file(GLOB_RECURSE products "${fixture}/*Pangu${kind}-${module}${suffix}")
+        file(GLOB_RECURSE products "${binary}/Projects/*Pangu${kind}-${module}${suffix}")
         if(kind STREQUAL Game AND (module STREQUAL OriginEditor OR module STREQUAL "OFF"))
             if(products)
                 message(FATAL_ERROR "Editor module in Game build: ${products}")
@@ -152,8 +190,8 @@ _pangu_run_project_command(
 )
 file(
     GLOB_RECURSE objects
-    "${fixture}/*Additional.cpp.o"
-    "${fixture}/*Additional.cpp.obj"
+    "${binary}/Projects/*Additional.cpp.o"
+    "${binary}/Projects/*Additional.cpp.obj"
 )
 if(NOT objects)
     message(FATAL_ERROR "Incremental build did not compile Additional.cpp")
@@ -207,7 +245,7 @@ _pangu_run_project_command(
     --target
     2-GameForEditor
 )
-file(GLOB_RECURSE products "${fixture}/*PanguEditor-After${suffix}")
+file(GLOB_RECURSE products "${binary}/Projects/2-Game/*PanguEditor-After${suffix}")
 if(NOT products)
     message(FATAL_ERROR "Changing selected Custom.toml did not build its new module")
 endif()

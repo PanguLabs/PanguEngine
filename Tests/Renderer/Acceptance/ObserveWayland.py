@@ -10,8 +10,8 @@ import tempfile
 import time
 
 
-def wait_for(description, check):
-    deadline = time.monotonic() + 10
+def wait_for(description, check, timeout=10):
+    deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         result = check()
         if result:
@@ -198,7 +198,8 @@ def verify_window(args, tools, loader_debug):
                 wait_for("560x360 #ff0000", lambda: sample(resized, center, ("ff0000",), 0))
                 print("Wayland: 720x480 #3F99C8 -> 560x360 #FF0000")
 
-            wait_for("120 present requests", lambda: f"{label} present-request-progress=120\n" in progress.read_text())
+            # 装载追踪和嵌套合成器会降低持续呈现速率，仍以实际请求数验收。
+            wait_for("120 present requests", lambda: f"{label} present-request-progress=120\n" in progress.read_text(), timeout=15)
             control("kill")  # 对原生 xdg_toplevel 发送 close。
             if app.wait(timeout=8) != 0:
                 raise RuntimeError(f"{target} exit code {app.returncode}")

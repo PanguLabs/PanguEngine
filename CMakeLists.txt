@@ -4,12 +4,15 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     set(engineStandalone ON)
     include(cmake/PanguBuildLayout.cmake)
     include(cmake/ValidateBuildEnvironment.cmake)
+    include(cmake/PanguBuildLauncher.cmake)
+    _pangu_initialize_engine_launcher()
     project(
         PanguEngine
         LANGUAGES
             C
             CXX
     )
+    pangu_claim_standalone_engine_config_root()
     pangu_check_engine_graph()
 else()
     set(engineStandalone OFF)
@@ -25,32 +28,10 @@ include(cmake/Platform/Common/BuildOptions.cmake)
 include(cmake/PanguPlatform.cmake)
 include(cmake/PanguLinkMode.cmake)
 pangu_initialize_link_mode()
-string(TOUPPER "${PANGU_TARGET_KIND}" sharedKind)
-if(
-    PANGU_EXPORT_SHARED_${sharedKind}
-    AND engineStandalone
-    AND (
-        WIN32
-        OR LINUX
-        OR (
-            APPLE
-            AND NOT IOS
-        )
-    )
-    AND PANGU_TARGET_KIND
-        MATCHES
-        "^(Game|Editor)$"
-    AND PANGU_LINK_MODE
-        STREQUAL
-        "Modular"
-    AND PANGU_CONFIGURED_ENGINE_GRAPH
-        STREQUAL
-        "Native"
-    AND NOT CMAKE_CROSSCOMPILING
-)
+if(engineStandalone AND (ANDROID OR IOS) AND EXISTS "${CMAKE_BINARY_DIR}/EngineBuildIdentity.cmake")
+    set(PANGU_ENGINE_PRODUCER ON)
     include(cmake/PanguSharedHost.cmake)
-    pangu_check_shared_host_environment()
-    set(exportSharedHost ON)
+    pangu_check_published_producer_environment()
 endif()
 include(cmake/PanguBuildLayout.cmake)
 pangu_initialize_build_layout()
@@ -129,33 +110,46 @@ if(engineStandalone)
     set(PANGU_ENGINE_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
     include(cmake/PanguPlugins.cmake)
     set(PANGU_ENABLED_PLUGINS "" CACHE STRING "Enabled source Plugin IDs")
-    set(enginePlugins ${PANGU_ENABLED_PLUGINS})
-    if(exportSharedHost)
-        foreach(id IN LISTS PANGU_SHARED_${sharedKind}_PLUGINS)
-            if(NOT id IN_LIST enginePlugins)
-                list(APPEND enginePlugins "${id}")
-            endif()
-        endforeach()
+    if(NOT "$ENV{PANGU_ENGINE_PROJECT_REQUEST}" STREQUAL "1")
+        # 独立配置读取 Engine 自己的插件选择，清除上次 Project 留在缓存中的请求。
+        unset(PANGU_ENGINE_PLUGINS CACHE)
+        unset(PANGU_ENGINE_MODULES CACHE)
+        unset(PANGU_ENGINE_META_REQUESTS CACHE)
+    endif()
+    if(DEFINED PANGU_ENGINE_PLUGINS)
+        set(enginePlugins "${PANGU_ENGINE_PLUGINS}")
+    else()
+        set(enginePlugins "${PANGU_ENABLED_PLUGINS}")
+    endif()
+    if(NOT "${enginePlugins}" STREQUAL "" AND (NOT (ANDROID OR IOS) OR PANGU_ENGINE_PRODUCER))
+        include(cmake/PanguEngineSdk.cmake)
+        set(panguCapturePluginSdks ON)
+        variable_watch(CMAKE_CURRENT_LIST_DIR _pangu_capture_plugin_sdks)
     endif()
     pangu_add_enabled_plugins(ENGINE_ROOT "${PANGU_ENGINE_SOURCE_DIR}" ENABLED ${enginePlugins})
+    unset(panguCapturePluginSdks)
     include(cmake/PanguProjects.cmake)
-    if((ANDROID OR IOS) AND PANGU_EXTERNAL_PROJECT)
-        if(NOT PANGU_LINK_MODE STREQUAL "Modular")
-            message(FATAL_ERROR "External mobile Engine graphs require Modular. Configure the project root for Monolithic.")
-        endif()
-        include(cmake/PanguEngineRevision.cmake)
-        pangu_validate_project_lock("${PANGU_ENGINE_SOURCE_DIR}" "${PANGU_EXTERNAL_PROJECT}")
-        pangu_add_projects(
-            ENGINE_ROOT
-            "${PANGU_ENGINE_SOURCE_DIR}"
-            PROJECT
-            "${PANGU_EXTERNAL_PROJECT}"
-        )
+    if(APPLE)
+        _pangu_enable_apple_graphics_languages()
+    endif()
+    if(PANGU_LINK_MODE STREQUAL "Modular" AND NOT (ANDROID OR IOS))
+        pangu_add_engine_host()
+        add_custom_target("Pangu${PANGU_TARGET_KIND}" ALL DEPENDS PanguProjectHost)
     else()
-        pangu_add_projects(
-            ENGINE_ROOT
-            "${PANGU_ENGINE_SOURCE_DIR}"
-        )
+        pangu_require_game_application()
+        if(PANGU_LINK_MODE STREQUAL "Monolithic" AND (WIN32 OR LINUX OR (APPLE AND NOT IOS)))
+            pangu_add_monolithic_game_support()
+        endif()
+        add_custom_target("Pangu${PANGU_TARGET_KIND}" ALL DEPENDS PanguApplication PanguECS)
+    endif()
+    if(NOT (ANDROID OR IOS) OR PANGU_ENGINE_PRODUCER)
+        include(cmake/PanguSharedHost.cmake)
+        pangu_begin_engine_publication()
+        set(engineModules Foundation Log Module EngineHost ECS Renderer Application)
+        list(TRANSFORM engineModules PREPEND Pangu OUTPUT_VARIABLE engineModuleTargets)
+        set(requestedModules ${PANGU_ENGINE_MODULES})
+        pangu_resolve_engine_modules(engineRequestedTargets ${requestedModules})
+        set(engineExport ON)
     endif()
 endif()
 
@@ -163,8 +157,8 @@ if(BUILD_TESTING AND PANGU_BUILD_ENGINE_TESTS)
     pangu_add_owned_subdirectory(SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Tests" OWNER engine RELATIVE_BINARY_DIR Tests)
 endif()
 
-if(exportSharedHost)
-    cmake_language(DEFER CALL pangu_export_shared_host)
+if(engineExport)
+    cmake_language(DEFER CALL pangu_export_engine_targets)
 endif()
 
 if(PANGU_BUILD_BENCHMARKS AND NOT CMAKE_CROSSCOMPILING)

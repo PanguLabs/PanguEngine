@@ -77,6 +77,14 @@ target_compile_options(
         -fdata-sections
 )
 
+set(forgeVulkanConfig "${CMAKE_CURRENT_SOURCE_DIR}/PanguForgeVulkanConfig.h")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR (ANDROID AND NOT PANGU_ENGINE_PRODUCER))
+    set_property(
+        SOURCE "${forgeCommon}/Graphics/Vulkan/Vulkan.c"
+        APPEND PROPERTY COMPILE_OPTIONS -include "${forgeVulkanConfig}"
+    )
+endif()
+
 if(WIN32)
     include(Windows.cmake)
 elseif(APPLE)

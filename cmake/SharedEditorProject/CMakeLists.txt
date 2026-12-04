@@ -1,10 +1,3 @@
 cmake_minimum_required(VERSION 4.0)
-include("../ValidateBuildEnvironment.cmake")
-project(
-    PanguEditorProject
-    LANGUAGES
-        C
-        CXX
-)
-set(expectedKind Editor)
-include("../PanguImportSharedHost.cmake")
+project(PanguRetiredSharedEditor LANGUAGES NONE)
+message(FATAL_ERROR "SharedEditorProject is retired. Use cmake/ProjectConsumer with PANGU_PROJECT_MANIFEST and an empty build directory.")

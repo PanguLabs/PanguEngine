@@ -8,7 +8,7 @@
       "name": "ios-arm64",
       "displayName": "iOS arm64 / MacPorts Clang 23",
       "inherits": "pangu-ninja",
-      "binaryDir": "$env{HOME}/PanguEngineBuild/iOS/Game/Monolithic/Release/Native",
+      "binaryDir": "$env{HOME}/PanguEngineBuild/iOS/Game/Monolithic/Release",
       "condition": {
         "type": "equals",
         "lhs": "${hostSystemName}",
@@ -17,6 +17,8 @@
       "toolchainFile": "${sourceDir}/cmake/Platform/iOS/Toolchain.cmake",
       "cacheVariables": {
         "PANGU_LINK_MODE": "Monolithic",
+        "PANGU_ENGINE_PRODUCER": true,
+        "CMAKE_SYSTEM_NAME": "iOS",
         "CMAKE_OSX_ARCHITECTURES": "arm64",
         "CMAKE_OSX_DEPLOYMENT_TARGET": "18.0",
         "BUILD_TESTING": false,

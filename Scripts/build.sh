@@ -34,7 +34,7 @@ mobile-link   iOS               编译根工程并验证真实 Module 最终链�
 前置条件：CMake 4.0+、Ninja、LLVM_ROOT（Clang 23）；Linux 需要匹配的 libc++。
 macOS/iOS 使用 MacPorts LLVM；iOS 还需要独立 iPhoneOS SDK，见 PANGU_IOS_SDK_PATH。
 Linux 源码：/home/moozen/WindowsGit/PanguEngine；macOS/iOS：/Users/moozen/WindowsGit/PanguEngine。
-产物目录：$HOME/PanguEngineBuild/{Linux,macOS,iOS}/{Bin,Lib}，按宿主本地文件系统隔离。
+产物目录：$HOME/PanguEngineBuild/{Linux,macOS,iOS}/<用途>/<链接模式>/<配置>，按宿主本地文件系统隔离。
 普通桌面构建开启测试；iOS 默认关闭测试。每个操作显式复位基准开关。
 操作会切换本平台 BuildRoot 配置，请勿与其他使用同一 BuildRoot 的任务并发运行。
 mobile-link 不运行设备程序，不代表打包或签名；源码锁校验沿用现有正式验证入口。
@@ -180,11 +180,13 @@ configure_args=(--preset "$preset" "-DCMAKE_BUILD_TYPE=$config" "-DPANGU_LINK_MO
     "-DPANGU_BUILD_BENCHMARKS=$benchmarks" "-DPANGU_BUILD_META_BENCHMARKS=$benchmarks")
 [ "$fresh" -eq 0 ] || configure_args+=(--fresh)
 explicit_graph=0
-if [ "$mobile" -eq 0 ] && { [ "$config" != Release ] || [ "$kind" = Game ]; }; then
+if [ "$mobile" -eq 1 ] || [ "$config" != Release ] || [ "$kind" = Game ]; then
     explicit_graph=1
-    native_graph="$build_root/$kind/$link_mode/$config/Native"
-    configure_args+=(-B "$native_graph" "-DPANGU_TARGET_KIND=$kind")
 fi
+native_graph="$build_root/$kind/$link_mode/$config"
+configure_args=("-DplatformRoot=$build_root" "-Dkind=$kind" "-Dmode=$link_mode" "-Dconfig=$config"
+    -P "$source_root/cmake/ConfigureEngineRoot.cmake" -- "${configure_args[@]}"
+    "-DPANGU_TARGET_KIND=$kind" -B "$native_graph")
 
 printf '源码：%s\n构建：%s；%s / %s / %s；操作 %s\n' "$source_root" "$build_root" "$config" "$kind" "$link_mode" "$action"
 cd -- "$source_root"
@@ -217,7 +219,7 @@ fi
 if [ "$action" = mobile-link ]; then
     link_args=("-DPANGU_ENGINE_SOURCE_DIR=$source_root"
         "-DPANGU_TEST_ROOT=$build_root/Tests/ModuleLinkModes/$link_mode" "-DPANGU_TARGET_PRESET=$preset"
-        "-DPANGU_LINK_MODE=$link_mode")
+        "-DPANGU_LINK_MODE=$link_mode" "-DPANGU_ENGINE_BUILD_ROOT=$native_graph")
     [ -z "$jobs" ] || link_args+=("-DPANGU_TEST_BUILD_JOBS=$jobs")
     run cmake "${link_args[@]}" -P Tests/BuildSystem/ProjectIntegration/CrossCompileTests.cmake
 fi

@@ -4,9 +4,7 @@ if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT CMAKE_CXX_COMPILER_ID STREQUAL 
     message(FATAL_ERROR "WaylandWindow requires the Linux Clang preset.")
 endif()
 
-find_package(PkgConfig REQUIRED)
-pkg_check_modules(PanguWayland REQUIRED IMPORTED_TARGET GLOBAL wayland-client)
-pkg_check_modules(PanguLibdecor REQUIRED IMPORTED_TARGET GLOBAL libdecor-0>=0.2.2)
+include("${CMAKE_CURRENT_LIST_DIR}/../../../cmake/Platform/Linux/WaylandDependencies.cmake")
 
 add_library(PanguWaylandWindow INTERFACE)
 add_library(ThirdParty::WaylandWindow ALIAS PanguWaylandWindow)

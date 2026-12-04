@@ -39,7 +39,7 @@ mobile-link   Android           编译根工程并验证真实 Module 最终链�
 
 前置条件：CMake 4.0+、Ninja；Windows 设置 LLVM_ROOT（Clang 23），并提供 MSVC STL/SDK。
 Android 设置 ANDROID_HOME 与 ANDROID_NDK_HOME，使用官方 NDK Clang。
-产物目录：Windows 为 Build/Windows/{Bin,Lib}；Android 为 Build/Android/{Bin,Lib}。
+产物目录：Build/{Windows,Android}/<用途>/<链接模式>/<配置>，各配置根内保存 Bin、Lib 和生成物。
 普通桌面构建开启测试；Android 默认关闭测试。每个操作显式复位基准开关。
 操作会切换本平台 BuildRoot 配置，请勿与其他使用同一 BuildRoot 的任务并发运行。
 mobile-link 不运行设备程序，不代表打包或签名；源码锁校验沿用现有正式验证入口。
@@ -146,9 +146,7 @@ if ($targetKind -eq 'Editor') {
 $preset = if ($mobile) { 'android-arm64' } else { 'windows' }
 $sourceRoot = Split-Path -Parent $PSScriptRoot
 $buildRoot = Join-Path $sourceRoot $(if ($mobile) { 'Build/Android' } else { 'Build/Windows' })
-if (!$mobile) {
-    $windowsGraph = Join-Path $buildRoot "$targetKind/$linkMode/$config/Native"
-}
+$windowsGraph = Join-Path $buildRoot "$targetKind/$linkMode/$config"
 $explicitWindowsGraph = !$mobile -and ($config -ne 'Release' -or $targetKind -eq 'Game')
 
 function Invoke-BuildCommand([string] $Tool, [string[]] $CommandArguments) {
@@ -198,7 +196,9 @@ try {
         "-DBUILD_TESTING=$testing", "-DPANGU_BUILD_ENGINE_TESTS=$testing",
         "-DPANGU_BUILD_BENCHMARKS=$benchmarks", "-DPANGU_BUILD_META_BENCHMARKS=$benchmarks")
     if ($fresh) { $configureArguments += '--fresh' }
-    if ($explicitWindowsGraph) { $configureArguments += @('-B', $windowsGraph, "-DPANGU_TARGET_KIND=$targetKind") }
+    $configureArguments = @("-DplatformRoot=$buildRoot", "-Dkind=$targetKind", "-Dmode=$linkMode", "-Dconfig=$config",
+        '-P', (Join-Path $sourceRoot 'cmake/ConfigureEngineRoot.cmake'), '--') + $configureArguments +
+        @("-DPANGU_TARGET_KIND=$targetKind", '-B', $windowsGraph)
 
     Write-Host "源码：$sourceRoot"
     Write-Host "构建：$buildRoot；$config / $targetKind / $linkMode；操作 $action"
@@ -208,7 +208,7 @@ try {
         if ($action -ne 'configure') {
             $buildPreset = if ($testAction) { "$preset-$action" } else { $preset }
             $buildArguments = @('--build', '--preset', $buildPreset)
-            if ($explicitWindowsGraph) {
+            if ($explicitWindowsGraph -or $mobile) {
                 $buildArguments = @('--build', $windowsGraph)
                 if ($testAction) {
                     $testTargets = @{ fast = 'PanguTestsFast'; precommit = 'PanguTestsPrecommit'; full = 'PanguTestsFull' }
@@ -231,7 +231,7 @@ try {
         if ($action -eq 'mobile-link') {
             $linkArguments = @("-DPANGU_ENGINE_SOURCE_DIR=$sourceRoot",
                 "-DPANGU_TEST_ROOT=$buildRoot/Tests/ModuleLinkModes/$linkMode", "-DPANGU_TARGET_PRESET=$preset",
-                "-DPANGU_LINK_MODE=$linkMode")
+                "-DPANGU_LINK_MODE=$linkMode", "-DPANGU_ENGINE_BUILD_ROOT=$windowsGraph")
             if ($jobs) { $linkArguments += "-DPANGU_TEST_BUILD_JOBS=$jobs" }
             $linkArguments += @('-P', 'Tests/BuildSystem/ProjectIntegration/CrossCompileTests.cmake')
             Invoke-BuildCommand cmake $linkArguments

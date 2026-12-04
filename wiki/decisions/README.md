@@ -28,7 +28,8 @@
 | [0017](0017-standalone-pangu-meta.md) | 独立 PanguMetaTool、具体 Attribute/CamelCase、生成代码归属与受控属性诊断豁免 | Accepted（宿主 SDK 政策由 ADR-0018 替代，单当前项目约束由 ADR-0020 替代） | [Reflection / Meta](../core/reflection-meta.md)、[Toolchain](../foundation/toolchain.md)、[Build System](../foundation/build-system.md) |
 | [0018](0018-installed-pangumeta-sdk.md) | PanguMetaTool 复用已安装 LLVM SDK，局部标准库与 RTTI 例外 | Accepted（准备流程由 ADR-0019 替代） | [Reflection / Meta](../core/reflection-meta.md)、[Toolchain](../foundation/toolchain.md) |
 | [0019](0019-meta-tool-normal-build.md) | PanguMetaTool 普通工具构建与自动 LLVM 发现 | Accepted | [Toolchain](../foundation/toolchain.md)、[Reflection / Meta](../core/reflection-meta.md) |
-| [0020](0020-project-graphs.md) | 按项目来源选择构建图 | Accepted（替代 ADR-0017 的单当前项目约束） | [Build System](../foundation/build-system.md)、[Reflection / Meta](../core/reflection-meta.md) |
+| [0020](0020-project-graphs.md) | 按项目来源选择构建图 | Superseded by ADR-0021（原决策替代 ADR-0017 的单当前项目约束） | [Build System](../foundation/build-system.md)、[Reflection / Meta](../core/reflection-meta.md) |
+| [0021](0021-engine-project-build-graphs.md) | 引擎生产图与独立项目消费图 | Accepted（替代 ADR-0020 的图组织与入口） | [Build System](../foundation/build-system.md)、[Reflection / Meta](../core/reflection-meta.md) |
 
 ## 推荐格式
 

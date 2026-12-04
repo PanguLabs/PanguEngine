@@ -69,3 +69,17 @@ pangu_export_module_query(
     QUERY pg::renderer::QueryRendererModule
     HEADER RendererModule.h
 )
+if(ANDROID AND PANGU_ENGINE_PRODUCER AND moduleType STREQUAL "SHARED")
+    get_property(profiles GLOBAL PROPERTY PANGU_ANDROID_SWAPPY_PROFILES)
+    list(REMOVE_DUPLICATES profiles)
+    foreach(profile IN LISTS profiles)
+        set(renderer "PanguRenderer_${profile}")
+        get_property(swappyTarget GLOBAL PROPERTY "PANGU_ANDROID_SWAPPY_LINK_${profile}")
+        add_library("${renderer}" SHARED EXCLUDE_FROM_ALL "$<TARGET_OBJECTS:PanguRenderer>")
+        set_target_properties("${renderer}" PROPERTIES OUTPUT_NAME PanguRenderer
+            LIBRARY_OUTPUT_DIRECTORY "${CMAKE_LIBRARY_OUTPUT_DIRECTORY}/Swappy/${profile}"
+            PANGU_ANDROID_SWAPPY_TARGET "${swappyTarget}")
+        target_link_libraries("${renderer}" PRIVATE Pangu::Module Pangu::EngineHost ThirdParty::TheForge)
+        set_property(GLOBAL APPEND PROPERTY PANGU_ANDROID_SWAPPY_TARGETS "${renderer}")
+    endforeach()
+endif()

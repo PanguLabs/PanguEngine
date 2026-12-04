@@ -1,10 +1,10 @@
+cmake_minimum_required(VERSION 4.0)
 include("${CMAKE_CURRENT_LIST_DIR}/ProjectTestHelpers.cmake")
 set(template "${PANGU_ENGINE_SOURCE_DIR}/Templates/Android")
 if(NOT EXISTS "${template}/gradlew.bat")
     message(FATAL_ERROR "Missing project-selectable Android wrapper: ${template}/gradlew.bat")
 endif()
 set(project "${PANGU_ENGINE_SOURCE_DIR}/Projects/OriginGame")
-set(native "${PANGU_ENGINE_SOURCE_DIR}/Build/Android/Game/Monolithic/Release/Native")
 _pangu_run_project_command(
     PASS
     ""
@@ -16,15 +16,10 @@ _pangu_run_project_command(
     --preset
     android-arm64
 )
-_pangu_run_project_command(
-    PASS
-    ""
-    "${CMAKE_COMMAND}"
-    --build
-    "${native}"
-    --target
-    PanguGame
-)
+if(NOT commandStdout MATCHES "Build files have been written to: ([^\r\n]+)")
+    message(FATAL_ERROR "Cannot locate the configured Android producer: ${commandStdout}")
+endif()
+set(native "${CMAKE_MATCH_1}")
 find_program(ninja ninja REQUIRED)
 _pangu_run_project_command(
     PASS
@@ -37,7 +32,7 @@ _pangu_run_project_command(
     PanguGame
 )
 foreach(name IN ITEMS OriginGame X1Game X2Game)
-    _pangu_require_test_text("${commandOutput}" "lib${name}GameHost.so")
+    _pangu_reject_test_text("${commandOutput}" "${name}")
 endforeach()
 if(commandOutput MATCHES "gradlew|assembleAgdk|\\.apk")
     message(FATAL_ERROR "Native Game graph invokes Android packaging")
@@ -46,18 +41,37 @@ set(aar)
 if(DEFINED ENV{PANGU_SWAPPY_AAR})
     list(APPEND aar "-PpanguSwappyAar=$ENV{PANGU_SWAPPY_AAR}")
 endif()
-_pangu_run_project_command(
-    PASS
-    ""
-    "${template}/gradlew.bat"
-    --no-daemon
-    -p
-    "${template}"
-    :app:assembleAgdkDebug
-    "-PpanguProject=${project}/Project.toml"
-    -PpanguLinkMode=Monolithic
-    ${aar}
-)
+find_program(python NAMES python REQUIRED)
+function(_pangu_check_android_reuse mode)
+    set(work "${PANGU_TEST_ROOT}/${mode}")
+    file(MAKE_DIRECTORY "${work}")
+    _pangu_run_project_command(PASS "" powershell -NoProfile -ExecutionPolicy Bypass -File
+        "${PANGU_ENGINE_SOURCE_DIR}/Scripts/build.ps1" build -Platform android -Config Debug -LinkMode "${mode}")
+    if(NOT commandStdout MATCHES "Build files have been written to: ([^\r\n]+)")
+        message(FATAL_ERROR "Cannot locate the CLI build tree: ${commandStdout}")
+    endif()
+    set(producer "${CMAKE_MATCH_1}")
+    set(cli "${project}/Build/Android/Game/${mode}/Debug")
+    file(TO_CMAKE_PATH "$ENV{ANDROID_NDK_HOME}/build/cmake/android.toolchain.cmake" toolchain)
+    _pangu_run_project_command(PASS "" "${CMAKE_COMMAND}" -S "${PANGU_ENGINE_SOURCE_DIR}/cmake/ProjectConsumer" -B "${cli}"
+        -G Ninja "-DCMAKE_TOOLCHAIN_FILE=${toolchain}" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29
+        -DANDROID_STL=c++_shared -DCMAKE_BUILD_TYPE=Debug -DPANGU_TARGET_KIND=Game "-DPANGU_LINK_MODE=${mode}"
+        "-DPANGU_PROJECT_MANIFEST=${project}/Project.toml" "-DPANGU_ENGINE_SOURCE_DIR=${PANGU_ENGINE_SOURCE_DIR}")
+    _pangu_run_project_command(PASS "" "${CMAKE_COMMAND}" --build "${cli}" --target OriginGameForGame)
+    file(COPY_FILE "${producer}/.ninja_log" "${work}/cli.log")
+    file(COPY_FILE "${producer}/compile_commands.json" "${work}/cli-compile.json")
+    file(TOUCH "${work}/Start")
+    if(mode STREQUAL Monolithic)
+        set(selection "-PpanguProject=${project}/Project.toml" "-PpanguLinkMode=${mode}")
+    else()
+        set(selection --project-prop "panguProject=${project}" "--project-prop=panguLinkMode=${mode}")
+    endif()
+    _pangu_run_project_command(PASS "" "${template}/gradlew.bat" -p "${template}" :app:assembleAgdkDebug --rerun-tasks ${selection} ${aar})
+    _pangu_run_project_command(PASS "" "${python}" -B "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/AndroidPackage.py"
+        "${work}" "${PANGU_ENGINE_SOURCE_DIR}" "${producer}" "${cli}" "${project}/Build/Android/Gradle/${mode}" "${mode}")
+    message(STATUS "${commandOutput}")
+endfunction()
+_pangu_check_android_reuse(Monolithic)
 set(apk "${project}/Build/Android/Gradle/Monolithic/app/outputs/apk/agdk/debug/app-agdk-debug.apk")
 set(extracted "${PANGU_TEST_ROOT}/Package")
 file(ARCHIVE_EXTRACT INPUT "${apk}" DESTINATION "${extracted}")
@@ -90,19 +104,7 @@ if(
     message(FATAL_ERROR "Unexpected native entry or game identity in ${entry}")
 endif()
 file(SHA256 "${apk}" original)
-_pangu_run_project_command(
-    PASS
-    ""
-    "${template}/gradlew.bat"
-    --no-daemon
-    -p
-    "${template}"
-    :app:assembleAgdkDebug
-    --project-prop
-    "panguProject=${project}"
-    --project-prop=panguLinkMode=Modular
-    ${aar}
-)
+_pangu_check_android_reuse(Modular)
 set(modular "${project}/Build/Android/Gradle/Modular/app/outputs/apk/agdk/debug/app-agdk-debug.apk")
 file(SHA256 "${apk}" retained)
 if(NOT retained STREQUAL original)
@@ -154,34 +156,27 @@ _pangu_run_project_command(
     "-PpanguProject=${project}"
     help
 )
-# 可变项目只验证资源打包；原生入口、着色器和两种链接模式由上面的正式项目断言覆盖。
-set(fixture "${PANGU_TEST_ROOT}/ResourceProjects")
+# 真实外部项目互为邻居。短路径为 NDK 和 AGP 生成的对象路径留出空间。
+set(fixture "${PANGU_ENGINE_SOURCE_DIR}/Build/Android/Tests/APK/${runId}")
 foreach(name IN ITEMS Selected Neighbor)
     set(root "${fixture}/${name}")
     file(
         MAKE_DIRECTORY
             "${root}/Assets/Nested"
             "${root}/Config/Nested"
-            "${root}/Source/ResourceGame"
     )
-    file(WRITE "${root}/Project.toml" "[project]\nname = \"${name}\"\n\n[modules]\ngame = \"ResourceGame\"\n")
+    if(name STREQUAL Selected)
+        set(module X1Game)
+    else()
+        set(module X2Game)
+    endif()
+    file(WRITE "${root}/Project.toml" "[project]\nname = \"${module}\"\n\n[modules]\ngame = \"${module}\"\n")
+    file(WRITE "${root}/Engine.commit" "${engineHead}\n")
+    file(COPY "${PANGU_ENGINE_SOURCE_DIR}/Projects/${module}/Source" DESTINATION "${root}")
+    file(COPY "${PANGU_ENGINE_SOURCE_DIR}/Templates/PanguProject/CMakeLists.txt" DESTINATION "${root}")
     file(WRITE "${root}/Assets/Nested/shared.txt" "${name} asset\n")
     file(WRITE "${root}/Config/Nested/shared.txt" "${name} config\n")
     file(WRITE "${root}/Config/${name}.txt" "${name}\n")
-    file(WRITE "${root}/Source/ResourceGame/entry.c" "int package_fixture(void) { return 0; }\n")
-    file(
-        WRITE "${root}/CMakeLists.txt"
-        [=[
-cmake_minimum_required(VERSION 4.0)
-project(AndroidPackageResourceFixture LANGUAGES C)
-if(NOT ANDROID OR NOT CMAKE_C_COMPILER_ID STREQUAL "Clang")
-    message(FATAL_ERROR "Android package fixture requires Android Clang")
-endif()
-add_library(PanguPackagedGame SHARED Source/ResourceGame/entry.c)
-file(MAKE_DIRECTORY "${PANGU_ANDROID_ASSET_ROOT}/CompiledShaders")
-file(WRITE "${PANGU_ANDROID_ASSET_ROOT}/ShaderRoot.txt" "${PANGU_ANDROID_ASSET_ROOT}/CompiledShaders")
-]=]
-    )
 endforeach()
 
 function(check_resource_package name other phase)
@@ -200,6 +195,17 @@ function(check_resource_package name other phase)
     set(package "${root}/Build/Android/Gradle/Monolithic/app/outputs/apk/agdk/debug/app-agdk-debug.apk")
     set(unpacked "${PANGU_TEST_ROOT}/${name}-${phase}")
     file(ARCHIVE_EXTRACT INPUT "${package}" DESTINATION "${unpacked}")
+    file(STRINGS "${unpacked}/lib/arm64-v8a/libPanguPackagedGame.so" identities REGEX "X[12]Game|ANativeActivity_onCreate")
+    if(name STREQUAL Selected)
+        set(expected X1Game)
+        set(unrelated X2Game)
+    else()
+        set(expected X2Game)
+        set(unrelated X1Game)
+    endif()
+    _pangu_require_test_text("${identities}" "${expected}")
+    _pangu_reject_test_text("${identities}" "${unrelated}")
+    _pangu_require_test_text("${identities}" "ANativeActivity_onCreate")
     foreach(relative IN ITEMS Assets/Nested/shared.txt Config/Nested/shared.txt "Config/${name}.txt")
         set(member "${unpacked}/assets/${relative}")
         if(EXISTS "${root}/${relative}")
@@ -226,3 +232,6 @@ file(
 )
 file(WRITE "${fixture}/Selected/Config/Nested/shared.txt" "updated selected config\n")
 check_resource_package(Selected Neighbor Rebuilt)
+_pangu_run_project_command(PASS "" "${python}" -B "${CMAKE_CURRENT_LIST_DIR}/AndroidSwappyVariants.py"
+    "${PANGU_ENGINE_SOURCE_DIR}" "${fixture}" "${fixture}/Selected" "${template}/gradlew.bat")
+message(STATUS "${commandOutput}")

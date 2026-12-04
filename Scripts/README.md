@@ -29,10 +29,10 @@ Windows 用 `build -Project`，Linux 和 macOS 用 `build --project`，均接收
 ```powershell
 .\Scripts\build.ps1 build -Project .\Projects\OriginGame
 .\Scripts\build.ps1 build -Project D:\Git\PanguProjects\RpgGame\Project.toml
-.\Build\Windows\Editor\Modular\Release\Native\Bin\PanguEditor.exe --project D:\Git\PanguProjects\RpgGame\Project.toml
+.\Build\Windows\Editor\Modular\Release\Bin\PanguEditor.exe --project D:\Git\PanguProjects\RpgGame\Project.toml
 .\Scripts\build.ps1 build -Project .\Projects\OriginGame -Kind Game
 .\Scripts\build.ps1 build -Project D:\Git\PanguProjects\RpgGame -Kind Game -Target RpgGameDeployGame
-.\Build\Windows\Game\Modular\Release\Native\Bin\PanguGame.exe --project D:\Git\PanguProjects\RpgGame\Project.toml
+.\Build\Windows\Game\Modular\Release\Bin\PanguGame.exe --project D:\Git\PanguProjects\RpgGame\Project.toml
 .\Scripts\build.ps1 build -Project .\Projects\OriginGame -Kind Game -LinkMode Monolithic -Target OriginGameDeployGame
 ```
 
@@ -42,13 +42,19 @@ bash Scripts/build.sh build --project ../PanguProjects/RpgGame --kind Game --tar
 bash Scripts/build.sh build --project ../PanguProjects/RpgGame --kind Game --link-mode Monolithic --target RpgGameDeployGame
 ```
 
-同一用途和配置的项目共用引擎 Native 图的宿主与 Runtime 动态库。外部项目通过 `Engine.commit` 严格校验，在项目平台根的 `<用途>/Modular/<配置>/Native/` 保存自己的 CMake/Ninja 构建图、编译数据库、业务模块和开发运行清单。Windows 项目平台根为项目内的 `Build/Windows`，Linux 和 macOS 使用 `$HOME/PanguProjectBuild/<项目名>/<平台>`。Game 的 `<项目名>DeployGame` 生成 `Native/Deploy/`，完整搬移此目录即可启动其中的 `PanguGame`（Windows 为 `PanguGame.exe`）。
+每个项目在 `<用途>/<链接模式>/<配置>/` 拥有自己的 CMake/Ninja 图、业务模块和运行清单。兼容的 Modular 项目复用引擎宿主和 Runtime 动态库，Game Monolithic 项目复用引擎静态库并各自链接 Catalog 和可执行文件。`<项目名>DeployGame` 将相应宿主、业务模块和资源写入该配置根的 `Deploy/`。Modular 启动包中的 `PanguGame`，Monolithic 启动以项目名命名的程序。外部项目以完整 `Engine.commit` 选择并校验 checkout。
 
-从旧的外部项目布局升级时，首次构建会更新 `Native/` 的图归属并在该目录重新配置。旧 `Intermediate/` 原地保留。
+首次直接配置时，带正式顶层的项目用 `cmake -S <项目源码根>`。只提供清单的项目用 `cmake -S <Engine>/cmake/ProjectConsumer` 并设置 `PANGU_PROJECT_MANIFEST` 为绝对路径。两者都可通过 `PANGU_ENGINE_SOURCE_DIR` 选择 Engine，在 `-B` 指定的配置根保存选择，再用 `cmake --build <配置根> --target <项目名>ForEditor` 或 `ForGame` 构建。配置期准备生成工具与目标声明，首次构建刷新所需的引擎库。自定义 CMake 目标也可通过同一 `cmake --build` 入口单独执行。
 
-Game Monolithic 生成以项目命名的独立程序。内部项目在引擎的 Game Monolithic Native 图中构建所选目标，项目产物写入自己的 `Game/Monolithic/<配置>/Native/`。外部项目需要顶层 `CMakeLists.txt` 和匹配的 `Engine.commit`。脚本在该项目平台根的 `Game/Monolithic/<配置>/` 配置项目图，模板将引擎和项目产物分别放在各自平台根下带同一 `External-<图标识>` 的目录中。项目的 `<项目名>DeployGame` 目标将独立程序和依赖写入项目产物目录下的 `Deploy/`。
+如果所选桌面共享 Engine 根仍以原生 Ninja 为生成工具，先停止使用该根的进程，把旧目录完整备份到配置根之外，再向空的原路径执行按项目构建。脚本会在重配旧 Engine 之前给出迁移诊断，备份中的 cache 和产物可以保留。已有旧 Project 启动器时，在首次执行 `clean` 或 `help` 前先用原 `-S` 和 `-B` 显式重新配置项目。若先构建正式项目目标，旧入口会在升级配置后提示重试，重复同一构建命令即可。直接运行 `cmake --fresh` 会在加载项目代码前删除 cache 和 CMakeFiles，应先停用并备份相关构建树。
 
-已有 Native 构建树首次接入时，会按当前编译环境重新生成缺少兼容性标记的对象。后续请求复用同一路径上的兼容产物；SDK、编译器和编译选项与已记录的生产环境发生冲突时，配置会报错。同一引擎根的项目构建请求按序执行。
+旧 `Native/` 和 `Intermediate/` 子目录可原地保留。使用新的配置根重新生成当前构建图。曾用 `cmake/SharedEditorProject` 或 `SharedGameProject` 的项目改用 `cmake/ProjectConsumer` 并选择空的构建目录。显式 `find_package(PanguEngine)` 和 `pangu_initialize()` 仍可用于拥有独占构建树的项目。
+
+旧项目若调用了 `pangu_project_engine_build_root()`，更新到正式项目模板即可使用独立消费图。仍需显式源码嵌入的项目可在自己的构建树内设置 `PANGU_ENGINE_BUILD_ROOT`，例如 `${CMAKE_BINARY_DIR}/EngineBuild`。同图调用 `pangu_add_projects()` 时，重新配置并构建宿主和项目，项目产物将写入调用方 `-B` 下的 `Projects/<项目名>/<用途>/<链接模式>/<配置>/`。
+
+如果旧外部 Monolithic 构建目录触发 `Pangu configuration root migration`，先将旧 `Game/Monolithic/<配置>/` 完整备份到配置根之外，再将原路径留空并重新配置。需要保留旧缓存时，务必在首次直接运行 `cmake -S … -B …` 之前备份。CMake 即使拒绝重配，也可能保存新的 `-D` 参数，`--fresh` 会先删除旧缓存。按项目脚本会在启动该项目的 CMake 配置前拒绝旧树，旧缓存和产品对象均可保留。
+
+同一引擎配置根上的请求依序完成配置、链接和部署。不同配置根可并行。`cmake --build <项目配置根> --target clean` 清除该项目当前配置的产物，`--clean-first` 随后按正常增量规则刷新引擎依赖并重建项目。彻底重编引擎从引擎配置根显式执行。
 
 | 目标平台 | 在哪里运行 | 参数 | 正式 Preset | BuildRoot | 默认模式 |
 | --- | --- | --- | --- | --- | --- |
@@ -58,11 +64,11 @@ Game Monolithic 生成以项目命名的独立程序。内部项目在引擎的 
 | macOS | Mac 本机终端，`/Users/moozen/WindowsGit/PanguEngine` | `--platform macos`（macOS 默认） | `macos` | `$HOME/PanguEngineBuild/macOS` | Modular |
 | iOS | Mac 本机终端，同一共享源码根 | `--platform ios` | `ios-arm64` | `$HOME/PanguEngineBuild/iOS` | Monolithic |
 
-每个平台的动态库和可执行文件进入 `<BuildRoot>/Bin`，静态库进入 `<BuildRoot>/Lib`，生成代码进入 `<BuildRoot>/Generated/PanguMeta/<Config>/<CMakeTarget>`。编译数据库位于 `<BuildRoot>/compile_commands.json`。普通输出名称不添加平台名，扩展名遵循目标平台规则。
+`BuildRoot` 下的 `<用途>/<链接模式>/<配置>/` 保存 Engine 的编译数据库和产物。配置根内的 `Bin/` 保存动态库和可执行文件，`Lib/` 保存静态库，`Generated/PanguMeta/<配置>/<CMakeTarget>/` 保存生成代码。Windows 和 Android 的 Project 平台根在项目内的 `Build/<平台>`，Linux、macOS、iOS 使用 `$HOME/PanguProjectBuild/<项目名>/<平台>`。产物名称与扩展名遵循平台惯例。
 
 运行前需要：
 
-- CMake 4.0+、Ninja、Git 和已初始化的仓库依赖；这些程序应能从当前终端的 PATH 找到。
+- CMake 4.0+、Ninja、Git 和已初始化的仓库依赖应能从当前终端的 PATH 找到。项目构建需要支持 `ninja -t inputs -E -0` 的宿主 Ninja，当前验证版本为 1.13.2。
 - Windows 桌面使用 LLVM Clang 23、MSVC STL 和 Windows SDK；需要时从 VS Developer PowerShell 启动。
 - Linux 使用 LLVM Clang 23 及匹配的 libc++；macOS/iOS 使用 MacPorts LLVM Clang 23。设置 `LLVM_ROOT`，其 `bin` 内应有 `clang++` 和 `clang-scan-deps`。
 - Android 目标编译器使用官方 NDK Clang，设置 `ANDROID_HOME`、`ANDROID_NDK_HOME`；宿主构建工具仍需要有效的 `LLVM_ROOT`。当前 Preset 为 ARM64、API29、`c++_shared`。
@@ -111,7 +117,17 @@ Linux 构建产物写入 Ubuntu 真机的本地 ext4，macOS/iOS 写入 Mac 的�
 
 所有构建默认 Release。省略 Kind 时，桌面 Modular 选择 Editor，桌面 Monolithic、Android 和 iOS 选择 Game。Editor 只支持 Modular。带 `-Project` 或 `--project` 的桌面调用使用相同的默认规则。
 
-桌面引擎构建通过 Kind 选择用途，配置、构建及测试均使用对应的 `<用途>/<链接模式>/<配置>/Native/`。Game 图中的 `PanguProjectHost` 目标构建引擎的 `PanguGame` 可执行文件，`PanguGame` 聚合目标同时构建引擎和 `Projects/` 下的内置项目。测试与基准选项仍可重配当前生成树，直接调用 CMake/Ninja 时应串行使用同一 BuildRoot。
+桌面引擎构建通过 Kind 选择用途，配置、构建和测试均使用对应的 `<用途>/<链接模式>/<配置>/`。普通根构建只准备引擎目标和显式启用的引擎插件。CI 若要构建所有内置项目，应枚举清单并逐项调用标准项目入口，例如在 Windows 从仓库根执行下列命令。
+
+```powershell
+Get-ChildItem Projects -Directory | ForEach-Object {
+    $manifest = Join-Path $_.FullName 'Project.toml'
+    if (Test-Path -LiteralPath $manifest) {
+        .\Scripts\build.ps1 build -Project $manifest
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
+}
+```
 
 `-Jobs/--jobs` 调整本次显式构建的并行数；`mobile-link` 还将其传给既有夹具。CTest 并行和测试内部处理器预算仍由现有配置管理。
 
@@ -153,11 +169,11 @@ Set-Location D:/Git/PanguEngine
 .\Scripts\build.ps1 build
 .\Scripts\build.ps1 runtime
 
-# 构建共享 Game 宿主和内置项目
+# 构建共享 Game 宿主
 .\Scripts\build.ps1 build -Kind Game -Target PanguGame
 
 # 构建内置项目的独立 Game 程序
-.\Scripts\build.ps1 build -Kind Game -LinkMode Monolithic -Target PanguGame
+.\Scripts\build.ps1 build -Project .\Projects\OriginGame -Kind Game -LinkMode Monolithic -Target OriginGameDeployGame
 
 # Debug 单目标；真正目标名不带 Pangu:: Alias 前缀
 .\Scripts\build.ps1 build -Config Debug -Target PanguEngineHost
@@ -171,7 +187,7 @@ Set-Location D:/Git/PanguEngine
 .\Scripts\build.ps1 full -LinkMode Monolithic
 .\Scripts\build.ps1 benchmarks
 
-# 更换 LLVM_ROOT 或 SDK 后显式重新初始化配置
+# 重新初始化同一工具链的配置缓存
 .\Scripts\build.ps1 configure -Fresh
 ```
 
@@ -192,6 +208,28 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Scripts\build.ps1 fast
 .\Scripts\build.ps1 mobile-link -Platform android -LinkMode Monolithic
 .\Scripts\build.ps1 mobile-link -Platform android -LinkMode Modular
 ```
+
+将旧 `-DPANGU_EXTERNAL_PROJECT` 调用迁到 `cmake/ProjectConsumer`，在 `-B` 指定项目配置根，并以 `-DPANGU_PROJECT_MANIFEST` 和 `-DPANGU_ENGINE_SOURCE_DIR` 选择项目与引擎。Android 配置沿用 NDK toolchain、原生配置、ABI、API 和 STL 选项。
+
+```powershell
+$engine = 'D:/Git/PanguEngine'
+$project = 'D:/Git/PanguProjects/RpgGame'
+$graph = "$project/Build/Android/Game/Modular/Debug"
+cmake -S "$engine/cmake/ProjectConsumer" -B $graph -G Ninja `
+    "-DCMAKE_TOOLCHAIN_FILE=$env:ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" `
+    -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DANDROID_STL=c++_shared `
+    -DCMAKE_BUILD_TYPE=Debug -DPANGU_TARGET_KIND=Game -DPANGU_LINK_MODE=Modular `
+    "-DPANGU_PROJECT_MANIFEST=$project/Project.toml" "-DPANGU_ENGINE_SOURCE_DIR=$engine"
+cmake --build $graph --target RpgGameForGame
+```
+
+生成 APK 时从 Android 模板选择项目，例如：
+
+```powershell
+.\Templates\Android\gradlew.bat -p Templates/Android :app:assembleAgdkDebug '-PpanguProject=D:/Git/PanguProjects/RpgGame' '-PpanguLinkMode=Modular'
+```
+
+Android CLI 和 Gradle 在相同原生配置下使用同一个 Engine 配置根。Gradle 管理应用 staging 及 APK，Engine 侧按实际 Swappy 输入复用兼容的对象和归档。移动端的 `mobile-link` 仍可先独立检查最终链接。
 
 ## Linux：在 Ubuntu 真机执行
 
@@ -225,6 +263,20 @@ bash Scripts/build.sh runtime --platform ios --config Debug
 bash Scripts/build.sh build --platform ios --link-mode Modular
 bash Scripts/build.sh mobile-link --platform ios --link-mode Monolithic
 bash Scripts/build.sh mobile-link --platform ios --link-mode Modular
+```
+
+iOS 外部项目也从项目消费入口选择清单。以下示例配置一个 Game Modular 项目并链接设备应用。
+
+```bash
+engine=/Users/moozen/WindowsGit/PanguEngine
+project=/path/to/RpgGame
+graph="$HOME/PanguProjectBuild/RpgGame/iOS/Game/Modular/Release"
+cmake -S "$engine/cmake/ProjectConsumer" -B "$graph" -G Ninja \
+  "-DCMAKE_TOOLCHAIN_FILE=$engine/cmake/Platform/iOS/Toolchain.cmake" \
+  -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=18.0 \
+  -DCMAKE_BUILD_TYPE=Release -DPANGU_TARGET_KIND=Game -DPANGU_LINK_MODE=Modular \
+  "-DPANGU_PROJECT_MANIFEST=$project/Project.toml" "-DPANGU_ENGINE_SOURCE_DIR=$engine"
+cmake --build "$graph" --target RpgGameForGame
 ```
 
 ## 运行基准

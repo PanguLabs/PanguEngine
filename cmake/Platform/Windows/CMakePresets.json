@@ -8,7 +8,7 @@
       "name": "windows",
       "displayName": "Windows Clang 23 / Ninja",
       "inherits": "pangu-ninja",
-      "binaryDir": "${sourceDir}/Build/Windows/Editor/Modular/Release/Native",
+      "binaryDir": "${sourceDir}/Build/Windows/Editor/Modular/Release",
       "condition": {
         "type": "equals",
         "lhs": "${hostSystemName}",
@@ -20,13 +20,14 @@
         "CMAKE_C_COMPILER": "$env{LLVM_ROOT}/bin/clang.exe",
         "CMAKE_CXX_COMPILER": "$env{LLVM_ROOT}/bin/clang++.exe",
         "CMAKE_CXX_COMPILER_CLANG_SCAN_DEPS": "$env{LLVM_ROOT}/bin/clang-scan-deps.exe",
-        "PANGU_TARGET_KIND": "Editor"
+        "PANGU_TARGET_KIND": "Editor",
+        "PANGU_ENGINE_PRODUCER": true
       }
     },
     {
       "name": "windows-game-monolithic",
       "inherits": "windows",
-      "binaryDir": "${sourceDir}/Build/Windows/Game/Monolithic/Release/Native",
+      "binaryDir": "${sourceDir}/Build/Windows/Game/Monolithic/Release",
       "cacheVariables": {
         "PANGU_TARGET_KIND": "Game",
         "PANGU_LINK_MODE": "Monolithic"
@@ -35,7 +36,7 @@
     {
       "name": "windows-game-modular",
       "inherits": "windows",
-      "binaryDir": "${sourceDir}/Build/Windows/Game/Modular/Release/Native",
+      "binaryDir": "${sourceDir}/Build/Windows/Game/Modular/Release",
       "cacheVariables": {
         "PANGU_TARGET_KIND": "Game",
         "PANGU_LINK_MODE": "Modular"

@@ -25,6 +25,7 @@ foreach(case IN ITEMS BuildLayout ProjectSwitch)
         PROCESSORS "${PANGU_TEST_BUILD_JOBS}"
         TIMEOUT 900
     )
+    set_tests_properties("PanguMeta${case}" PROPERTIES RESOURCE_LOCK PanguMetaHostBuild)
 endforeach()
 
 foreach(case IN ITEMS Registration Incremental FailureRecovery)

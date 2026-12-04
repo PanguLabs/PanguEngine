@@ -84,6 +84,15 @@ target_link_libraries(
 )
 target_compile_options(PanguBuildTool PRIVATE -fno-exceptions)
 
+# 宿主 Ninja 与 CMake 使用独立工具图固定的绝对路径，支持 try_compile 的任意工作目录。
+set(PANGU_VALIDATED_STANDALONE_HOST ON)
+add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../Source/ThirdParty/NlohmannJson"
+    "${CMAKE_CURRENT_BINARY_DIR}/ThirdParty/NlohmannJson")
+add_executable(PanguProjectBuildLauncher Private/ProjectBuildLauncher.cpp)
+target_link_libraries(PanguProjectBuildLauncher PRIVATE ThirdParty::NlohmannJson)
+target_compile_options(PanguProjectBuildLauncher PRIVATE -fno-exceptions)
+target_compile_definitions(PanguProjectBuildLauncher PRIVATE PG_REAL_NINJA="${CMAKE_MAKE_PROGRAM}" PG_CMAKE="${CMAKE_COMMAND}")
+
 include(CTest)
 if(BUILD_TESTING)
     get_filename_component(PANGU_ENGINE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)

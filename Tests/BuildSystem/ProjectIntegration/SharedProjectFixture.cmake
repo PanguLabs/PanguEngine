@@ -39,7 +39,7 @@ file(
 # 同一插件中未请求的模块不应进入共享编辑器的构建依赖。
 file(WRITE "${engine}/Plugins/Physics/Unselected.cpp" "#error Unselected plugin module was built\n")
 file(APPEND "${engine}/Plugins/Physics/CMakeLists.txt" [=[
-add_library(FixtureUnselected SHARED Unselected.cpp)
+add_library(FixtureUnselected ${moduleType} Unselected.cpp)
 pangu_configure_module(FixtureUnselected)
 pangu_export_module_query(TARGET FixtureUnselected ID pg::unused::kId ID_HEADER Unselected.h
     QUERY pg::unused::QueryModule HEADER Unselected.h)
@@ -108,16 +108,26 @@ function(_pangu_pin_fixture_revision)
 endfunction()
 _pangu_pin_fixture_revision()
 
-set(binary "${engine}/Build/Windows/${testKind}/Modular/Release/Native")
-set(projectVariant "${external}/Build/Windows/${testKind}/Modular/Release")
-set(projectBinary "${projectVariant}/Native")
-set(legacyProjectBinary "${projectVariant}/Intermediate")
+file(APPEND "${external}/cmake/PanguProject/Project.cmake" [=[
+set(dialogue "${CMAKE_BINARY_DIR}/Dialogue.bin")
+add_custom_command(OUTPUT "${dialogue}" COMMAND "${CMAKE_COMMAND}" -E copy
+    "${PANGU_PROJECT_OWNER_SOURCE}/Dialogue.txt" "${dialogue}" DEPENDS "${PANGU_PROJECT_OWNER_SOURCE}/Dialogue.txt" VERBATIM)
+add_custom_target(CompileDialogue DEPENDS "${dialogue}")
+add_dependencies("${projectTarget}" CompileDialogue)
+]=])
+file(WRITE "${external}/Dialogue.txt" "first line\n")
+if(NOT testLinkMode)
+    set(testLinkMode Modular)
+endif()
+set(binary "${engine}/Build/Windows/${testKind}/${testLinkMode}/Release")
+set(projectVariant "${external}/Build/Windows/${testKind}/${testLinkMode}/Release")
+set(projectBinary "${projectVariant}")
+set(legacyProjectBinary "${projectVariant}/Native")
 file(
     MAKE_DIRECTORY
         "${projectBinary}"
         "${legacyProjectBinary}"
 )
-file(WRITE "${projectBinary}/.pangu-owner" "${legacyProjectBinary}")
 file(WRITE "${legacyProjectBinary}/legacy-state" "旧构建状态\n")
 
 function(_pangu_require_shared_project_tree)
@@ -126,14 +136,37 @@ function(_pangu_require_shared_project_tree)
             message(FATAL_ERROR "Missing ${testKind} file in the external Native build tree: ${file}")
         endif()
     endforeach()
-    file(READ "${projectBinary}/.pangu-owner" owner)
-    if(NOT owner STREQUAL projectBinary)
-        message(FATAL_ERROR "External Native build tree still belongs to '${owner}'")
+    file(READ "${projectBinary}/Dialogue.bin" compiled)
+    file(READ "${external}/Dialogue.txt" original)
+    if(NOT compiled STREQUAL original)
+        message(FATAL_ERROR "Project target did not compile the current dialogue")
     endif()
     file(READ "${legacyProjectBinary}/legacy-state" legacyState)
     if(NOT legacyState STREQUAL "旧构建状态\n" OR EXISTS "${legacyProjectBinary}/CMakeCache.txt")
         message(FATAL_ERROR "External project build modified or reused the legacy build tree")
     endif()
+endfunction()
+
+function(_pangu_build_external_direct)
+    _pangu_run_project_command(PASS "" "${CMAKE_COMMAND}" -S "${engine}/cmake/ProjectConsumer" -B "${projectBinary}"
+        -G Ninja ${projectCompilerArgs} -DCMAKE_BUILD_TYPE=Release "-DPANGU_TARGET_KIND=${testKind}"
+        -DPANGU_LINK_MODE=Modular "-DPANGU_ENGINE_SOURCE_DIR=${engine}" "-DPANGU_PROJECT_MANIFEST=${external}/Project.toml")
+    load_cache("${projectBinary}" READ_WITH_PREFIX project_ CMAKE_MAKE_PROGRAM)
+    _pangu_run_project_command(PASS "CompileDialogue" "${CMAKE_COMMAND}" --build "${projectBinary}" --target help)
+    _pangu_run_project_command(PASS "" "${project_CMAKE_MAKE_PROGRAM}" --version)
+    _pangu_run_project_command(PASS "CompileDialogue" "${project_CMAKE_MAKE_PROGRAM}" -C "${projectBinary}" -t query CompileDialogue)
+    _pangu_run_project_command(PASS "" "${CMAKE_COMMAND}" --build "${projectBinary}" --target CompileDialogue -- -n)
+    if(EXISTS "${binary}/Bin/Pangu${testKind}.exe" OR EXISTS "${projectBinary}/Dialogue.bin")
+        message(FATAL_ERROR "Ninja query or dry-run built products")
+    endif()
+    _pangu_run_project_command(PASS "" "${CMAKE_COMMAND}" --build "${projectBinary}" --target "X1GameFor${testKind}")
+    _pangu_require_shared_project_tree()
+    file(WRITE "${external}/Dialogue.txt" "second line\n")
+    _pangu_run_project_command(PASS "Dialogue.bin" "${CMAKE_COMMAND}" --build "${projectBinary}" --target CompileDialogue)
+    _pangu_require_shared_project_tree()
+    file(WRITE "${external}/Dialogue.txt" "third line\n")
+    _pangu_run_project_command(PASS "Dialogue.bin" "${CMAKE_COMMAND}" --build "${projectBinary}" --target "X1GameFor${testKind}")
+    _pangu_require_shared_project_tree()
 endfunction()
 
 set(build

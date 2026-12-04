@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <filesystem>
+#include <initializer_list>
 #include <iostream>
 #include <map>
 #include <optional>
@@ -57,33 +58,55 @@ int RunProjects(const std::vector<std::filesystem::path>& arguments)
     return 0;
 }
 
-int RunLayout(const std::vector<std::filesystem::path>& arguments)
+using LayoutOptions = std::map<std::string, std::filesystem::path>;
+
+std::optional<LayoutOptions> ReadLayoutOptions(const std::vector<std::filesystem::path>& arguments,
+                                               std::initializer_list<const char*> required,
+                                               std::initializer_list<const char*> optional = {})
 {
     using pg::build::plugin::PathToUtf8;
-    std::map<std::string, std::filesystem::path> options;
+    LayoutOptions options;
     for (std::size_t index = 2; index < arguments.size(); index += 2)
     {
         const auto key = PathToUtf8(arguments.at(index));
         if (index + 1 >= arguments.size() || !options.emplace(key, arguments.at(index + 1)).second)
         {
             std::cerr << "Missing value or duplicate layout option: " << key << '\n';
-            return 2;
+            return std::nullopt;
         }
     }
-    for (const auto* key :
-         {"--engine-source", "--engine-build", "--project-source", "--project-build", "--mode", "--config"})
+    for (const auto* key : required)
     {
         if (!options.contains(key) || options.at(key).empty())
         {
             std::cerr << "Missing layout option: " << key << '\n';
-            return 2;
+            return std::nullopt;
         }
     }
-    if (options.size() != 6U + options.count("--kind") + options.count("--platform"))
+    auto knownCount = required.size();
+    for (const auto* key : optional)
+    {
+        knownCount += options.count(key);
+    }
+    if (options.size() != knownCount)
     {
         std::cerr << "Unknown layout CLI option\n";
+        return std::nullopt;
+    }
+    return options;
+}
+
+int RunLayout(const std::vector<std::filesystem::path>& arguments)
+{
+    using pg::build::plugin::PathToUtf8;
+    const auto parsed = ReadLayoutOptions(
+        arguments, {"--engine-source", "--engine-build", "--project-source", "--project-build", "--mode", "--config"},
+        {"--kind", "--platform"});
+    if (!parsed)
+    {
         return 2;
     }
+    const auto& options = *parsed;
     const auto result = pg::build::layout::Resolve({
         .EngineSource = options.at("--engine-source"),
         .EngineBuild = options.at("--engine-build"),
@@ -108,6 +131,32 @@ int RunLayout(const std::vector<std::filesystem::path>& arguments)
     std::cout << pg::build::layout::ToJson(*result) << '\n';
     return 0;
 }
+
+int RunConfigRoot(const std::vector<std::filesystem::path>& arguments)
+{
+    using pg::build::plugin::PathToUtf8;
+    const auto options = ReadLayoutOptions(arguments, {"--platform-root", "--kind", "--mode", "--config"});
+    if (!options)
+    {
+        return 2;
+    }
+    const auto result =
+        pg::build::layout::ResolveConfigRoot(options->at("--platform-root"), PathToUtf8(options->at("--kind")),
+                                             PathToUtf8(options->at("--mode")), PathToUtf8(options->at("--config")));
+    if (!result)
+    {
+        std::cerr << result.error() << '\n';
+        return 1;
+    }
+    const auto path = PathToUtf8(*result, true);
+    if (path.find_first_of("\r\n") != std::string::npos)
+    {
+        std::cerr << "Configuration root must fit on one line\n";
+        return 1;
+    }
+    std::cout << path << '\n';
+    return 0;
+}
 } // namespace
 #ifdef _WIN32
 // Windows CRT 固定要求此入口名称及外部链接，不能改名或设为 static。
@@ -126,6 +175,10 @@ int main(int argc, char** argv)
     if (argc >= 2 && PathToUtf8(arguments.at(1)) == "layout")
     {
         return RunLayout(arguments);
+    }
+    if (argc >= 2 && PathToUtf8(arguments.at(1)) == "config-root")
+    {
+        return RunConfigRoot(arguments);
     }
     if (argc >= 2 && PathToUtf8(arguments.at(1)) == "projects")
     {

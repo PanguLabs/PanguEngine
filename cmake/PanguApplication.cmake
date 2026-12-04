@@ -329,7 +329,19 @@ function(_pangu_attach_graphics_platform targetName projectHost indexedMesh)
     target_link_libraries(
         "${targetName}"
         PRIVATE
-            "${entryTarget}"
+            "$<BUILD_LOCAL_INTERFACE:${entryTarget}>"
             Pangu::Application
+            ${platformLink}
     )
+endfunction()
+
+# 最终项目仅提供 Catalog 和项目身份。入口对象及平台装载要求由 Game 生产图编译一次。
+function(pangu_add_monolithic_game_support)
+    set(host "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../Source/Runtime/ProjectHost")
+    add_library(PanguGameHostSupport STATIC "${host}/Main.cpp" "${host}/ProjectLaunch.cpp")
+    _pangu_attach_graphics_platform(PanguGameHostSupport ON OFF)
+    target_link_libraries(PanguGameHostSupport PRIVATE PanguBuildOptions Pangu::EngineHost ThirdParty::NlohmannJson)
+    target_include_directories(PanguGameHostSupport PRIVATE "${host}/../Application/Private")
+    target_compile_definitions(PanguGameHostSupport PRIVATE PG_PROJECT_HOST_KIND="Game" PG_PROJECT_GRAPHICS_HOST
+        PG_PROJECT_HAS_APPLICATION PG_PROJECT_STATIC_CATALOG PG_PROJECT_LINKED_GAME)
 endfunction()

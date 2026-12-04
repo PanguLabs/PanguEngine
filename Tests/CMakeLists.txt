@@ -98,6 +98,10 @@ pangu_add_build_tools_tests(
         PanguMetaDependencySmoke
     TEST_REGEX "^MetaClang[.]"
 )
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    # 外层需要容纳两个 600 秒的发现用例及组内其余检查。
+    set_tests_properties(BuildTools.PanguMetaTool.MetaClang PROPERTIES TIMEOUT 1500)
+endif()
 foreach(
     group
     IN

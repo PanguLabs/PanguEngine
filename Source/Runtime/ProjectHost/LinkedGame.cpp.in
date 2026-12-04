@@ -1,0 +1,16 @@
+#include "ProjectSelection.h"
+#include <@projectGameModule@Module.h>
+
+namespace pg::project
+{
+ProjectSelection LinkedGameSelection()
+{
+    return {
+        .Name = "@PANGU_PROJECT_NAME@",
+        .ModuleText = "@projectGameModule@",
+        .ShaderRoot = {},
+        .ShaderFiles =@shaderInitializers@,
+        .Owner = @projectGameModule@::kModuleId,
+    };
+}
+} // namespace pg::project

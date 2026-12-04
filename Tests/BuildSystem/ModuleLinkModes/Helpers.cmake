@@ -57,7 +57,8 @@ function(_pangu_configure_link_mode_fixture name expected diagnostic)
         ${compilerArgs}
         -DCMAKE_BUILD_TYPE=Release
         "-DPANGU_SOURCE_ROOT=${PANGU_SOURCE_ROOT}"
-        "-DPANGU_META_HOST_BUILD_ROOT=${PANGU_META_HOST_BUILD_ROOT}"
+        # 保留同一用例内的跨模式复用，其他 CTest 图的宿主清单刷新不会触发本图重配。
+        "-DPANGU_META_HOST_BUILD_ROOT=${PANGU_TEST_ROOT}/Tests"
         ${ARGN}
     )
 endfunction()

@@ -1,4 +1,7 @@
 include_guard(GLOBAL)
+include("${CMAKE_CURRENT_LIST_DIR}/PanguBuildLayout.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/PanguEnginePublication.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/PanguEngineSdk.cmake")
 
 function(_pangu_collect_plugin_libraries directory output)
     get_property(local DIRECTORY "${directory}" PROPERTY BUILDSYSTEM_TARGETS)
@@ -17,94 +20,8 @@ function(_pangu_collect_plugin_libraries directory output)
     set(${output} "${libraries}" PARENT_SCOPE)
 endfunction()
 
-# 导出同一 checkout 的构建树目标，保留 CMake 自己计算的传递头目录、编译定义及导入库。
-function(pangu_export_shared_host)
-    string(TOUPPER "${PANGU_TARGET_KIND}" kindUpper)
-    set(modules
-        Foundation
-        Log
-        Module
-        EngineHost
-        ECS
-        Renderer
-        Application
-    )
-    set(targets
-        PanguBuildOptions
-        PanguProjectHost
-        PanguThirdPartyFmt
-        PanguThirdPartyFlecs
-        PanguThirdPartySpdlog
-        ThirdPartyNlohmannJson
-        ThirdPartyTomlPlusPlus
-        TheForge
-    )
-    set(artifacts PanguProjectHost)
-    foreach(module IN LISTS modules)
-        list(APPEND targets "Pangu${module}")
-        list(APPEND artifacts "Pangu${module}")
-    endforeach()
-    get_property(metaTargets GLOBAL PROPERTY PANGU_META_TARGETS)
-    set(pluginIds ${PANGU_SHARED_${kindUpper}_PLUGINS})
-    set(requestedModules ${PANGU_SHARED_${kindUpper}_MODULES})
-    list(REMOVE_DUPLICATES pluginIds)
-    set(pluginRoots)
-    set(pluginLibraries)
-    foreach(id IN LISTS pluginIds)
-        get_property(source GLOBAL PROPERTY "PANGU_PLUGIN_ADDED_${id}")
-        _pangu_collect_plugin_libraries("${source}" libraries)
-        list(APPEND targets ${libraries})
-        list(APPEND pluginLibraries ${libraries})
-        list(APPEND pluginRoots "${source}")
-    endforeach()
-    set(pluginTargets)
-    foreach(target IN LISTS metaTargets)
-        get_property(owner TARGET "${target}" PROPERTY PANGU_SOURCE_OWNER)
-        get_property(id TARGET "${target}" PROPERTY PANGU_PLUGIN_ID)
-        if(owner STREQUAL "engine" AND id IN_LIST pluginIds)
-            set_property(
-                TARGET
-                    "${target}"
-                APPEND
-                PROPERTY
-                    EXPORT_PROPERTIES
-                        PANGU_PLUGIN_ID
-                        PANGU_MODULE_NAME
-                        PANGU_META_MODULE_BINDING
-            )
-            list(APPEND pluginTargets "${target}")
-            get_property(name TARGET "${target}" PROPERTY PANGU_MODULE_NAME)
-            if(NOT name)
-                set(name "${target}")
-            endif()
-            if("${id}/${name}" IN_LIST requestedModules)
-                list(APPEND artifacts "${target}")
-            endif()
-        endif()
-    endforeach()
-    foreach(target IN LISTS artifacts pluginTargets)
-        if(TARGET "PanguMetaUsage_${target}")
-            list(APPEND targets "PanguMetaUsage_${target}")
-            get_target_property(source "${target}" SOURCE_DIR)
-            set_property(
-                TARGET
-                    "${target}"
-                PROPERTY
-                    PANGU_SHARED_SOURCE_DIR
-                        "${source}"
-            )
-            set_property(
-                TARGET
-                    "${target}"
-                APPEND
-                PROPERTY
-                    EXPORT_PROPERTIES
-                        PANGU_SHARED_SOURCE_DIR
-                        PANGU_META_INPUTS
-            )
-        endif()
-    endforeach()
-    list(REMOVE_DUPLICATES targets)
+function(_pangu_export_engine_group directory)
+    set(targets ${ARGN})
     if(NOT WIN32 AND PANGU_TARGET_KIND STREQUAL "Game")
         foreach(target IN LISTS targets)
             get_target_property(type "${target}" TYPE)
@@ -114,10 +31,9 @@ function(pangu_export_shared_host)
             endif()
         endforeach()
     endif()
-    set(directory "${CMAKE_BINARY_DIR}/Generated/Shared${PANGU_TARGET_KIND}")
     file(MAKE_DIRECTORY "${directory}")
     set(pluginInputs "")
-    foreach(target IN LISTS pluginLibraries)
+    foreach(target IN LISTS targets)
         get_target_property(type "${target}" TYPE)
         if(type MATCHES "^(STATIC|SHARED)_LIBRARY$")
             set(inputs "$<TARGET_LINKER_FILE:${target}>;$<TARGET_FILE:${target}>")
@@ -130,15 +46,6 @@ function(pangu_export_shared_host)
     endforeach()
     file(GENERATE OUTPUT "${directory}/PluginInputs.cmake" CONTENT "${pluginInputs}")
     if(PANGU_TARGET_KIND STREQUAL "Game")
-        set_property(
-            TARGET
-                PanguProjectHost
-            APPEND
-            PROPERTY
-                EXPORT_PROPERTIES
-                    PANGU_GRAPHICS_RUNTIME_FILES
-                    PANGU_AGILITY_RUNTIME_FILES
-        )
         # 私有链接边在导入图中不完整。由生产图求出每个二进制实际需要的 DLL，
         # 打包时只沿所选宿主和项目模块的链接依赖收集。
         set(runtimeProperties "")
@@ -165,86 +72,229 @@ function(pangu_export_shared_host)
         endforeach()
         file(GENERATE OUTPUT "${directory}/RuntimeFiles.cmake" CONTENT "${runtimeProperties}")
     endif()
-    export(TARGETS ${targets} FILE "${directory}/Targets.cmake")
-    get_property(buildTool GLOBAL PROPERTY PANGU_BUILD_TOOL_EXECUTABLE)
-    get_property(buildToolSource GLOBAL PROPERTY PANGU_BUILD_TOOL_SOURCE)
-    get_property(metaTool GLOBAL PROPERTY PANGU_META_TOOL_EXECUTABLE)
-    get_property(resourceDir GLOBAL PROPERTY PANGU_META_RESOURCE_DIR)
-    pangu_shared_host_environment(environment)
-    configure_file("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/SharedHostConfig.cmake.in" "${directory}/Config.cmake" @ONLY)
-    add_custom_target(
-        "PanguShared${PANGU_TARGET_KIND}"
-        DEPENDS
-            ${artifacts}
-            PanguMetaToolHost
-    )
+    if(targets)
+        export(TARGETS ${targets} FILE "${directory}/Targets.cmake")
+    else()
+        file(GENERATE OUTPUT "${directory}/Targets.cmake" CONTENT "# Plugin has no libraries.\n")
+    endif()
 endfunction()
 
-function(pangu_check_shared_host_environment)
-    string(TOUPPER "${PANGU_TARGET_KIND}" kindUpper)
-    pangu_shared_host_environment(environment)
-    set(receipt "${CMAKE_BINARY_DIR}/Generated/Shared${PANGU_TARGET_KIND}/Environment.sha256")
-    if(EXISTS "${receipt}")
-        file(READ "${receipt}" previous)
-        if(NOT previous STREQUAL environment)
-            message(FATAL_ERROR "Incompatible shared ${PANGU_TARGET_KIND} producer environment at ${CMAKE_BINARY_DIR}")
+function(pangu_export_engine_targets)
+    set(root "${CMAKE_BINARY_DIR}/Generated/Engine")
+    set(directory "${root}/Candidate")
+    set(baseTargets PanguBuildOptions PanguThirdPartyFmt PanguThirdPartyFlecs PanguThirdPartySpdlog
+        ThirdPartyNlohmannJson ThirdPartyTomlPlusPlus TheForge ${engineModuleTargets})
+    set(artifacts ${engineModuleTargets} ${engineRequestedTargets})
+    get_property(swappyTargets GLOBAL PROPERTY PANGU_ANDROID_SWAPPY_TARGETS)
+    list(APPEND baseTargets ${swappyTargets})
+    if(TARGET PanguGameHostSupport)
+        list(APPEND baseTargets PanguGameHostSupport)
+        set_property(TARGET PanguGameHostSupport APPEND PROPERTY EXPORT_PROPERTIES
+            PANGU_GRAPHICS_RUNTIME_FILES PANGU_AGILITY_RUNTIME_FILES)
+        if(TARGET PanguWaylandWindow)
+            list(APPEND baseTargets PanguWaylandWindow)
         endif()
     endif()
-    file(GENERATE OUTPUT "${receipt}" CONTENT "${environment}")
-    # 首次接入时也让此前缺少环境收据的对象按已核验环境重新生成。
-    add_compile_definitions("PG_SHARED_${kindUpper}_ENV_${environment}")
+    if(TARGET PanguProjectHost AND PANGU_LINK_MODE STREQUAL "Modular")
+        list(APPEND artifacts PanguProjectHost)
+        list(APPEND baseTargets PanguProjectHost)
+        set_property(TARGET PanguProjectHost APPEND PROPERTY EXPORT_PROPERTIES
+            PANGU_GRAPHICS_RUNTIME_FILES PANGU_AGILITY_RUNTIME_FILES)
+    endif()
+    set_property(TARGET TheForge APPEND PROPERTY EXPORT_PROPERTIES
+        PANGU_D3D12_AGILITY_SDK_VERSION PANGU_D3D12_RUNTIME_FILES PANGU_D3D12_AGILITY_FILES
+        PANGU_METAL_RUNTIME_FILES PANGU_VULKAN_RUNTIME_FILES)
+    foreach(id IN LISTS enginePlugins)
+        get_property(source GLOBAL PROPERTY "PANGU_PLUGIN_ADDED_${id}")
+        _pangu_collect_plugin_libraries("${source}" "libraries_${id}")
+    endforeach()
+    get_property(metaTargets GLOBAL PROPERTY PANGU_META_TARGETS)
+    foreach(target IN LISTS metaTargets)
+        get_property(id TARGET "${target}" PROPERTY PANGU_PLUGIN_ID)
+        if(target IN_LIST engineModuleTargets)
+            set(group baseTargets)
+        elseif(id IN_LIST enginePlugins)
+            set(group "libraries_${id}")
+            list(APPEND "modules_${id}" "${target}")
+        else()
+            continue()
+        endif()
+        get_target_property(source "${target}" SOURCE_DIR)
+        set_property(TARGET "${target}" PROPERTY PANGU_SHARED_SOURCE_DIR "${source}")
+        set_property(TARGET "${target}" APPEND PROPERTY EXPORT_PROPERTIES
+            PANGU_SHARED_SOURCE_DIR PANGU_META_INPUTS PANGU_META_PUBLIC_HEADERS
+            PANGU_META_MODULE_BINDING PANGU_PLUGIN_ID PANGU_MODULE_NAME)
+        if(TARGET "PanguMetaUsage_${target}")
+            # 同一次消费配置已创建 imported targets；二次生产后原地同步头登记与有效使用要求。
+            get_property(inputs TARGET "${target}" PROPERTY PANGU_META_INPUTS)
+            set(snapshot "set_property(TARGET ${target} PROPERTY PANGU_META_INPUTS [==[${inputs}]==])\n")
+            foreach(property IN ITEMS INTERFACE_SOURCES INTERFACE_INCLUDE_DIRECTORIES INTERFACE_COMPILE_OPTIONS)
+                get_property(value TARGET "PanguMetaUsage_${target}" PROPERTY "${property}")
+                string(APPEND snapshot "set_property(TARGET PanguMetaUsage_${target} PROPERTY ${property} [==[${value}]==])\n")
+            endforeach()
+            file(CONFIGURE OUTPUT "${directory}/Meta/${target}.cmake" CONTENT "@snapshot@" @ONLY)
+            list(APPEND metaUsageFiles "Meta/${target}.cmake")
+            list(APPEND "${group}" "PanguMetaUsage_${target}")
+        endif()
+    endforeach()
+    _pangu_export_engine_group("${directory}" ${baseTargets})
+    set(groupFiles PluginInputs.cmake Targets.cmake)
+    if(PANGU_TARGET_KIND STREQUAL "Game")
+        list(APPEND groupFiles RuntimeFiles.cmake)
+    endif()
+    set(engineExportFiles Config.cmake Environment.cmake Request.cmake ${metaUsageFiles} ${groupFiles})
+    if(ANDROID AND PANGU_ENGINE_PRODUCER)
+        # 一些 NDK 选项通过 toolchain 追加到有效 flags。恢复时使用成功配置的原始 cache 输入。
+        string(TOUPPER "${CMAKE_BUILD_TYPE}" config)
+        set(inputs "{}")
+        foreach(key IN ITEMS ANDROID_PLATFORM ANDROID_NATIVE_API_LEVEL ANDROID_ABI ANDROID_STL ANDROID_NDK
+                CMAKE_ANDROID_API CMAKE_ANDROID_NDK CMAKE_ANDROID_ARCH_ABI CMAKE_ANDROID_STL_TYPE
+                CMAKE_SYSTEM_NAME CMAKE_SYSTEM_VERSION CMAKE_SYSTEM_PROCESSOR CMAKE_TOOLCHAIN_FILE CMAKE_SYSROOT
+                CMAKE_C_COMPILER CMAKE_C_COMPILER_TARGET CMAKE_CXX_COMPILER CMAKE_CXX_COMPILER_TARGET
+                CMAKE_CXX_COMPILER_EXTERNAL_TOOLCHAIN CMAKE_BUILD_TYPE CMAKE_C_FLAGS CMAKE_C_FLAGS_${config}
+                CMAKE_CXX_FLAGS CMAKE_CXX_FLAGS_${config} CMAKE_EXE_LINKER_FLAGS CMAKE_EXE_LINKER_FLAGS_${config}
+                CMAKE_SHARED_LINKER_FLAGS CMAKE_SHARED_LINKER_FLAGS_${config} CMAKE_MODULE_LINKER_FLAGS
+                CMAKE_MODULE_LINKER_FLAGS_${config} PANGU_LINK_MODE PANGU_TARGET_KIND PANGU_ENABLE_ASSERTS PANGU_LOG_COMPILED_MIN_LEVEL)
+            set(value null)
+            if(DEFINED CACHE{${key}})
+                _pangu_meta_quote(value "$CACHE{${key}}")
+            endif()
+            string(JSON inputs SET "${inputs}" "${key}" "${value}")
+        endforeach()
+        file(CONFIGURE OUTPUT "${directory}/AndroidInputs.json" CONTENT "@inputs@\n" @ONLY)
+        list(APPEND engineExportFiles AndroidInputs.json)
+    endif()
+    get_property(metaFiles GLOBAL PROPERTY PANGU_ENGINE_META_EXPORT_FILES)
+    list(APPEND engineExportFiles ${metaFiles})
+    set(sdkManifest "")
+    foreach(id IN LISTS enginePlugins)
+        set(pluginDir "${directory}/Plugins/${id}")
+        set(libraries "${libraries_${id}}")
+        list(REMOVE_DUPLICATES libraries)
+        set(dependencies "")
+        foreach(target IN LISTS libraries)
+            # 通过 CMake 链接接口求依赖闭包，包括别名、生成器表达式和静态私有链接。
+            set_property(TARGET "${target}" APPEND PROPERTY TRANSITIVE_LINK_PROPERTIES PANGU_ENGINE_PLUGIN_DEPS)
+            set_property(TARGET "${target}" PROPERTY INTERFACE_PANGU_ENGINE_PLUGIN_DEPS "${id}")
+            string(APPEND dependencies ";$<TARGET_PROPERTY:${target},INTERFACE_PANGU_ENGINE_PLUGIN_DEPS>;$<TARGET_PROPERTY:${target},PANGU_ENGINE_PLUGIN_DEPS>")
+        endforeach()
+        get_property(source GLOBAL PROPERTY "PANGU_PLUGIN_ADDED_${id}")
+        _pangu_plugin_sdks("${directory}" "Plugins/${id}" "${libraries}" sdkIndices)
+        set(sdkIncludes "")
+        foreach(index IN LISTS sdkIndices)
+            cmake_path(GET index FILENAME name)
+            string(APPEND sdkIncludes "include(\"\${CMAKE_CURRENT_LIST_DIR}/Sdk/${name}\")\n")
+            string(APPEND sdkManifest "include(\"\${CMAKE_CURRENT_LIST_DIR}/${index}\")\n")
+        endforeach()
+        list(APPEND engineExportFiles ${sdkIndices})
+        file(GENERATE OUTPUT "${pluginDir}/Plugin.cmake" CONTENT
+            "set(dependencies [==[${dependencies}]==])\nset(source [==[${source}]==])\nset(modules [==[${modules_${id}}]==])\nset(sdkNames)\n${sdkIncludes}set(pluginLibraries [==[${libraries}]==])\n")
+        _pangu_export_engine_group("${pluginDir}" ${libraries})
+        foreach(name IN ITEMS Plugin.cmake ${groupFiles})
+            list(APPEND engineExportFiles "Plugins/${id}/${name}")
+            _pangu_engine_forward_file("${root}/Plugins/${id}/${name}" "Plugins/${id}/${name}")
+        endforeach()
+    endforeach()
+    file(GENERATE OUTPUT "${directory}/Request.cmake" CONTENT
+        "set(engineRequestedPlugins [==[${enginePlugins}]==])\nset(engineRequestedModules [==[${requestedModules}]==])\n")
+    pangu_prepare_meta_tool(metaTool)
+    get_property(buildTool GLOBAL PROPERTY PANGU_BUILD_TOOL_EXECUTABLE)
+    get_property(buildToolSource GLOBAL PROPERTY PANGU_BUILD_TOOL_SOURCE)
+    get_property(resourceDir GLOBAL PROPERTY PANGU_META_RESOURCE_DIR)
+    pangu_shared_host_environment(environment environmentRecords)
+    configure_file("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/EngineEnvironment.cmake.in" "${directory}/Environment.cmake" @ONLY)
+    configure_file("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/SharedHostConfig.cmake.in" "${directory}/Config.cmake" @ONLY)
+    foreach(name IN ITEMS Request.cmake ${groupFiles})
+        _pangu_engine_forward_file("${root}/${name}" "${name}")
+    endforeach()
+    file(CONFIGURE OUTPUT "${root}/Config.cmake" CONTENT
+        "include([==[@CMAKE_CURRENT_FUNCTION_LIST_DIR@/PanguEnginePublication.cmake]==])\npangu_engine_export_view([==[@CMAKE_BINARY_DIR@]==] engineExportDirectory)\ninclude(\"\${engineExportDirectory}/Config.cmake\")\n" @ONLY)
+    add_custom_target(PanguEngineTargets DEPENDS ${artifacts} PanguMetaToolHost)
+    file(GENERATE OUTPUT "${directory}/Files.cmake" CONTENT
+        "set(engineExportFiles [==[${engineExportFiles}]==])\nset(sdkFiles)\n${sdkManifest}list(APPEND engineExportFiles \${sdkFiles})\n")
 endfunction()
 
-# 同一生成器和单配置 ABI 才能消费这些目标。目标自己的 PUBLIC 要求通过 Targets.cmake 传递。
+function(pangu_check_published_producer_environment)
+    pangu_engine_export_view("${CMAKE_BINARY_DIR}" view)
+    if(EXISTS "${view}/Environment.cmake")
+        set(PANGU_ENGINE_SOURCE_DIR "${CMAKE_SOURCE_DIR}")
+        if(NOT PANGU_ENGINE_BUILD_ROOT)
+            set(PANGU_ENGINE_BUILD_ROOT "${CMAKE_BINARY_DIR}")
+        endif()
+        set(comparingProducer ON)
+        include("${view}/Environment.cmake")
+    endif()
+endfunction()
+
+# 同一生成器和单配置 ABI 才能消费这些目标；逐项记录同时用于报告冲突。
 function(pangu_shared_host_environment output)
     string(TOUPPER "${CMAKE_BUILD_TYPE}" config)
-    set(signature "")
-    foreach(
-        key
-        IN
-        ITEMS
-            CMAKE_GENERATOR
-            CMAKE_SYSTEM_NAME
-            CMAKE_SYSTEM_VERSION
-            CMAKE_SYSTEM_PROCESSOR
-            CMAKE_SIZEOF_VOID_P
-            CMAKE_BUILD_TYPE
-            CMAKE_C_COMPILER
-            CMAKE_C_COMPILER_VERSION
-            CMAKE_C_FLAGS
-            CMAKE_C_FLAGS_${config}
-            CMAKE_CXX_COMPILER
-            CMAKE_CXX_COMPILER_ID
-            CMAKE_CXX_COMPILER_VERSION
-            CMAKE_CXX_COMPILER_TARGET
-            CMAKE_CXX_FLAGS
-            CMAKE_CXX_FLAGS_${config}
-            CMAKE_MSVC_RUNTIME_LIBRARY
-            CMAKE_CXX_IMPLICIT_INCLUDE_DIRECTORIES
-            CMAKE_CXX_IMPLICIT_LINK_DIRECTORIES
-            CMAKE_SYSROOT
-            CMAKE_TOOLCHAIN_FILE
-            PANGU_LINK_MODE
-            PANGU_TARGET_KIND
-            PANGU_ENABLE_ASSERTS
-            PANGU_LOG_COMPILED_MIN_LEVEL
-    )
-        string(APPEND signature "${key}=${${key}}\n")
-    endforeach()
+    set(keys CMAKE_GENERATOR CMAKE_SYSTEM_NAME CMAKE_SYSTEM_VERSION CMAKE_SYSTEM_PROCESSOR CMAKE_SIZEOF_VOID_P
+        CMAKE_BUILD_TYPE CMAKE_C_COMPILER CMAKE_C_COMPILER_ID CMAKE_C_COMPILER_VERSION CMAKE_C_COMPILER_TARGET
+        CMAKE_C_FLAGS CMAKE_C_FLAGS_${config} CMAKE_CXX_COMPILER CMAKE_CXX_COMPILER_ID CMAKE_CXX_COMPILER_VERSION
+        CMAKE_CXX_COMPILER_TARGET CMAKE_CXX_FLAGS CMAKE_CXX_FLAGS_${config} CMAKE_MSVC_RUNTIME_LIBRARY
+        CMAKE_CXX_IMPLICIT_INCLUDE_DIRECTORIES CMAKE_CXX_IMPLICIT_LINK_DIRECTORIES CMAKE_CXX_IMPLICIT_LINK_LIBRARIES
+        CMAKE_SYSROOT CMAKE_TOOLCHAIN_FILE CMAKE_CXX_COMPILER_FRONTEND_VARIANT CMAKE_CXX_COMPILER_EXTERNAL_TOOLCHAIN
+        CMAKE_LIBRARY_ARCHITECTURE CMAKE_CXX_STANDARD_LIBRARIES CMAKE_EXE_LINKER_FLAGS CMAKE_EXE_LINKER_FLAGS_${config}
+        CMAKE_SHARED_LINKER_FLAGS CMAKE_SHARED_LINKER_FLAGS_${config} CMAKE_MODULE_LINKER_FLAGS CMAKE_MODULE_LINKER_FLAGS_${config}
+        CMAKE_ANDROID_NDK CMAKE_ANDROID_NDK_VERSION CMAKE_ANDROID_ARCH_ABI
+        CMAKE_ANDROID_STL_TYPE CMAKE_OSX_SYSROOT CMAKE_OSX_ARCHITECTURES CMAKE_OSX_DEPLOYMENT_TARGET
+        PANGU_LIBCXX_ROOT PANGU_LINK_MODE PANGU_TARGET_KIND PANGU_ENABLE_ASSERTS PANGU_LOG_COMPILED_MIN_LEVEL)
     if(WIN32)
-        string(
-            APPEND signature
-            "SDK=$ENV{WindowsSDKVersion}\nVC=$ENV{VCToolsVersion}\nINCLUDE=$ENV{INCLUDE}\nLIB=$ENV{LIB}"
-        )
+        set(environmentKeys WindowsSDKVersion VCToolsVersion INCLUDE LIB)
     else()
-        foreach(key IN ITEMS CMAKE_OSX_SYSROOT CMAKE_OSX_ARCHITECTURES CMAKE_OSX_DEPLOYMENT_TARGET PANGU_LIBCXX_ROOT)
-            string(APPEND signature "${key}=${${key}}\n")
-        endforeach()
-        string(
-            APPEND signature
-            "SDKROOT=$ENV{SDKROOT}\nCPATH=$ENV{CPATH}\nCPLUS_INCLUDE_PATH=$ENV{CPLUS_INCLUDE_PATH}\nLIBRARY_PATH=$ENV{LIBRARY_PATH}"
-        )
+        set(environmentKeys SDKROOT CPATH CPLUS_INCLUDE_PATH LIBRARY_PATH)
     endif()
+    foreach(key IN LISTS environmentKeys)
+        set(${key} "$ENV{${key}}")
+        list(APPEND keys "${key}")
+    endforeach()
+    # NDK preset 与 AGP 对同一 Windows 文件分别使用 / 和 \\。只规范物理路径，
+    # SDK 版本、编译器参数等仍保留完整值；旧导出也按相同规则比较。
+    if(CMAKE_HOST_WIN32 AND ANDROID)
+        foreach(pathKey IN ITEMS CMAKE_C_COMPILER CMAKE_CXX_COMPILER CMAKE_SYSROOT CMAKE_TOOLCHAIN_FILE
+                CMAKE_ANDROID_NDK CMAKE_CXX_COMPILER_EXTERNAL_TOOLCHAIN CMAKE_CXX_IMPLICIT_INCLUDE_DIRECTORIES
+                CMAKE_CXX_IMPLICIT_LINK_DIRECTORIES)
+            foreach(variable IN ITEMS "${pathKey}" "engine_${pathKey}")
+                set(paths)
+                foreach(path IN LISTS ${variable})
+                    file(TO_CMAKE_PATH "${path}" normalized)
+                    if(IS_ABSOLUTE "${normalized}" AND EXISTS "${normalized}")
+                        _pangu_config_real_path("${normalized}" path)
+                    endif()
+                    list(APPEND paths "${path}")
+                endforeach()
+                set("${variable}" "${paths}")
+            endforeach()
+        endforeach()
+    endif()
+    set(signature "")
+    set(records "")
+    if(PANGU_ENABLE_ASSERTS)
+        set(PANGU_ENABLE_ASSERTS ON)
+    else()
+        set(PANGU_ENABLE_ASSERTS OFF)
+    endif()
+    foreach(key IN LISTS keys)
+        string(APPEND signature "${key}=${${key}}\n")
+        if(ARGC GREATER 1)
+            string(APPEND records "set(engine_${key} [==[${${key}}]==])\n")
+        endif()
+    endforeach()
     string(SHA256 digest "${signature}")
+    if(DEFINED expectedEnvironment AND NOT expectedEnvironment STREQUAL digest)
+        set(requester Project)
+        if(comparingProducer)
+            set(requester "Requested Engine")
+        endif()
+        foreach(key IN LISTS keys)
+            if(NOT "${engine_${key}}" STREQUAL "${${key}}")
+                message(FATAL_ERROR "${environmentDiagnostic}: ${key} Engine='${engine_${key}}' ${requester}='${${key}}'")
+            endif()
+        endforeach()
+    endif()
     set(${output} "${digest}" PARENT_SCOPE)
+    if(ARGC GREATER 1)
+        set(${ARGV1} "${records}" PARENT_SCOPE)
+    endif()
 endfunction()

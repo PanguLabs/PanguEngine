@@ -42,6 +42,8 @@ foreach(case IN ITEMS DUPLICATE_OWNER PRIVATE_CONSUME UNKNOWN_CONSUME MISSING_CO
     _pangu_configure_meta_consumer(FAIL "" "-D${case}=ON")
     _pangu_configure_meta_consumer(PASS "" "-D${case}=OFF")
 endforeach()
+_pangu_configure_meta_consumer(FAIL "requires SCOPE INTERFACE" -DINVALID_INTERFACE_SCOPE=ON)
+_pangu_configure_meta_consumer(PASS "" -DINVALID_INTERFACE_SCOPE=OFF)
 _pangu_configure_meta_consumer(PASS "" -DEXTRA_INPUTS=ON)
 _pangu_build_meta_consumer(PASS "PanguMetaTool generate")
 file(READ "${generated}/Meta.request.json" request)

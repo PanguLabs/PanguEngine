@@ -278,8 +278,13 @@ foreach(
         ValidationFailureRetries
 )
     set(processors 1)
+    set(discoveryTimeout 300)
     if(case STREQUAL "Automatic" OR case STREQUAL "ValidationFailureRetries")
         set(processors 2)
+        if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+            # 自动发现与失败后重试均需冷构建，重试用例曾用时约 299 秒。
+            set(discoveryTimeout 600)
+        endif()
     endif()
     pangu_register_test(
         NAME "MetaClang.${case}"
@@ -298,7 +303,7 @@ foreach(
         REQUIRES
             subprocess
         PROCESSORS "${processors}"
-        TIMEOUT 300
+        TIMEOUT "${discoveryTimeout}"
     )
 endforeach()
 add_executable(PanguMetaDependencySmoke Fixtures/Dependencies/Smoke.c)

@@ -81,6 +81,11 @@ set(FORMAT_ARCH [==[${CMAKE_OSX_ARCHITECTURES}]==])
 set(FORMAT_INCLUDES [==[$<TARGET_PROPERTY:PanguLog,INTERFACE_INCLUDE_DIRECTORIES>;${PROJECT_SOURCE_DIR}/Source/ThirdParty/Fmt/Repo/include]==])
 "
 )
+set(logFormatCompileTimeout 30)
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    # macOS 真机编译正例与逐个诊断负例时曾超过默认单测时限。
+    set(logFormatCompileTimeout 90)
+endif()
 pangu_register_test(
     NAME LogFormatCompile
     COMMAND
@@ -95,6 +100,7 @@ pangu_register_test(
     BOUNDARY unit
     AREA log
     TIER fast
+    TIMEOUT "${logFormatCompileTimeout}"
     TYPES
         contract
 )

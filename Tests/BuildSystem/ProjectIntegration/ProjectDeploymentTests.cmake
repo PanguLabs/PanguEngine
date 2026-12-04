@@ -63,17 +63,7 @@ if(hasShaderTools)
     file(COPY "${PANGU_ENGINE_SOURCE_DIR}/Projects/OriginGame/Shaders" DESTINATION "${project}")
 endif()
 file(WRITE "${project}/Project.toml" "[project]\nname = 'X1Game'\n[modules]\ngame = 'X1Game'\n")
-file(
-    WRITE "${fixture}/CMakeLists.txt"
-    [=[
-cmake_minimum_required(VERSION 4.0)
-project(Deployment LANGUAGES C CXX)
-add_subdirectory("${PANGU_ENGINE_SOURCE_DIR}" Engine EXCLUDE_FROM_ALL)
-include("${PANGU_ENGINE_SOURCE_DIR}/cmake/PanguProjects.cmake")
-set(ENV{HOME} "${CMAKE_CURRENT_SOURCE_DIR}")
-pangu_add_projects(ENGINE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}")
-]=]
-)
+file(WRITE "${project}/Engine.commit" "${engineHead}\n")
 foreach(mode IN ITEMS Modular Monolithic)
     set(binary "${fixture}/${mode}")
     _pangu_run_project_command(
@@ -81,13 +71,16 @@ foreach(mode IN ITEMS Modular Monolithic)
         ""
         "${CMAKE_COMMAND}"
         -S
-        "${fixture}"
+        "${PANGU_ENGINE_SOURCE_DIR}/cmake/ProjectConsumer"
         -B
         "${binary}"
         -G
         Ninja
         ${projectCompilerArgs}
         "-DPANGU_ENGINE_SOURCE_DIR=${PANGU_ENGINE_SOURCE_DIR}"
+        "-DPANGU_ENGINE_BUILD_ROOT=${fixture}/Engine-${mode}"
+        "-DPANGU_ENGINE_ALLOW_LOCAL_OVERRIDE=${PANGU_ENGINE_ALLOW_LOCAL_OVERRIDE}"
+        "-DPANGU_PROJECT_MANIFEST=${project}/Project.toml"
         "-DPANGU_META_HOST_BUILD_ROOT=${PANGU_META_HOST_BUILD_ROOT}"
         -DBUILD_TESTING=OFF
         -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
@@ -96,13 +89,8 @@ foreach(mode IN ITEMS Modular Monolithic)
         -DPANGU_TARGET_KIND=Game
     )
     _pangu_build_project_fixture(X1GameDeployGame)
-    file(GLOB_RECURSE manifests "${fixture}/Project.run.json")
-    list(FILTER manifests INCLUDE REGEX "/${mode}/.*/Deploy/Project.run.json$")
-    list(LENGTH manifests count)
-    if(NOT count EQUAL 1)
-        message(FATAL_ERROR "Missing unique ${mode} deployment: ${manifests}")
-    endif()
-    cmake_path(GET manifests PARENT_PATH package)
+    set(package "${binary}/Deploy")
+    set(manifests "${package}/Project.run.json")
     if(mode STREQUAL Modular)
         file(READ "${manifests}" prior)
         string(

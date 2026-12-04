@@ -326,7 +326,7 @@ D:/Git/MyGame/Build/Windows/Generated/PanguMeta/Debug/
 
 目录示例中的 `Example`、`Player` 等文件仅为产物示意，不声明 Foundation 或 MyGame 已有这些反射输入。`.gen.h` 仅在确有接口声明需求时生成；`ModuleQuery.gen.cpp`、`StaticModuleCatalog.gen.cpp` 是职责示例名；Meta.d / Meta.stamp / Meta.outputs.json 是每个已启用任务的依赖、成功标记与拥有清单；无任务目标不生成。取消的是**生成树中的 Source 层**，不是删除项目已有的 `Source/` 目录。
 
-**源代码所有者决定哪棵构建树，实际 `CMakeTarget` 决定树内子目录。** Native 生产图同时包含内部项目，外部桌面 Modular 项目通过各自的消费图复用生产图的引擎目标。各图按源码所有者保存生成物：Engine 侧目录可在兼容上下文复用，Project 自有代码及 Host Catalog 留在各自项目构建根。生成源码仍回归所属 Module/Host 目标编译。[项目构建图决策](../decisions/0020-project-graphs.md)
+**源代码所有者决定哪棵构建树，实际 `CMakeTarget` 决定树内子目录。** 内部和外部项目各自配置消费图，复用引擎生产图的生成物。生产者按可导出 Module 和登记公共头合并 `typed_access` 与 `description` 请求。Project 自有代码和 Host Catalog 留在各项目配置根，生成源码回归所属 Module 或 Host 目标编译。[项目构建图决策](../decisions/0021-engine-project-build-graphs.md)
 
 平台、架构/ABI、SDK/设备类型遵守既有 Engine / Project 构建根规则；配置由 Config 区分，树内由实际 `CMakeTarget` 名标识。多项目图从真实目标取得所属项目源码与构建根。Engine 请求记录自身的根和 Engine 声明所有权，项目宿主在自己的构建根生成 Catalog。下述切换语义适用于沿用旧单上下文的独立入口。**切换 Game Project 时重新 Configure，并按当前 Project 的真实编译配置更新 Engine 共用位置的派生请求与输出清单，按需覆盖之前的生成及编译产物。** 同一 EngineBuildRoot 的 Configure/build/test 会话串行；直接构建旧 Project 时由原生依赖识别切换、触发重配后恢复，无法恢复则失败，不能沿用旧成功标记。相关输入、Project 来源、宏、SDK/ABI 或模式变化应正确失效；同内容按差异写入和原生编译依赖复用，不要求无条件 Clean，也不增加每次 no-op 的 Meta 工具检查。首版同时落实 Engine 对象、库、导出头和 Meta 产物实际归属 EngineBuildRoot；实际分根已实现；正式回归同时覆盖 A=17/B=17 的同参数 A→B→直接 A，以及 A=17/B=29 的不同宏往返、失败恢复与 Debug/Release 请求失效。产物文件名不嵌入平台名。
 

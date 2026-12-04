@@ -1,0 +1,11 @@
+cmake_minimum_required(VERSION 4.0)
+set(PANGU_ENGINE_SOURCE_DIR "" CACHE PATH "PanguEngine source checkout")
+if(NOT EXISTS "${PANGU_ENGINE_SOURCE_DIR}/cmake/PanguProjectConsumer.cmake")
+    message(FATAL_ERROR "PANGU_ENGINE_SOURCE_DIR must reference the PanguEngine source checkout: '${PANGU_ENGINE_SOURCE_DIR}'")
+endif()
+include("${PANGU_ENGINE_SOURCE_DIR}/cmake/ValidateBuildEnvironment.cmake")
+include("${PANGU_ENGINE_SOURCE_DIR}/cmake/PanguProjectConsumer.cmake")
+pangu_initialize_project_launcher()
+project(PanguProject LANGUAGES C CXX)
+pangu_configure_project_consumer(MANIFEST "${PANGU_PROJECT_MANIFEST}" ENGINE_ROOT "${PANGU_ENGINE_SOURCE_DIR}"
+    ENGINE_BUILD "${PANGU_ENGINE_BUILD_ROOT}")

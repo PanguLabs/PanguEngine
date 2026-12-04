@@ -13,6 +13,10 @@
 #include <memory>
 #include <string_view>
 #include <thread>
+#ifdef __linux__
+#include <linux/prctl.h>
+#include <sys/prctl.h>
+#endif
 
 // main 保持标准 C ABI 签名。
 // NOLINTNEXTLINE(misc-const-correctness)
@@ -48,6 +52,16 @@ int main(int argc, char** argv)
         }
         if (mode == "control-crash")
         {
+#ifdef __linux__
+            // 仅观察进程崩溃，系统转储可能占用监督时限。
+            // prctl 的可变参数按 Linux ABI 显式传入。
+            // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg)
+            if (prctl(PR_SET_DUMPABLE, 0L, 0L, 0L, 0L) != 0)
+            {
+                std::perror("prctl(PR_SET_DUMPABLE)");
+                return EXIT_FAILURE;
+            }
+#endif
             __builtin_trap();
         }
         for (;;)

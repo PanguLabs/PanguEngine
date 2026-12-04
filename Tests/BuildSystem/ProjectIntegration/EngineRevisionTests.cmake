@@ -279,4 +279,18 @@ _pangu_run_engine_revision_git(
 )
 _pangu_expect_engine_lock_check(FALSE "submodule" "${commitWithSubmodule}" OFF)
 _pangu_expect_engine_lock_check(TRUE "dirty" "${commitWithSubmodule}" ON)
+include("${checker}")
+file(MAKE_DIRECTORY "${mini}/Projects/Local" "${mini}/ProjectsAdjacent/External")
+pangu_validate_project_lock("${mini}" "${mini}/Projects/Local")
+file(WRITE "${PANGU_TEST_ROOT}/CheckExternal.cmake" [=[
+cmake_minimum_required(VERSION 4.0)
+include("${checker}")
+pangu_validate_project_lock("${engine}" "${selection}")
+]=])
+execute_process(COMMAND "${CMAKE_COMMAND}" "-Dengine=${mini}" "-Dchecker=${checker}"
+    "-Dselection=${mini}/ProjectsAdjacent/External" -P "${PANGU_TEST_ROOT}/CheckExternal.cmake"
+    RESULT_VARIABLE status ERROR_VARIABLE diagnostic)
+if(status EQUAL 0 OR NOT diagnostic MATCHES "Missing project Engine.commit")
+    message(FATAL_ERROR "External sibling bypassed the Engine lock: ${diagnostic}")
+endif()
 message(STATUS "Engine revision tests completed")

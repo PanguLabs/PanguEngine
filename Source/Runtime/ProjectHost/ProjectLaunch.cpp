@@ -1,5 +1,6 @@
 #include "ProjectLaunch.h"
 #include "ProjectHost.h"
+#include "ProjectSelection.h"
 
 #ifdef PG_PROJECT_GRAPHICS_HOST
 #include "PlatformGame.h"
@@ -12,9 +13,6 @@
 #include <ApplicationModule.h>
 #include <RendererModule.h>
 #include <array>
-#endif
-#ifdef PG_PROJECT_LINKED_GAME_HEADER
-#include PG_PROJECT_LINKED_GAME_HEADER // IWYU pragma: keep
 #endif
 
 #include <EngineHost.h>
@@ -65,15 +63,6 @@ namespace
 {
 namespace fs = std::filesystem;
 
-struct ProjectSelection
-{
-    std::string Name;
-    std::string ModuleText;
-    std::string ShaderRoot;
-    std::vector<std::string> ShaderFiles;
-    module::ModuleId Owner{};
-};
-
 #if !defined(PG_PROJECT_STATIC_CATALOG) || defined(PG_PROJECT_GRAPHICS_HOST)
 std::string Utf8(const fs::path& path)
 {
@@ -123,18 +112,20 @@ bool FindDevelopmentManifest(const fs::path& manifest, fs::path& path, std::stri
         std::cerr << "Invalid project: " << Utf8(manifest) << '\n';
         return false;
     }
-#if defined(_WIN32) || defined(__ANDROID__)
-    const auto platformRoot = manifest.parent_path() / "Build" / PG_PROJECT_PLATFORM;
+#ifdef PG_EMBEDDED_PROJECT_ROOT
+    const auto projectBuildRoot = NativePath(PG_EMBEDDED_PROJECT_ROOT) / NativePath(*name);
+#elif defined(_WIN32) || defined(__ANDROID__)
+    const auto projectBuildRoot = manifest.parent_path() / "Build" / PG_PROJECT_PLATFORM;
 #else
     const auto* home = std::getenv("HOME");
     if (home == nullptr)
     {
         return false;
     }
-    const auto platformRoot = fs::path{home} / "PanguProjectBuild" / NativePath(*name) / PG_PROJECT_PLATFORM;
+    const auto projectBuildRoot = fs::path{home} / "PanguProjectBuild" / NativePath(*name) / PG_PROJECT_PLATFORM;
 #endif
     project = *name;
-    path = platformRoot / PG_PROJECT_LAYOUT / "Project.run.json";
+    path = projectBuildRoot / PG_PROJECT_LAYOUT / "Project.run.json";
     return true;
 }
 #endif
@@ -230,6 +221,11 @@ bool ReadProjectRun(const fs::path& path, const fs::path& manifest, std::string_
     const auto owner = ParseId(gameId);
     if (!owner)
     {
+        return false;
+    }
+    if (selection.Owner.IsValid() && (selection.Owner != *owner || selection.Name != name))
+    {
+        std::cerr << "Deployment does not match linked project " << selection.Name << '\n';
         return false;
     }
     if (!run.contains("shaderRoot") || !run.at("shaderRoot").is_string() ||
@@ -349,14 +345,8 @@ int Launch(const std::filesystem::path& manifest, [[maybe_unused]] const std::fi
         std::cerr << "A Monolithic host uses its linked project catalog\n";
         return EXIT_FAILURE;
     }
-#ifdef PG_PROJECT_LINKED_GAME_ID
-    ProjectSelection selection{
-        .Name = PG_PROJECT_LINKED_NAME,
-        .ModuleText = PG_PROJECT_LINKED_GAME_NAME,
-        .ShaderRoot = {},
-        .ShaderFiles = {PG_PROJECT_LINKED_SHADER_FILES},
-        .Owner = PG_PROJECT_LINKED_GAME_ID,
-    };
+#ifdef PG_PROJECT_LINKED_GAME
+    auto selection = LinkedGameSelection();
 #else
     ProjectSelection selection{};
 #endif
@@ -390,12 +380,6 @@ int Launch(const std::filesystem::path& manifest, [[maybe_unused]] const std::fi
         {
             return EXIT_FAILURE;
         }
-#ifdef PG_PROJECT_LINKED_GAME_ID
-        if (selection.Owner != PG_PROJECT_LINKED_GAME_ID || selection.Name != PG_PROJECT_LINKED_NAME)
-        {
-            return EXIT_FAILURE;
-        }
-#endif
         if (error)
         {
             return EXIT_FAILURE;

@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 4.0)
 set(PANGU_SWITCH_ONLY ON)
 include("${CMAKE_CURRENT_LIST_DIR}/BuildLayoutTests.cmake")
+set(engineA "${engineBuild}")
+set(engineB "${PANGU_TEST_ROOT}/EngineBuildB")
 
 function(_pangu_check_meta_request name config key)
     set(root "${engineBuild}/Generated/PanguMeta/${config}/PanguLayoutValue")
@@ -35,11 +37,11 @@ function(_pangu_check_current_project name)
     string(JSON source GET "${current}" project_source)
     string(JSON build GET "${current}" project_build)
     if(NOT source STREQUAL "${PANGU_TEST_ROOT}/${name}" OR NOT build STREQUAL "${PANGU_TEST_ROOT}/${name}Build")
-        message(FATAL_ERROR "Stale shared CurrentProject: ${current}")
+        message(FATAL_ERROR "Stale embedded CurrentProject: ${current}")
     endif()
 endfunction()
 
-# 编译数据库只描述意图；检查共享路径上实际产物，防止回切后沿用另一配置的第三方对象。
+# 检查实际产物，防止重新配置后沿用另一配置的第三方对象。
 function(_pangu_check_third_party_configuration name config)
     if(NOT EXISTS "${PANGU_TEST_INSPECTOR}")
         message(FATAL_ERROR "ProjectSwitch requires the selected LLVM object inspector")
@@ -127,10 +129,15 @@ function(_pangu_check_third_party_configuration name config)
     endif()
 endfunction()
 
-# 两个 Project 的宏与配置完全相同，仅来源变化也必须重新生成成功 stamp。
+# 同参数的两个嵌入项目各自生成；构建 B 后 A 的成功记录仍然有效。
 set(stamp "${engineBuild}/Generated/PanguMeta/Debug/PanguLayoutValue/Meta.stamp")
 _pangu_configure_layout_fixture(A 17 Debug)
+# 冷启动宿主工具可能更新共享输入清单。记录 A 的成功标记前先让构建图读到新清单。
+_pangu_run_project_command(PASS "" "${CMAKE_COMMAND}" --build "${PANGU_TEST_ROOT}/ABuild"
+    --target PanguMetaToolHost --parallel "${PANGU_TEST_BUILD_JOBS}")
 _pangu_build_layout_fixture(A)
+_pangu_build_layout_fixture(A)
+_pangu_require_test_text("${buildOutput}" "no work to do")
 _pangu_run_layout_fixture(A 17)
 _pangu_check_current_project(A)
 _pangu_check_meta_request(A Debug A)
@@ -142,22 +149,22 @@ file(
 if(sameArgumentsA STREQUAL "")
     message(FATAL_ERROR "Initial A build must publish a success stamp")
 endif()
+set(engineBuild "${engineB}")
 _pangu_configure_layout_fixture(B 17 Debug)
 _pangu_check_current_project(B)
-_pangu_check_meta_request(B Debug A)
 _pangu_build_layout_fixture(B)
 _pangu_run_layout_fixture(B 17)
 _pangu_check_current_project(B)
 _pangu_check_meta_request(B Debug A)
 file(
-    TIMESTAMP "${stamp}"
+    TIMESTAMP "${engineB}/Generated/PanguMeta/Debug/PanguLayoutValue/Meta.stamp"
     sameArgumentsB
     "%s.%f"
 )
-if(sameArgumentsB STREQUAL "" OR sameArgumentsA STREQUAL sameArgumentsB)
-    message(FATAL_ERROR "Same-argument A to B switch reused the old success stamp")
+if(sameArgumentsB STREQUAL "")
+    message(FATAL_ERROR "B must publish its own success stamp")
 endif()
-# 不显式 Configure A，由旧 A 图的原生依赖恢复当前来源。
+set(engineBuild "${engineA}")
 _pangu_build_layout_fixture(A)
 _pangu_run_layout_fixture(A 17)
 _pangu_check_current_project(A)
@@ -167,8 +174,8 @@ file(
     sameArgumentsRestored
     "%s.%f"
 )
-if(sameArgumentsRestored STREQUAL "" OR sameArgumentsB STREQUAL sameArgumentsRestored)
-    message(FATAL_ERROR "Same-argument B to A switch reused the old success stamp")
+if(NOT sameArgumentsRestored STREQUAL sameArgumentsA)
+    message(FATAL_ERROR "B must preserve the success stamp in A's embedded tree")
 endif()
 _pangu_build_layout_fixture(A)
 _pangu_require_test_text("${buildOutput}" "no work to do")
@@ -191,6 +198,7 @@ foreach(config IN ITEMS Debug Release)
     _pangu_check_layout_object_root(A)
     set(commandA "${objectCommand}")
     set(valueA "${valueObject}")
+    set(engineBuild "${engineB}")
     _pangu_configure_layout_fixture(B 29 "${config}")
     _pangu_build_layout_fixture(B)
     _pangu_run_layout_fixture(B 29)
@@ -220,12 +228,13 @@ foreach(config IN ITEMS Debug Release)
         endif()
     endif()
     _pangu_check_layout_object_root(B)
-    # Debug/Release 的选项可以不同；实际输出对象路径必须完全相同。
+    # 两个源码嵌入调用者的对象属于各自的构建树。
     set(objectB "${objectCommand}")
     set(objectA "${commandA}")
-    if(NOT objectA STREQUAL objectB OR NOT valueA STREQUAL valueObject)
-        message(FATAL_ERROR "Projects must compile the same Engine object path: ${objectA} / ${objectB}")
+    if(objectA STREQUAL objectB OR valueA STREQUAL valueObject)
+        message(FATAL_ERROR "Embedded projects must keep separate Engine object paths: ${objectA} / ${objectB}")
     endif()
+    set(engineBuild "${engineA}")
     _pangu_build_layout_fixture(A)
     _pangu_run_layout_fixture(A 17)
     _pangu_check_third_party_configuration(A Debug)
@@ -237,7 +246,8 @@ foreach(config IN ITEMS Debug Release)
     _pangu_build_layout_fixture(A)
     _pangu_require_test_text("${buildOutput}" "no work to do")
 endforeach()
-# B 的 Meta 扫描失败后，直接构建参数不变的 A，必须恢复共享请求与产物。
+# B 的 Meta 扫描失败后，直接构建参数不变的 A，验证其请求和产物仍然正确。
+set(engineBuild "${engineB}")
 _pangu_configure_layout_fixture(B 29 Debug)
 file(READ "${enginePlugins}/Plugins/Value/Context.h" originalContext)
 string(
@@ -262,6 +272,7 @@ if(NOT commandResult STREQUAL "1")
     message(FATAL_ERROR "Failed switch must report a normal build failure, not crash: ${commandResult}")
 endif()
 file(WRITE "${enginePlugins}/Plugins/Value/Context.h" "${originalContext}")
+set(engineBuild "${engineA}")
 _pangu_build_layout_fixture(A)
 _pangu_run_layout_fixture(A 17)
 _pangu_check_meta_request(A Debug A)
@@ -367,4 +378,4 @@ if(CMAKE_HOST_WIN32)
         -DPANGU_BUILD_ENGINE_TESTS=OFF
     )
 endif()
-message(STATUS "ProjectSwitchRestoresSamePathObjects and Debug/Release switch passed")
+message(STATUS "Embedded project isolation and Debug/Release object verification passed")

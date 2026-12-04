@@ -5,7 +5,7 @@
 本机终端可使用 `Scripts/build.ps1`（Windows/Android）或 `bash Scripts/build.sh`（Linux/macOS/iOS）。无参数显示中文构建清单，支持普通/纯引擎构建、三档桌面测试、基准和移动最终链接验证；前置条件、参数、五平台示例和产物目录见 [本机构建脚本](../../Scripts/README.md)。两个入口只调用现有 Preset/正式验证，不改变 CMake/Ninja 的构建职责。
 
 > 状态：Partially Frozen（CMake 4.0+、Ninja 原生增量、单 Module 单库、Target 命名空间及源码 Plugin/独立 Project 构建政策已冻结；源码插件与统一 ModuleManager/Loader 已实现，实际平台验收单独记录，完整发布未实现）
-> 更新：2026-11-16
+> 更新：2026-12-03
 > 决策：[ADR-0001：采用 CMake](../decisions/0001-adopt-cmake.md)、[ADR-0005：一个 Module 一个库](../decisions/0005-one-module-one-library.md)、[ADR-0012：构建树按宿主本地化](../decisions/0012-host-local-build-trees.md)、[ADR-0013：原生构建](../decisions/0013-native-build-abi-boundary.md)、[ADR-0014：源码 Plugin 与独立 Project](../decisions/0014-source-plugins-project-build.md)
 
 ## 已确定的决策
@@ -22,11 +22,17 @@
 - 普通 configure、编译、归档、最终链接和 Tests 不运行 Pangu 自制 AbiProfile；同树、同配置源码插件同样豁免。Pangu 原生 Plugin/SDK 不再以独立预编译二进制交付给已有宿主，故不实施独立插件装载前 Preflight；ThirdParty/系统预编译库继续单独接受 Toolchain/ABI 适配审核。
 - CMake 是构建关系的权威来源；源码 Plugin 必须有严格校验的 `Plugin.toml` 用于身份发现、`CMakeLists.txt` 用于真实编译/链接表达。发现、启用、实际编译、显式部署与运行时激活彼此独立。
 
-## 源码 Plugin / Project 构建政策与最小实现
+## 源码 Plugin 与源码嵌入
 
-依据 [ADR-0014](../decisions/0014-source-plugins-project-build.md)：Engine 可独立顶层构建；Game Project 自行选择 Toolchain、CTest、隔离 BuildRoot，通过 `find_package(PanguEngine REQUIRED MODULE)` 查找源码包，再调用 `pangu_initialize()`。内部以 `add_subdirectory()` 将 Engine 源码加入同一目标图。配置期仅从 Engine/Project 两个固定 `Plugins/` 根扫描直接子目录，所有候选必须同时包含 `Plugin.toml` + `CMakeLists.txt`，严格验证稳定 ID 和可选 SemVer。顶层每次 Configure（**包括无 Plugin**）都须通过宿主 Clang/C++23 独立增量构建并运行 `PanguBuildTool`（`toml++`、JSON）；不能因插件为空跳过。Plugin 显式启用后仍用 `EXCLUDE_FROM_ALL`，只由实际 Game/Editor/Tool Target 链接/依赖触发编译，部署和激活另行控制。
+日常项目开发使用独立的 Engine 生产图和 Project 消费图。入口和路径见[当前正式构建目录](#当前正式构建目录)。[ADR-0021](../decisions/0021-engine-project-build-graphs.md) 规定图组织。[ADR-0014](../decisions/0014-source-plugins-project-build.md) 的插件发现与启用规则继续适用。
 
-Project 在顶层 `project()` 启用 C 与 CXX 后接入 Engine。`PANGU_ENGINE_SOURCE_DIR` 指向选定的 Engine 源码根，`PANGU_ENGINE_BUILD_ROOT` 为绝对路径。
+配置期仅从 Engine/Project 两个固定 `Plugins/` 根扫描直接子目录。所有候选必须同时包含 `Plugin.toml` 和 `CMakeLists.txt`，并通过稳定 ID 和可选 SemVer 校验。每次顶层 configure 通过宿主 Clang/C++23 独立增量构建并运行 `PanguBuildTool`，含无 Plugin 的场景。启用的 Plugin 仍由实际 Game/Editor/Tool target 的链接或依赖触发编译，并使用 `EXCLUDE_FROM_ALL`。部署和激活由各自入口控制。
+
+独立配置 Engine 时，`PANGU_ENABLED_PLUGINS` 选择 Engine 侧插件。Project 可以临时请求其他引擎插件、模块和 Meta 生成物。随后直接运行 `cmake --build <Engine 配置根>` 时，入口在 Engine 构建锁内恢复独立配置的选择。下次构建 Project 时，入口重新应用该项目的请求。
+
+显式源码嵌入时，调用者自行选择 Toolchain、CTest 和独占构建根。顶层 `project()` 启用 C 与 CXX 后，`find_package(PanguEngine REQUIRED MODULE)` 查找源码，`pangu_initialize()` 通过 `add_subdirectory()` 接入。`PANGU_ENGINE_SOURCE_DIR` 指向选定的 Engine 源码根，`PANGU_ENGINE_BUILD_ROOT` 为绝对路径。
+
+若调用方还通过 `pangu_add_projects()` 将项目加入同一张图，项目产物和运行清单写入调用方构建目录下的 `Projects/<项目名>/<用途>/<链接模式>/<配置>/`。该图生成的宿主从这里查找运行清单。
 
 ```cmake
 cmake_minimum_required(VERSION 4.0)
@@ -74,7 +80,7 @@ Runtime 外的消费者可引用上述 Runtime 别名；自身使用普通目标
 
 依据 [ADR-0015](../decisions/0015-unified-link-modes-module-manager.md)，`PANGU_LINK_MODE=Monolithic|Modular` 在同一目标图统一全部 Pangu Module 为 STATIC/SHARED。桌面默认 Modular，Android/iOS 默认 Monolithic；Editor Modular 与 Game Monolithic 分别配置，不在同图为同 Module 建双目标。Engine 子目录服从父 Project 缓存或普通变量，非法枚举和同图中途改值配置期拒绝。
 
-同一个 BuildRoot 可在上一验证会话结束后串行重新配置切换模式；模式改变由原生 CMake/Ninja 图重编/重链接，禁止混用旧发现/部署产物。无变化构建不新增扫描/生成/重链接。`BUILD_SHARED_LIBS` 不作为全局 Pangu 策略，也不影响 ThirdParty 的自有类型。Monolithic 的宿主 Catalog 保留归档根引用；Modular 每 Module 独立库、固定 Query，无内嵌逻辑 STATIC Module 或 LinkedStaticModules。
+正式 Engine 与 Project 按链接模式使用各自的配置根。显式源码嵌入的独占构建树可在上一验证会话结束后串行切换模式，由 CMake/Ninja 处理重编及重链接。无变化构建不新增扫描/生成/重链接。`BUILD_SHARED_LIBS` 不作为全局 Pangu 策略，也不影响 ThirdParty 的自有类型。Monolithic 的宿主 Catalog 保留归档根引用；Modular 每 Module 独立库、固定 Query，无内嵌逻辑 STATIC Module 或 LinkedStaticModules。
 
 Windows、Linux 和 macOS 在同一部署目录切换链接模式或移除依赖时，部署器按目标路径和内容哈希清理自己复制过的旧运行库，并保留用户新增或替换的文件。
 
@@ -94,13 +100,15 @@ Linux 和 macOS 只为应用及其实际链接的本地共享库启用部署搜�
 | Android | Windows / NTFS | `${sourceDir}/Build/Android` |
 | iOS | macOS / APFS | `$HOME/PanguEngineBuild/iOS` |
 
-正式 preset 的 BinaryDir 为平台根下的 `<Game|Editor>/<Monolithic|Modular>/Release/Native`。桌面短名默认 Editor + Modular，另提供 `<平台>-game-modular` 和 `<平台>-game-monolithic`。移动短名默认 Game + Monolithic。其他配置使用独立 binary dir。Engine 顶层持有 Ninja 图，`pangu_add_project_directory(SOURCE_DIR ... BUILD_ROOT ... NAME ...)` 将业务子目录接入同一张图。Windows/Android 的项目平台根位于项目自己的 `Build/<平台>`，Linux/macOS/iOS 使用 `$HOME/PanguProjectBuild/<项目名>/<平台>`。各根记录真实源码目录，拒绝不同源码占用；子目录保存本项目的对象、生成物和产物。旧独立夹具继续支持仅传链接模式，单体模式推导 Game。
+Engine 与 Project 的正式配置根为平台根下的 `<Game|Editor>/<Modular|Monolithic>/<配置>/`。桌面短名默认 Editor + Modular + Release，另提供 `<平台>-game-modular` 和 `<平台>-game-monolithic`。移动短名默认 Game + Monolithic + Release。Windows/Android 的项目平台根位于项目的 `Build/<平台>`，Linux/macOS/iOS 使用 `$HOME/PanguProjectBuild/<项目名>/<平台>`。配置根登记布局版本、角色与真实源码所有者。
 
-桌面 Editor 和 Game 的 Modular 构建支持[按项目发起构建](../../Scripts/README.md#按项目构建桌面-editor-和-game)。引擎 Native 图生产通用宿主、Runtime 和所需的引擎插件。外部项目在自己的 `<用途>/Modular/<配置>/Native/` 中保存消费图和项目产物，通过 CMake 构建树导入目标消费引擎。内部和外部项目可分别发起构建，再用同一宿主按清单启动。曾使用 `Intermediate/` 保存消费图的项目，首次构建时在 `Native/` 重新配置。
+Engine 顶层只生产 Runtime、所选引擎插件和辅助库、宿主工具及适用的通用宿主。每个内置或外部 Project 有独立消费图，通过构建树导出取得真实目标、生成头、静态链接闭包和运行文件。Modular 项目共用宿主和动态库，Monolithic 项目生成各自的静态 Catalog 和可执行产物。项目侧管理业务代码、插件、资源、运行清单和部署目录。[项目构建图决策](../decisions/0021-engine-project-build-graphs.md)
 
-桌面原先的 `<平台>-foreign` 与 `<平台>-game-modular-foreign` presets 已退役。原来通过 `-DPANGU_EXTERNAL_PROJECT` 传入的桌面项目，改用脚本的 `-Project`（Windows）或 `--project`（Linux、macOS）。旧桌面构建树重新配置时会提示迁移。`PANGU_EXTERNAL_PROJECT` 保留给移动端的外部 Modular 构建，Android Gradle 使用此选项生成独立打包图。
+Windows Game Monolithic 将业务模块归档到 `Lib/<模块名>.lib`，再链接成 `Bin/<项目名>.exe`。链接器通过 `/NOIMPLIB` 跳过宿主导入库的生成，EXE 仍导出 DirectX Agility SDK 所需的符号。
 
-内部项目由 `Projects/<名称>/Project.toml` 声明游戏模块及可选的编辑器模块。`<名称>ForGame` 与 `<名称>ForEditor` 分别准备对应宿主和项目模块，`<名称>DeployGame` 在项目所属配置的 `Deploy/` 生成独立运行目录。桌面按项目入口也可构建 Game Monolithic。内部项目走引擎 Native 图的单项目目标，外部项目走自己的 CMake 顶层，复用 `Templates/PanguProject/CMakeLists.txt` 的接入契约。外部项目在根目录的 `Engine.commit` 写入完整 Engine 提交标识，正式配置设置 `PANGU_ENGINE_ALLOW_LOCAL_OVERRIDE=OFF`。[项目构建图决策](../decisions/0020-project-graphs.md)
+首次配置用项目的正式顶层，或用 `cmake/ProjectConsumer` 配合 `PANGU_PROJECT_MANIFEST` 指定绝对清单路径。项目 cache 保存所选 `PANGU_ENGINE_SOURCE_DIR`。普通 `cmake --build` 通过启动器复核外部项目的 `Engine.commit`，读取消费图的当前依赖，按 Engine → Project 的顺序协调配置、构建及部署。兼容环境下匹配的引擎产物沿用 Ninja 的实际增量判断。纯项目 clean 处理项目当前配置的产物。
+
+`<名称>ForGame` 和 `<名称>ForEditor` 分别准备对应宿主和项目模块，`<名称>DeployGame` 在项目配置根生成 `Deploy/`。CI 从 `Projects/*/Project.toml` 枚举项目并逐项调用标准目标。旧 `-foreign` preset、`PANGU_EXTERNAL_PROJECT` 和桌面 Shared 顶层入口通过迁移诊断引导到正式消费入口。公开源码嵌入接口继续用于调用者独占的树。[脚本、CMake 入口与迁移](../../Scripts/README.md#按项目构建桌面-editor-和-game)
 
 通过 `ssh moozen-ubuntu` 登录 Ubuntu 真机，自动化 SSH 可加 `-o BatchMode=yes`。从 SMB3/CIFS 挂载的源码目录 `/home/moozen/WindowsGit/PanguEngine` 执行 `cmake --preset linux`、`cmake --build --preset linux`、`ctest --preset linux`，所有正式 Linux 构建文件写入 ext4 的 `/home/moozen/PanguEngineBuild/Linux`。新宿主首次配置时由 preset 创建本地构建树，不复用旧宿主的 CMake Cache。
 

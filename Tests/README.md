@@ -146,6 +146,8 @@ Module 基准的三桌面配置、采样与恢复命令见 [Benchmark 说明](Mo
 
 记录测试命令、源码版本或工作区状态、配置、实际结果，以及跳过、隔离、重跑和未验证范围。编译型测试即使没有对应的 CTest 条目，也应记录构建结果。不同提交或轮次的通过数量分别保留，不拼接成当前版本的完整矩阵通过结论。
 
+桌面测试 preset 在 `<用途>/<链接模式>/<配置>/` 配置 Engine 测试图。需要构建内置项目的集成用例显式选择清单，并对项目配置根调用正式目标。`ProjectIntegration.ExternalSwitch` 从实际内置清单枚举项目并逐项构建 `ForEditor`，同时保留外部项目严格版本锁和搬移后运行覆盖。[构建系统集成测试](BuildSystem/README.md)
+
 ## 双模式 ModuleManager 验收
 
 正式矩阵以[当前验收记录](../docs/superpowers/plans/2026-11-06-module-manager-link-modes-validation.md)为准。桌面默认 Modular；Monolithic 的旧有效 Module 覆盖保留，Modular 的 ModuleRegression 在独立子图自动执行，子标记只防递归。ModuleLinkModeMatrix/Switch 验证父模式、目标类型、非法值/中途改值和往返；真实 DLL 的 RTTI/Pin/Scope/物理卸载不能由静态归档替代。同根模式切换须等上一会话结束，最终 format/tidy/build/CTest 也串行。
@@ -163,8 +165,7 @@ Tests/Foundation 与 Tests/Log 保留后端零分配、报告/卸载、Fatal 精
 两者各用独立冷根；Base 保留 900 秒监督，EmbeddedEngine 在 macOS 使用 1200 秒、其他平台
 保留 900 秒。macOS 完整冷场景实测 903.98 秒，新增余量只覆盖准备过程，不改变业务或发现期限。
 Full 必须选择两者，原覆盖不重复执行或删除。手动
-ProjectIntegrationTests.cmake 未指定阶段时仍运行 All。`PanguMetaProjectSwitch` 保留实际运行和 no-op
-断言，并读取真实 fmt/spdlog 对象的 CRT/Debug 信息验证 Debug→Release→旧 Debug 恢复。
+ProjectIntegrationTests.cmake 未指定阶段时仍运行 All。`PanguMetaProjectSwitch` 使用独立的嵌入根验证 A→B→A 实际运行和 no-op，并读取真实 fmt/spdlog 对象的 CRT/Debug 信息核对 B 的配置切换与 A 的 Debug 产物。
 
 MyGamePluginCollaborationTests 仅在 macOS 显式设置 30 秒的启动发现窗口，测试自身仍为
 60 秒；外层准备场景按各自登记的 900 或 1500 秒执行。其余目标和平台保留 GoogleTest 默认 5 秒发现预算。
