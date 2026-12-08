@@ -6,12 +6,14 @@ if(DEFINED @testList@)
     block(SCOPE_FOR VARIABLES)
         include("@CMAKE_CURRENT_FUNCTION_LIST_DIR@/Testing/TestWorkDirectory.cmake")
         foreach(name IN LISTS @testList@)
-            _pangu_prepare_test_directory(work "@testRoot@" "@testTarget@" "${name}")
+            _pangu_prepare_test_directory(work "@testRoot@" "${name}")
             set_tests_properties(
                 "${name}"
                 PROPERTIES
                     WORKING_DIRECTORY
                         "${work}"
+                    ENVIRONMENT
+                        "GTEST_OUTPUT=xml:${work}/result.xml"
             )
         endforeach()
     endblock()

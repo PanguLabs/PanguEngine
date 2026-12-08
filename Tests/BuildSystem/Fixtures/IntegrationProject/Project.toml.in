@@ -1,0 +1,5 @@
+[project]
+name = '@name@'
+
+[modules]
+game = '@name@'

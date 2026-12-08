@@ -21,6 +21,7 @@ _pangu_run_test_infrastructure_command(
         --parallel
         "${PANGU_TEST_BUILD_JOBS}"
 )
+set(results "${PANGU_TEST_ROOT}/runner-results")
 foreach(mode IN ITEMS pass fail skip empty)
     set(regex "^Registration[.]")
     set(expect fail)
@@ -42,11 +43,23 @@ foreach(mode IN ITEMS pass fail skip empty)
             "${CMAKE_COMMAND}"
             "-DPANGU_BUILD_TOOLS_TEST_BINARY_DIR=${binary}"
             "-DPANGU_BUILD_TOOLS_TEST_REGEX=${regex}"
-            "-DPANGU_BUILD_TOOLS_TEST_RESULT_DIR=${PANGU_TEST_ROOT}/Results/${mode}"
+            "-DPANGU_BUILD_TOOLS_TEST_RESULT_DIR=${results}"
             "-DPANGU_BUILD_TOOLS_TEST_JOBS=${PANGU_TEST_BUILD_JOBS}"
             -P
             "${runner}"
     )
+    if(NOT EXISTS "${results}/ctest.log")
+        message(FATAL_ERROR "${mode}: BuildTools runner did not preserve its fixed log")
+    endif()
+    if(NOT mode STREQUAL "empty" AND NOT EXISTS "${results}/result.xml")
+        message(FATAL_ERROR "${mode}: BuildTools runner did not preserve its fixed JUnit report")
+    endif()
+    if(mode STREQUAL "empty" AND EXISTS "${results}/result.xml")
+        file(READ "${results}/result.xml" report)
+        if(report MATCHES "Registration[.]Registration[.]")
+            message(FATAL_ERROR "Empty selection must not retain the preceding run's tests")
+        endif()
+    endif()
 endforeach()
 _pangu_configure_test_infrastructure_fixture(
     NAME missing
@@ -60,7 +73,7 @@ _pangu_run_test_infrastructure_command(
         "${CMAKE_COMMAND}"
         "-DPANGU_BUILD_TOOLS_TEST_BINARY_DIR=${testingBinary}"
         "-DPANGU_BUILD_TOOLS_TEST_REGEX=Registration"
-        "-DPANGU_BUILD_TOOLS_TEST_RESULT_DIR=${PANGU_TEST_ROOT}/Results/missing"
+        "-DPANGU_BUILD_TOOLS_TEST_RESULT_DIR=${results}"
         "-DPANGU_BUILD_TOOLS_TEST_JOBS=${PANGU_TEST_BUILD_JOBS}"
         -P
         "${runner}"

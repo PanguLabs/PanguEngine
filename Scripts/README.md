@@ -48,9 +48,9 @@ bash Scripts/build.sh build --project ../PanguProjects/RpgGame --kind Game --lin
 
 如果所选桌面共享 Engine 根仍以原生 Ninja 为生成工具，先停止使用该根的进程，把旧目录完整备份到配置根之外，再向空的原路径执行按项目构建。脚本会在重配旧 Engine 之前给出迁移诊断，备份中的 cache 和产物可以保留。已有旧 Project 启动器时，在首次执行 `clean` 或 `help` 前先用原 `-S` 和 `-B` 显式重新配置项目。若先构建正式项目目标，旧入口会在升级配置后提示重试，重复同一构建命令即可。直接运行 `cmake --fresh` 会在加载项目代码前删除 cache 和 CMakeFiles，应先停用并备份相关构建树。
 
-旧 `Native/` 和 `Intermediate/` 子目录可原地保留。使用新的配置根重新生成当前构建图。曾用 `cmake/SharedEditorProject` 或 `SharedGameProject` 的项目改用 `cmake/ProjectConsumer` 并选择空的构建目录。显式 `find_package(PanguEngine)` 和 `pangu_initialize()` 仍可用于拥有独占构建树的项目。
+旧 `Native/` 和 `Intermediate/` 子目录可原地保留。使用新的配置根重新生成当前构建图。曾用 `cmake/SharedEditorProject` 或 `SharedGameProject` 的项目改用 `cmake/ProjectConsumer` 并选择空的构建目录。原来嵌入完整 Engine 的项目也迁至正式消费入口。启动器指出冲突目录后，整体备份旧目录并重跑原构建命令。
 
-旧项目若调用了 `pangu_project_engine_build_root()`，更新到正式项目模板即可使用独立消费图。仍需显式源码嵌入的项目可在自己的构建树内设置 `PANGU_ENGINE_BUILD_ROOT`，例如 `${CMAKE_BINARY_DIR}/EngineBuild`。同图调用 `pangu_add_projects()` 时，重新配置并构建宿主和项目，项目产物将写入调用方 `-B` 下的 `Projects/<项目名>/<用途>/<链接模式>/<配置>/`。
+原来从父工程设置 `PANGU_ENGINE_BUILD_ROOT` 并嵌入完整 Engine 的项目，可用正式模板和 `Project.toml` 建立独立消费图。
 
 如果旧外部 Monolithic 构建目录触发 `Pangu configuration root migration`，先将旧 `Game/Monolithic/<配置>/` 完整备份到配置根之外，再将原路径留空并重新配置。需要保留旧缓存时，务必在首次直接运行 `cmake -S … -B …` 之前备份。CMake 即使拒绝重配，也可能保存新的 `-D` 参数，`--fresh` 会先删除旧缓存。按项目脚本会在启动该项目的 CMake 配置前拒绝旧树，旧缓存和产品对象均可保留。
 
@@ -87,13 +87,13 @@ Linux 构建产物写入 Ubuntu 真机的本地 ext4，macOS/iOS 写入 Mac 的�
 | `configure` | Windows 或 Android | Linux、macOS 或 iOS | 仅 `cmake --preset <平台>` 并设置所选配置 | 检查环境、重新生成构建图和编译数据库 |
 | `build` | Windows 或 Android | Linux、macOS 或 iOS | 配置所选平台并构建其默认目标集合，也可指定单个实际 Target | 日常编译或只编译改动目标；不会自动运行测试 |
 | `runtime` | Windows 或 Android | Linux、macOS 或 iOS | 关闭测试、所有基准开关，配置并构建正式目标 | 只需要引擎库，减少测试目标构建成本 |
-| `fast` | Windows | Linux 或 macOS | 配置 → `<平台>-fast` build preset → 同名 test preset | 高频快速检查 |
-| `precommit` | Windows | Linux 或 macOS | 配置 → `<平台>-precommit` build preset → 同名 test preset | 提交前检查，累计包含 fast |
-| `full` | Windows | Linux 或 macOS | 配置 → `<平台>-full` build preset → 同名 test preset | 当前平台/配置的完整回归，累计包含 precommit；耗时可能较长 |
-| `benchmarks` | Windows | Linux 或 macOS | 开启普通/Meta 基准，构建 `PanguModuleBenchmarks`、`PanguLogBenchmarks`、`PanguMetaAccessBenchmarks` | 准备性能测量程序；不自动采样 |
+| `fast` | Windows | Linux 或 macOS | 配置 `<平台>-tests` → `<平台>-fast` build preset → 同名 test preset | 高频快速检查 |
+| `precommit` | Windows | Linux 或 macOS | 配置 `<平台>-tests` → `<平台>-precommit` build preset → 同名 test preset | 提交前检查，累计包含 fast |
+| `full` | Windows | Linux 或 macOS | 配置 `<平台>-tests` → `<平台>-full` build preset → 同名 test preset | 当前平台/配置的完整回归，累计包含 precommit；耗时可能较长 |
+| `benchmarks` | Windows | Linux 或 macOS | 在 `Tests/Engine` 开启普通/Meta 基准，构建 `PanguModuleBenchmarks`、`PanguLogBenchmarks`、`PanguMetaAccessBenchmarks` | 准备性能测量程序；不自动采样 |
 | `mobile-link` | Android | iOS | 开启根编译型测试并构建，再显式运行 `CrossCompileTests.cmake` | 检查真实 Runtime/业务 Module、目标架构、动态依赖和最小宿主最终链接 |
 
-`fast/precommit/full` 始终先准备对应测试集合，再运行匹配的 CTest Preset，空集合会报错。普通 ALL 构建不保证独立宿主工具测试已准备，不能在普通 `build` 之后直接把基础 CTest 结果当成 Full 验收。
+`fast/precommit/full` 在各桌面平台的 `<BuildRoot>/Tests/Engine/` 配置、准备对应集合，再运行匹配的 CTest Preset，空集合会报错。脚本切换配置、Kind 或链接模式时会自动以 `--fresh` 重新配置固定测试根。同一测试根一次运行一个完整测试会话。
 
 `mobile-link` 沿用现有固定 Release 的正式夹具，仅支持 Release。它只做编译、最终链接和宿主检查，不运行设备程序，不执行 APK/IPA 打包或签名。验证产物在 `<BuildRoot>/Tests/ModuleLinkModes/<模式>/` 下；源码 Git 锁校验保持开启，正式验收应使用已提交、干净的源码。普通移动 `build/runtime/configure` 支持 Debug。
 
@@ -117,7 +117,7 @@ Linux 构建产物写入 Ubuntu 真机的本地 ext4，macOS/iOS 写入 Mac 的�
 
 所有构建默认 Release。省略 Kind 时，桌面 Modular 选择 Editor，桌面 Monolithic、Android 和 iOS 选择 Game。Editor 只支持 Modular。带 `-Project` 或 `--project` 的桌面调用使用相同的默认规则。
 
-桌面引擎构建通过 Kind 选择用途，配置、构建和测试均使用对应的 `<用途>/<链接模式>/<配置>/`。普通根构建只准备引擎目标和显式启用的引擎插件。CI 若要构建所有内置项目，应枚举清单并逐项调用标准项目入口，例如在 Windows 从仓库根执行下列命令。
+桌面引擎的产品构建通过 Kind 选择用途，在对应的 `<用途>/<链接模式>/<配置>/` 准备引擎目标和显式启用的引擎插件。CI 若要构建所有内置项目，应枚举清单并逐项调用标准项目入口，例如在 Windows 从仓库根执行下列命令。
 
 ```powershell
 Get-ChildItem Projects -Directory | ForEach-Object {
@@ -287,7 +287,7 @@ Windows 示例将运行产物保存在 BuildRoot 内：
 
 ```powershell
 .\Scripts\build.ps1 benchmarks
-Push-Location Build/Windows
+Push-Location Build/Windows/Tests/Engine
 try {
     # Module 仅冒烟；正式测量改用 --benchmark_repetitions=5，并另存 JSON
     .\Bin\PanguModuleBenchmarks.exe --benchmark_dry_run --benchmark_out=module-smoke.json --benchmark_out_format=json
@@ -297,13 +297,13 @@ try {
 finally { Pop-Location }
 ```
 
-Linux/macOS 先运行 `bash Scripts/build.sh benchmarks`，再进入 `$HOME/PanguEngineBuild/Linux` 或 `$HOME/PanguEngineBuild/macOS`，执行对应的 `./Bin/PanguModuleBenchmarks`、`./Bin/PanguLogBenchmarks`、`./Bin/PanguMetaAccessBenchmarks`，参数与上例相同。
+Linux/macOS 先运行 `bash Scripts/build.sh benchmarks`，再进入 `$HOME/PanguEngineBuild/Linux/Tests/Engine` 或 `$HOME/PanguEngineBuild/macOS/Tests/Engine`，执行对应的 `./Bin/PanguModuleBenchmarks`、`./Bin/PanguLogBenchmarks`、`./Bin/PanguMetaAccessBenchmarks`，参数与上例相同。
 
 具体测量协议与结果解释见 [Module 基准](../Tests/Module/Benchmarks/README.md)、[Log 基准](../Tests/Log/README.md)、[Meta 基准](../Tests/Meta/Benchmarks/README.md)。dry run 只证明可运行，不是性能基线。
 
 ## 恢复日常配置与定向测试
 
-每种操作都会显式设置 `BUILD_TESTING`、`PANGU_BUILD_ENGINE_TESTS`、`PANGU_BUILD_BENCHMARKS`、`PANGU_BUILD_META_BENCHMARKS`。下次普通 `build` 会关闭基准，并恢复桌面测试 ON、移动测试 OFF；默认 Release 和默认链接模式也会恢复。需要保留 Debug 或另一链接模式时，每次都显式传参。
+每种操作都会显式设置 `BUILD_TESTING`、`PANGU_BUILD_ENGINE_TESTS`、`PANGU_BUILD_BENCHMARKS`、`PANGU_BUILD_META_BENCHMARKS`。普通 `build` 关闭测试与基准，配置和链接模式沿用各平台默认值。需要使用 Debug 或另一链接模式时，每次都显式传参。
 
 例如：
 
@@ -320,7 +320,7 @@ bash Scripts/build.sh build --platform ios        # 恢复 iOS 默认配置并�
 仅想重新配置而不编译时，把 `build` 换成 `configure`。若只需定向测试，可直接使用原生 Preset：
 
 ```powershell
-cmake --preset windows -DBUILD_TESTING=ON -DPANGU_BUILD_ENGINE_TESTS=ON
+cmake --preset windows-tests
 cmake --build --preset windows-precommit
 ctest --preset windows-precommit -R '^LocalBuildScripts$'
 ```

@@ -1,41 +1,96 @@
 # 构建系统集成测试
 
 本目录验证 Engine 的构建接线、源码插件与独立 Project 集成、生成代码接线和测试基础设施。
-目录名与 CTest 名称按被测职责命名；标签、fast/precommit/full 分层、超时和资源锁保持稳定。
+目录名、CTest 名称和显式专项按被测职责命名。
 
 | 目录 / 文件 | 职责 |
 | --- | --- |
-| `PluginIntegration/` | 源码插件构建接线、宿主工具引导、源码和文件链接变化引发的失效重建；集中登记相关插件与 Project 回归 |
-| `ProjectIntegration/` | Engine 生产图、正式 Project 消费图与独占源码嵌入的夹具；覆盖包发现、冷配置、版本锁定、插件、ABI、增量、锁、清理、部署及移动最终链接 |
+| `ProjectIntegration/` | 桌面启动、构建复用、部署、项目行为与 Android 打包的显式验收 |
+| `PluginIntegration/` | 源码插件构建接线、宿主工具引导、源码和文件链接变化引发的失效重建；登记 Engine 的三个插件回归 |
+| `ProjectContracts/` | 桌面 Project 构建与消费的显式专项 |
+| `Fixtures/` | 共享生产图、插件夹具和构建日志工具 |
 | `TestInfrastructure/` | 测试注册、分类、依赖与基准隔离、构建工具测试准备及 workflow 完整性 |
 | `ModuleLinkModes/` | Monolithic / Modular 配置与切换、三个桌面平台的旧运行库清理和用户文件保护、跨模式回归及独立 SharedProject 接入 |
 | `PanguMeta/` | Meta 注册、增量、失败恢复、BuildRoot 归属与 Project 切换 |
 | `LogConfig/` | 编译配置与 Assert 选项组合、第三方宏隔离及真实分配夹具验证 |
 | `EnvironmentTests.cmake` | 工具链环境变量缺失时的配置预检 |
 
-Windows 的 `ProjectIntegration.SharedEditor` 在隔离的源码夹具内分别构建内部和外部项目，验证同一编辑器激活两者、引擎和项目插件归属、单文件增量、公开头跨图失效，以及版本锁和编译环境不兼容时的拒绝路径。
+## 桌面 Project 契约
 
-Windows 的 `ProjectIntegration.SharedGame` 验证 Game 与 Editor 的插件选择、共享宿主和引擎插件的私有运行库部署、C++ 与 Shader 的增量构建，以及隐藏原构建目录后的实际像素呈现。
+从仓库根运行 `cmake -Dcase=<名称> -P Tests/BuildSystem/ProjectContracts/Run.cmake`。
+在关闭本地版本覆盖的正式 checkout 上执行，使用宿主的正式工具链与环境。
+工作目录为 `<平台 BuildRoot>/Tests/BuildSystem.<名称>/`，有阶段或模式时追加相应后缀。
+脚本重置各自的工作目录，单项构建预算使用 `PANGU_TEST_BUILD_JOBS`。
 
-`ProjectIntegration.ExternalSwitch` 先由宿主工具读取实际内置清单，为每个项目单独配置和构建 `ForEditor`，再检查共享引擎和外部产物的严格版本锁、移包运行与身份校验。`ProjectIntegration.BuildOwnership` 通过进程间屏障验证构建与部署的锁、纯清理和失败重试。`ProjectIntegration.MonolithicReuse` 核对 A→B→A 的真实 Ninja 动作和独立 Catalog。`ProjectIntegration.AndroidPackage` 比较 CLI 与 AGP 的实际原生配置、共享根、Swappy 输入和 APK 内容。
+| 名称 | 参数及运行范围 | 覆盖 |
+| --- | --- | --- |
+| EngineEmbedding | 三桌面 | 仓库外父项目嵌入完整 Engine 时拒绝并指出正式入口 |
+| Manifest | 三桌面 | 项目清单、身份、JSON 和错误输出，Ubuntu 含非法 UTF-8 文件名 |
+| EngineRevision | 三桌面 | Git 修订、子模块、覆盖、外部模板和索引只读 |
+| Layout | 三桌面 | CLI 路径规范化、`--fresh`、旧 cache、所有权与拒绝后的文件 |
+| ConsumerConfigure | 三桌面 | 冷配置、Meta、ABI、原生导入、SDK 和默认生产根 |
+| Plugins | 三桌面 | 插件选择、依赖、Catalog、Meta 能力和发布回滚 |
+| Incremental | 三桌面 | 工具失效、禁用输入与 0/10/100 插件规模 |
+| TestOwnership | `-DPANGU_OWNERSHIP_STAGE=All`（Windows/Ubuntu）；macOS 分别运行 Base、Project、Engine、Provider | 测试发现、准备和实际执行 |
+| BuildOwnership | Windows，要求图形设备和桌面会话 | 构建、部署、重配、清理、失败与取消的所有权屏障 |
+
+`ConsumerConfigure` 复用的 Modular Engine 图位于对应测试单元的 `EngineBuild/`。
+`TestOwnership` 的 macOS Engine 准备预算为 1500 秒，其余阶段为 900 秒。
+`BuildOwnership` 的最终绘制从生成的包实际运行。各平台的实测证据及旧注册去向见[迁移计划](../../docs/superpowers/plans/2026-12-05-project-integration-retirement.md)。
+
+Engine Full 调度 `PluginIntegration.BuildToolConfigure`、`PluginIntegration.DiscoveryFileLinks` 和
+`PluginIntegration.DiscoveryDirectoryLinks`。上述 Project 契约通过显式命令独立运行。
+
+## ProjectIntegration 显式验收
+
+从仓库根用 `cmake -P` 运行所需专项。
+
+### 桌面
+
+以下命令适用于 Windows、Linux 和 macOS。
+
+```sh
+cmake -P Tests/BuildSystem/ProjectIntegration/Desktop/GameEntryTests.cmake
+cmake -P Tests/BuildSystem/ProjectIntegration/Desktop/BuildReuseTests.cmake
+cmake -P Tests/BuildSystem/ProjectIntegration/Desktop/ProjectDeploymentTests.cmake
+cmake -P Tests/BuildSystem/ProjectIntegration/Desktop/ProjectBehaviorTests.cmake
+```
+
+Windows 同时验收 Modular Game 构建复用和部署时，可用联合入口跑一次共用阶段。
+
+```powershell
+cmake -P Tests/BuildSystem/ProjectIntegration/Desktop/WindowsGameAcceptance.cmake
+```
+
+桌面专项使用内置 `FixtureGameA` 与外部 `FixtureGameB` 验证 Game 入口、Editor 激活、构建复用和可搬移部署，并用共享 `ProjectBehavior` 夹具验证插件协作与 ECS。图形用例需要可用的桌面会话。Linux 使用 Wayland，macOS 无 Metal 设备时走降级检查。[桌面验收说明](ProjectIntegration/Desktop/README.md)
+
+### Android 打包
+
+在已配置 Android SDK、NDK、JDK、Ninja、Python 和 LLVM 的 Windows 宿主运行。
+
+```powershell
+cmake -P Tests/BuildSystem/ProjectIntegration/Android/AndroidPackageTests.cmake
+```
+
+专项验证 CLI 与 AGP 原生产物复用、Swappy 和 APK 内容。[Android 打包说明](ProjectIntegration/Android/README.md)
+
+各入口在对应平台 BuildRoot 的 `Tests/ProjectIntegration/<专项名>/` 下准备自己的夹具和产物。旧 `ProjectIntegration.*` CTest 注册已于 2026-12-05 退役，这六个入口由脚本独立运行。[迁移验收记录](../../docs/superpowers/plans/2026-12-08-project-integration-explicit-entrypoints.md#执行与验收记录)
 
 ## 路径迁移
 
-2026-11-14 将 `Tests/CMake/` 迁移为 `Tests/BuildSystem/`，并同步三个子目录：
+以下表格记录 2026-11-14 从 `Tests/CMake/` 迁往 `Tests/BuildSystem/` 时使用的名称。现行入口见上文。
 
-| 原子目录 | 现子目录 |
+| 原子目录 | 当时的目标子目录 |
 | --- | --- |
 | `SourcePlugins/` | `PluginIntegration/` |
 | `SourcePluginProject/` | `ProjectIntegration/` |
 | `Testing/` | `TestInfrastructure/` |
 
-历史设计与验收中的命令保留当时路径，今天执行时使用上表的新路径。当前构建入口、脚本与
-规范中的路径已同步。该提交只迁移目录，保留了当时的 CTest 名称；后续按用户要求进一步调整
-文件名及相关 CTest 名称，现行映射如下。历史设计和验收保留当时名称。
+历史设计和验收保留当时的路径及 CTest 名称。下表记录后续命名变化。迁移后的现行入口见上文。
 
 ## 文件与 CTest 名称迁移
 
-| 目录 | 原文件名 | 现文件名 |
+| 目录 | 原文件名 | 当时的目标文件名 |
 | --- | --- | --- |
 | PluginIntegration | `BuildToolInvalidationTests.cmake` | `PluginDiscoveryInvalidationTests.cmake` |
 | ProjectIntegration | `RunIntegration.cmake` | `ProjectIntegrationTests.cmake` |
@@ -44,7 +99,7 @@ Windows 的 `ProjectIntegration.SharedGame` 验证 Game 与 Editor 的插件选�
 | ProjectIntegration | `StaticCatalogIntegrationTests.cmake` | `HostModuleConsumptionTests.cmake` |
 | TestInfrastructure | `ScriptClassificationTests.cmake` | `TestClassificationTests.cmake` |
 
-| 原 CTest 名称 | 现 CTest 名称 |
+| 原 CTest 名称 | 当时的目标 CTest 名称 |
 | --- | --- |
 | `SourcePluginBuildTool` | `PluginIntegration.BuildToolConfigure` |
 | `SourcePluginBuildToolInvalidation` | `ProjectIntegration.IncrementalBuild`（普通文件失效与恢复） |
@@ -73,39 +128,38 @@ Windows 的 `ProjectIntegration.SharedGame` 验证 Game 与 Editor 的插件选�
 | `ProjectIntegration.StaticCatalog`（第一轮命名） | `ProjectIntegration.HostModuleConsumption` |
 | `TestInfrastructure.ScriptClassification`（第一轮命名） | `TestInfrastructure.TestClassification` |
 
-按前缀筛选可使用 `ctest --preset windows-full -R '^(PluginIntegration|ProjectIntegration|TestInfrastructure)[.]'`；
+按前缀筛选可使用 `ctest --preset windows-full -R '^(PluginIntegration|TestInfrastructure)[.]'`；
 精确筛选时用 `[.]` 表达名称中的点，例如 `-R '^TestInfrastructure[.]TestClassification$'`。
-先按下文准备对应测试构建。名称派生的测试工作目录随新名变化，仍位于同一宿主 BuildRoot 的 Tests/Work 内。
+先按下文准备对应测试构建。名称派生的工作目录位于同一宿主平台构建根的 `Tests/<用例名>`。
 
 ## 执行与产物
 
-`ProjectIntegration/FixtureEnginePlugins/Physics` 与 `MyGame/Plugins` 下各插件拥有各自的 `Public/`
-接口、身份和 Query 声明；插件实现及自身测试不读取 `MyGame/Source`。`FixtureEnginePhysicsHeaders`、
+`Fixtures/FixtureEnginePlugins/Physics` 与 `Fixtures/ProjectBehavior/Plugins` 下各插件拥有各自的 `Public/`
+接口、身份和 Query 声明。插件实现及自身测试不读取 `ProjectBehavior/Source`。`FixtureEnginePhysicsHeaders`、
 `MyGameGameplayHeaders`、`MyGameEditorExtrasHeaders`、`MyGameSharedProbeHeaders` 只传递公开头文件及 Runtime 使用要求，
 Modular 宿主读取身份和 Service 类型不会因此直接链接业务库。Query 导出声明由实际 Module 目标提供。
 `Pangu::` 别名仅由 `Source/Runtime/` 定义；测试和 Project 自身使用普通目标名。模拟 Engine 的 Physics
 Module 使用 `FixtureEnginePhysics`，MyGame 的 Module 使用 `MyGameGameplay`、`MyGameEditorExtras`、
 `MyGameSharedProbe`，对应头文件辅助目标按同一来源命名。
-`MyGame/Source` 只保留宿主、运行断言和候选装配。
+`ProjectBehavior/Source` 保存宿主、运行断言、候选装配和清单所声明的游戏模块。
 
 Physics 夹具的 Plugin ID 为 `fixture.physics`，与实际库目标 `FixtureEnginePhysics` 分别表示插件身份和构建身份。
 Engine/Project 来源由发现根决定，测试归属仍为 `owner.engine`；启用列表、访问记录和插件标签使用同一 ID。
 Physics 自身测试目标为 `FixtureEnginePhysicsPluginTests`，对应 CTest 名称前缀与构建、发现及归属筛选一致。
 
-`ProjectIntegration.PluginTestOwnership` 的 Provider 场景还使用
-`PluginIntegration/Fixtures/PhysicsConsumer` 构造不含 MyGame 的独立顶层工程，构建并运行 Physics
-自身测试，保护 Engine 插件的接口边界；插件测试显式部署自己的运行依赖。
-插件自身测试使用独立运行目录，避免共享 DLL 部署生产者使普通宿主隐式构建无关业务库；
-Provider 场景同时检查开启 Engine 测试时单独构建 MyGameProbe 不会构建 Physics。
-Base、EmbeddedEngine 及手动 All 每次使用新的夹具运行目录，防止覆盖复制遗留已删除或迁移的头文件。
+`TestOwnership` 在自己的夹具副本中安装独立注册探针，分别核对消费图的项目测试及生产图的 Engine 插件测试。Provider 场景使用
+`PluginIntegration/Fixtures/PhysicsConsumer` 独立消费 Physics，检查从冷图单独构建并运行该工具时的产物边界。
+项目行为验收位于 [项目集成桌面专项](ProjectIntegration/Desktop/README.md)。
 
-`ProjectIntegration.FindPackage` 遵循 ProjectIntegration 的 full 分层。临时 CMake 工程以 `LANGUAGES NONE` 验证发现、重复查找无副作用、QUIET/REQUIRED 失败语义及相对 BuildRoot 拒绝，另用 CXX-only 场景验证初始化时缺少 C 的诊断。MyGame、ModuleLinkModes、LogConfig 和 PanguMeta 夹具覆盖真实初始化、链接与宿主运行。完整 Engine 消费者在顶层 `project()` 启用 C 与 CXX，使用 `find_package(PanguEngine REQUIRED MODULE)` 后调用 `pangu_initialize()`。单模块隔离夹具保留直接消费模块的边界。
+`EngineEmbedding` 从仓库外的父工程验证完整源码嵌入的拒绝诊断。正式清单消费入口为
+`cmake/ProjectConsumer` 和 `Templates/PanguProject`，单模块隔离测试继续接入所需模块源码。
 
-Shared 模块的独立配置入口为 `Tests/Module/Fixtures/SharedProject/`，Engine 内部目标仍定义在 `Tests/Module/Fixtures/Shared/`。`ModuleSharedProject` 验证独立配置、原生模块测试构建和运行；入口与内部目标分目录，避免同一源码目录被顶层和 Engine 子图重复加入而形成目录属性遍历环。
+`ModuleSharedProject` 在独立的 Engine Modular 图中构建并运行原生模块库测试。Shared 目标定义位于
+`Tests/Module/Fixtures/Shared/`。
 
 由 [Tests/CMakeLists.txt](../CMakeLists.txt) 接入根 CTest。使用相应宿主的根 Preset，先完成所选测试集合的构建，再执行 CTest；具体规则见 [Tests 维护规范](../README.md)。
 
-根 CTest 注册的工作目录及本目录测试的生成夹具使用各宿主 `<BuildRoot>/Tests/Work/`。
+桌面根 CTest 图位于 `<平台构建根>/Tests/Engine`，用例工作目录及生成夹具位于 `<平台构建根>/Tests/<用例名>`。
 显式移动最终链接入口保留构建脚本定义的 `<BuildRoot>/Tests/ModuleLinkModes/<模式>/` 隔离目录；
 两者均不在本目录修改共享源码。
 Project / Full 的 Git 锁校验保持原策略；正式验收记录固定源码版本、override 状态和实际执行范围。
@@ -114,5 +168,5 @@ Project、ModuleLinkModes、LogConfig 和 TestInfrastructure 的共享命令辅�
 
 已有嵌套夹具的 CMake Cache 若记录原源码目录，迁移后需重新生成该夹具缓存；只处理受影响的
 隔离测试构建目录，不复用旧源码路径的 Cache，也不清空整个宿主 BuildRoot。
-Android/iOS 的 `ProjectIntegration/CrossCompileTests.cmake` 验证真实 Runtime / 业务 Module 的最终链接，
+Android/iOS 的 `Tests/Toolchain/MobileLink/CrossCompileTests.cmake` 验证真实 Runtime / 业务 Module 的最终链接，
 不表示设备执行、打包或签名。

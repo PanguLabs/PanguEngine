@@ -139,8 +139,8 @@ cmake -E sha256sum "$applyWork/$source"
 使用目标平台的正式 preset 配置并构建受影响的目标。以下命令覆盖示例中的 Windows 编译和链接检查。
 
 ```powershell
-cmake --preset windows -DBUILD_TESTING=ON -DPANGU_BUILD_ENGINE_TESTS=ON -DPANGU_BUILD_FORGE_LINK_CHECK=ON
-cmake --build --preset windows --target PanguForgeLinkCheck
+cmake --preset windows-tests -DPANGU_BUILD_FORGE_LINK_CHECK=ON
+cmake --build --preset windows-full --target PanguForgeLinkCheck
 git -C "$forge/Repo" status --short
 ```
 

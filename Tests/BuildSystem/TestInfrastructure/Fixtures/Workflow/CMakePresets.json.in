@@ -2,9 +2,9 @@
   "version": 9,
   "include": ["@PANGU_ENGINE_ROOT@/cmake/Platform/@platformDirectory@/CMakePresets.json"],
   "configurePresets": [{
-    "name": "fixture", "inherits": "@platform@", "binaryDir": "@binary@",
+    "name": "fixture", "inherits": "@platform@-tests", "binaryDir": "@binary@",
     @fixtureToolchain@
-    "cacheVariables": {"PANGU_ENGINE_ROOT": "@PANGU_ENGINE_ROOT@"}
+    "cacheVariables": {"PANGU_ENGINE_ROOT": "@PANGU_ENGINE_ROOT@", "PANGU_BUILD_ENGINE_TESTS": null}
   }],
   "buildPresets": [
     {"name": "fixture-fast", "inherits": "@platform@-fast", "configurePreset": "fixture"},

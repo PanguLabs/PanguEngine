@@ -80,9 +80,6 @@ set(platform "${CMAKE_SYSTEM_NAME}")
 if(platform STREQUAL "Darwin")
     set(platform macOS)
 endif()
-if(embeddedProjectRoot)
-    target_compile_definitions("${projectHostTarget}" PRIVATE PG_EMBEDDED_PROJECT_ROOT="${embeddedProjectRoot}")
-endif()
 target_compile_definitions(
     "${projectHostTarget}"
     PRIVATE

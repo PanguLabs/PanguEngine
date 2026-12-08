@@ -1,6 +1,5 @@
 import com.android.build.api.artifact.SingleArtifact
 import javax.inject.Inject
-import java.security.MessageDigest
 
 plugins {
     id("com.android.application") version "9.4.1"
@@ -68,6 +67,26 @@ val selectedProject = providers.gradleProperty("panguProject").orNull?.let {
     require(directory.resolve("Project.toml").isFile) { "Missing Project.toml in $directory" }
     directory
 }
+val projectName = selectedProject?.let { directory ->
+    val manifest = directory.resolve("Project.toml")
+    val name = providers.exec {
+        commandLine(
+            "python", "-c",
+            "import pathlib, sys, tomllib; " +
+                "print(tomllib.loads(pathlib.Path(sys.argv[1]).read_text(encoding='utf-8'))['project']['name'])",
+            manifest.absolutePath,
+        )
+    }.standardOutput.asText.get().trim()
+    require(name.matches(Regex("[A-Za-z0-9_-]+"))) { "Invalid project.name in $manifest" }
+    name
+}
+val projectApplicationId = projectName?.let { name ->
+    val segment = name.lowercase().replace('-', '_')
+    "org.panguengine.${if (segment.first().isLetter()) segment else "p_$segment"}"
+}
+val apkProjectName = projectName?.let { name ->
+    name.split('-', '_').joinToString("") { it.replaceFirstChar(Char::uppercaseChar) }.ifEmpty { name }
+}
 val indexedMesh = providers.gradleProperty("panguIndexedMesh").orElse("false").get().toBooleanStrict()
 val meshTransform = providers.gradleProperty("panguMeshTransform").orElse("false").get().toBooleanStrict()
 require(!(meshTransform && indexedMesh)) { "Choose one indexed mesh fixture" }
@@ -100,12 +119,7 @@ android {
     }
 
     defaultConfig {
-        // 开发包按项目检出路径区分安装身份，换目录后会并列安装。
-        applicationId = selectedProject?.let {
-            val identifier = MessageDigest.getInstance("SHA-256").digest(it.path.toByteArray())
-                .take(8).joinToString("") { byte -> "%02x".format(byte) }
-            "com.pangulabs.game.p$identifier"
-        } ?: namespace
+        applicationId = projectApplicationId ?: namespace
         manifestPlaceholders["gameLabel"] = selectedProject?.name ?: "Pangu NativeActivity Check"
         manifestPlaceholders["nativeEntry"] = if (selectedProject == null) "PanguNativeActivityCheck" else "PanguPackagedGame"
         minSdk = 29
@@ -141,7 +155,7 @@ android {
     productFlavors {
         create("agdk") {
             dimension = "swappy"
-            applicationIdSuffix = ".agdk"
+            if (selectedProject == null) applicationIdSuffix = ".agdk"
         }
     }
 
@@ -156,6 +170,12 @@ android {
 }
 
 androidComponents.onVariants { variant ->
+    if (apkProjectName != null) {
+        val buildType = checkNotNull(variant.buildType).replaceFirstChar(Char::uppercaseChar)
+        variant.outputs.forEach { output ->
+            output.outputFileName.set("$apkProjectName-$panguLinkMode-$buildType.apk")
+        }
+    }
     val nativeShaderRoot = gradleBuildRoot.dir("NativeShaders/${variant.name}")
     checkNotNull(variant.externalNativeBuild).arguments.add(
         "-D${if (selectedProject == null) "PANGU_NATIVE_ACTIVITY_SHADER_OUTPUT_ROOT" else "PANGU_ANDROID_ASSET_ROOT"}:PATH=${nativeShaderRoot.asFile.invariantSeparatorsPath}",

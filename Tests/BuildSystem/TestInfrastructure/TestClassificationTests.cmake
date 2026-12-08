@@ -1,10 +1,20 @@
 cmake_minimum_required(VERSION 4.0)
 include("${CMAKE_CURRENT_LIST_DIR}/TestInfrastructureHelpers.cmake")
 
-# Engine 验证树决定归属范围；顶层 BuildRoot 仍决定工作目录与产物位置。
+# Engine 验证图与 Engine BuildRoot 分别决定用例范围和产物位置。
 # 不按已有 owner 标签过滤，否则漏标的 Engine 回归会被静默忽略。
 if(NOT DEFINED PANGU_TEST_ENGINE_BINARY_DIR OR NOT IS_DIRECTORY "${PANGU_TEST_ENGINE_BINARY_DIR}")
     message(FATAL_ERROR "Engine classification requires PANGU_TEST_ENGINE_BINARY_DIR")
+endif()
+if(NOT IS_DIRECTORY "${PANGU_TEST_ENGINE_BUILD_ROOT}")
+    message(FATAL_ERROR "Engine classification requires PANGU_TEST_ENGINE_BUILD_ROOT")
+endif()
+set(graph "${PANGU_TEST_ENGINE_BUILD_ROOT}")
+set(testRoot "${graph}/Tests")
+if(graph MATCHES "^(.+)/(Editor|Game)/(Modular|Monolithic)/[^/]+$")
+    set(testRoot "${CMAKE_MATCH_1}/Tests")
+elseif(graph MATCHES "^(.+/Tests)/[^/]+$")
+    set(testRoot "${CMAKE_MATCH_1}")
 endif()
 _pangu_list_fixture_tests(BINARY "${PANGU_TEST_ENGINE_BINARY_DIR}" OUTPUT tests)
 string(JSON count LENGTH "${tests}" tests)
@@ -13,7 +23,7 @@ if(count EQUAL 0)
 endif()
 math(EXPR last "${count} - 1")
 set(seen)
-set(mutableRoots)
+set(workDirectories)
 foreach(index RANGE 0 ${last})
     string(
         JSON name
@@ -22,6 +32,9 @@ foreach(index RANGE 0 ${last})
         ${index}
         name
     )
+    if(name MATCHES "^ProjectIntegration[.]")
+        message(FATAL_ERROR "Retired ProjectIntegration test registered in Engine Full: ${name}")
+    endif()
     string(
         JSON properties
         GET "${tests}"
@@ -105,7 +118,7 @@ foreach(index RANGE 0 ${last})
     if(
         name
             MATCHES
-            "^(PluginIntegration|ProjectIntegration)[.]"
+            "^PluginIntegration[.]"
         AND (
             "run.fast"
                 IN_LIST
@@ -117,14 +130,15 @@ foreach(index RANGE 0 ${last})
     )
         message(FATAL_ERROR "${name} must remain full")
     endif()
-    string(
-        FIND "${work}/"
-        "${PANGU_TEST_BUILD_ROOT}/Tests/Work/"
-        inWorkRoot
-    )
-    if(NOT inWorkRoot EQUAL 0)
-        message(FATAL_ERROR "${name} has no isolated Tests/Work working directory: ${work}")
+    string(REGEX REPLACE "[^A-Za-z0-9_.-]" "_" unit "${name}")
+    if(NOT work STREQUAL "${testRoot}/${unit}" OR work IN_LIST workDirectories OR NOT IS_DIRECTORY "${work}")
+        message(FATAL_ERROR "${name}: expected an isolated working directory at ${testRoot}/${unit}, got ${work}")
     endif()
+    file(READ "${work}.owner" owner)
+    if(NOT owner STREQUAL name)
+        message(FATAL_ERROR "${name}: incorrect test directory owner at ${work}")
+    endif()
+    list(APPEND workDirectories "${work}")
     string(
         JSON command
         GET "${tests}"
@@ -138,37 +152,22 @@ foreach(index RANGE 0 ${last})
     foreach(argument RANGE 0 ${lastArgument})
         string(JSON value GET "${command}" ${argument})
         list(APPEND arguments "${value}")
-        if(value MATCHES "^-DPANGU_TEST_ROOT=(.*)$")
-            set(root "${CMAKE_MATCH_1}")
-            set(expectedRoot "${PANGU_TEST_BUILD_ROOT}/Tests/Work")
-            if(
-                CMAKE_HOST_WIN32
-                AND name
-                    MATCHES
-                    "^((PluginIntegration|ProjectIntegration)[.]|Renderer[.]ProjectShaders$)"
-            )
-                set(expectedRoot "${PANGU_ENGINE_ROOT}/Build/Windows/T")
-                file(REAL_PATH "${PANGU_TEST_BUILD_ROOT}" graph)
-                file(READ "${root}.owner" owner)
-                if(NOT owner STREQUAL "${graph}\n${name}")
-                    message(FATAL_ERROR "${name}: incorrect nested test owner at ${root}")
-                endif()
+        if(value MATCHES "^-D(PANGU_TEST_ROOT|testRoot)(:[A-Za-z]+)?=(.*)$")
+            set(root "${CMAKE_MATCH_3}")
+            cmake_path(IS_PREFIX work "${root}" NORMALIZE inWork)
+            if(NOT inWork)
+                message(FATAL_ERROR "${name}: mutable fixture root must be within ${work}, got ${root}")
             endif()
-            string(
-                FIND "${root}/"
-                "${expectedRoot}/"
-                inWorkRoot
-            )
-            if(NOT inWorkRoot EQUAL 0 OR root IN_LIST mutableRoots)
-                message(FATAL_ERROR "${name}: parallel scripts must not share mutable fixture roots: ${root}")
+        elseif(value MATCHES "^--gtest_filter=")
+            if(NOT "GTEST_OUTPUT=xml:${work}/result.xml" IN_LIST environment)
+                message(FATAL_ERROR "${name}: GoogleTest XML must be written to ${work}/result.xml")
             endif()
-            list(APPEND mutableRoots "${root}")
         endif()
     endforeach()
     if(
         name
             MATCHES
-            "^(PluginIntegration[.]|ProjectIntegration[.]|BuildTools[.]|TestInfrastructure[.])"
+            "^(PluginIntegration|BuildTools|TestInfrastructure)[.]"
         AND NOT processors
             EQUAL
             PANGU_TEST_BUILD_JOBS
@@ -181,7 +180,7 @@ foreach(index RANGE 0 ${last})
     if(
         name
             MATCHES
-            "^(PluginIntegration[.]|ProjectIntegration[.]|BuildTools[.]|TestInfrastructure[.])"
+            "^(PluginIntegration|BuildTools|TestInfrastructure)[.]"
         AND NOT "CMAKE_BUILD_PARALLEL_LEVEL=${PANGU_TEST_BUILD_JOBS}"
             IN_LIST
             arguments
@@ -224,14 +223,6 @@ foreach(
         PluginIntegration.BuildToolConfigure
         PluginIntegration.DiscoveryFileLinks
         PluginIntegration.DiscoveryDirectoryLinks
-        ProjectIntegration.EngineRevision
-        ProjectIntegration.Base
-        ProjectIntegration.EmbeddedEngine
-        ProjectIntegration.PluginEnable
-        ProjectIntegration.HostModuleConsumption
-        ProjectIntegration.EcsWorld
-        ProjectIntegration.SharedDeploy
-        ProjectIntegration.IncrementalBuild
         TestInfrastructure.Registration
         TestInfrastructure.DependencyIsolation
         TestInfrastructure.BuildToolsTestIntegration
@@ -243,13 +234,6 @@ foreach(
         message(FATAL_ERROR "Missing original regression or explicit capability scenario: ${required}")
     endif()
 endforeach()
-if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
-    foreach(stage IN ITEMS Project Engine Provider)
-        if(NOT "ProjectIntegration.PluginTestOwnership.${stage}" IN_LIST seen)
-            message(FATAL_ERROR "Missing independent cold ownership scenario: ${stage}")
-        endif()
-    endforeach()
-endif()
 
 # 首轮生成错误输入并失败，同一工作根重跑必须重建输入，不能依赖上次残留。
 set(retryRoot "${PANGU_TEST_ROOT}/retry")

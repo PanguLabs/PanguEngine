@@ -47,7 +47,7 @@ protected:
     GenerationRequest Request;
     void SetUp() override
     {
-        Root = std::filesystem::current_path() / "a";
+        Root = std::filesystem::current_path() / "AttrFixture";
         std::filesystem::create_directories(Root);
         Request.Owner = SourceOwner::kEngine;
         Request.Target = "Sample";

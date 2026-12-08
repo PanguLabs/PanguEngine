@@ -1,0 +1,7 @@
+[project]
+name='ProjectBehavior'
+[modules]
+game='FixtureGame'
+[plugins]
+game=[{id='fixture.physics', modules=['FixtureEnginePhysics']}, {id='mygame.gameplay', modules=[]}, {id='mygame.editor-extras', modules=[]}, {id='mygame.assets-only', modules=[]}]
+editor=[{id='fixture.physics', modules=['FixtureEnginePhysics']}, {id='mygame.gameplay', modules=[]}, {id='mygame.editor-extras', modules=[]}, {id='mygame.assets-only', modules=[]}]

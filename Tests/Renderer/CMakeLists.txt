@@ -157,7 +157,7 @@ if(APPLE AND NOT IOS)
             COMMAND
                 "${CMAKE_COMMAND}"
                 "-DPANGU_ENGINE_SOURCE_DIR:PATH=${PROJECT_SOURCE_DIR}"
-                "-DPANGU_TEST_ROOT:PATH=${CMAKE_BINARY_DIR}/Tests/Work/Renderer.${linkFixture}Link"
+                "-DPANGU_TEST_ROOT:PATH=${PANGU_TEST_ARTIFACT_ROOT}/Renderer.${linkFixture}Link"
                 "-DlinkFixture:STRING=${linkFixture}"
                 "-DPANGU_TEST_BUILD_JOBS:STRING=${PANGU_TEST_BUILD_JOBS}"
                 "-DPANGU_RENDERER_TEST_BUILD_TYPE:STRING=${CMAKE_BUILD_TYPE}"
@@ -217,14 +217,14 @@ if(WIN32 OR LINUX OR (APPLE AND NOT IOS))
             # 独立宿主图的冷构建及多个 Vulkan 像素用例沿用既有验收预算。
             set(projectShaderTimeout 1800)
         endif()
-        _pangu_prepare_source_test_root(shaderTestRoot "${PROJECT_SOURCE_DIR}" Renderer.ProjectShaders)
+        _pangu_prepare_test_directory(shaderTestRoot "${PANGU_TEST_ARTIFACT_ROOT}" Renderer.ProjectShaders)
         pangu_register_test(
             NAME Renderer.ProjectShaders
             COMMAND
                 "${CMAKE_COMMAND}"
                 "-DPANGU_ENGINE_SOURCE_DIR=${PROJECT_SOURCE_DIR}"
                 "-DPANGU_TEST_ROOT=${shaderTestRoot}"
-                "-DPANGU_META_HOST_BUILD_ROOT=${CMAKE_BINARY_DIR}/Tests"
+                "-DPANGU_META_HOST_BUILD_ROOT=${PANGU_TEST_ARTIFACT_ROOT}"
                 "-DPANGU_ENGINE_ALLOW_LOCAL_OVERRIDE=${PANGU_ENGINE_ALLOW_LOCAL_OVERRIDE}"
                 -P
                 "${CMAKE_CURRENT_SOURCE_DIR}/Acceptance/ProjectShaders.cmake"
@@ -253,7 +253,7 @@ if(WIN32 OR LINUX OR (APPLE AND NOT IOS))
             COMMAND
                 "${CMAKE_COMMAND}"
                 "-DengineSource=${PROJECT_SOURCE_DIR}"
-                "-DtestRoot=${CMAKE_BINARY_DIR}/Tests/Work/Renderer.MeshTransformShaders"
+                "-DtestRoot=${PANGU_TEST_ARTIFACT_ROOT}/Renderer.MeshTransformShaders"
                 "-Dcompiler=${CMAKE_C_COMPILER}"
                 -P
                 "${CMAKE_CURRENT_SOURCE_DIR}/Acceptance/CheckMeshTransformShaders.cmake"
@@ -276,7 +276,7 @@ if(WIN32 OR LINUX OR (APPLE AND NOT IOS))
             COMMAND
                 "${CMAKE_COMMAND}"
                 "-DPANGU_ENGINE_SOURCE_DIR:PATH=${PROJECT_SOURCE_DIR}"
-                "-DPANGU_TEST_ROOT:PATH=${CMAKE_BINARY_DIR}/Tests/Work/Renderer.Desktop${fixture}"
+                "-DPANGU_TEST_ROOT:PATH=${PANGU_TEST_ARTIFACT_ROOT}/Renderer.Desktop${fixture}"
                 "-DPANGU_TEST_BUILD_JOBS:STRING=${PANGU_TEST_BUILD_JOBS}"
                 "-DPANGU_RENDERER_TEST_TARGET:STRING=${projectTarget}"
                 "-DPANGU_RENDERER_TEST_BUILD_TYPE:STRING=${CMAKE_BUILD_TYPE}"
@@ -323,7 +323,7 @@ if(WIN32 OR LINUX OR (APPLE AND NOT IOS))
         COMMAND
             "${CMAKE_COMMAND}"
             "-DPANGU_ENGINE_SOURCE_DIR:PATH=${PROJECT_SOURCE_DIR}"
-            "-DPANGU_TEST_ROOT:PATH=${CMAKE_BINARY_DIR}/Tests/Work/Renderer.Headless"
+            "-DPANGU_TEST_ROOT:PATH=${PANGU_TEST_ARTIFACT_ROOT}/Renderer.Headless"
             "-DPANGU_TEST_BUILD_JOBS:STRING=${PANGU_TEST_BUILD_JOBS}"
             "-DPANGU_ENGINE_ALLOW_LOCAL_OVERRIDE:BOOL=${PANGU_ENGINE_ALLOW_LOCAL_OVERRIDE}"
             "-DPANGU_LINK_MODE:STRING=${PANGU_LINK_MODE}"

@@ -30,7 +30,7 @@ set_target_properties(
     FlecsCompileProbe
     PROPERTIES
         ARCHIVE_OUTPUT_DIRECTORY
-            "${CMAKE_BINARY_DIR}/Tests/Toolchain"
+            "${PANGU_TEST_ARTIFACT_ROOT}/Toolchain"
         RUNTIME_OUTPUT_DIRECTORY
-            "${CMAKE_BINARY_DIR}/Tests/Toolchain"
+            "${PANGU_TEST_ARTIFACT_ROOT}/Toolchain"
 )

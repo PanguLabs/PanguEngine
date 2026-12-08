@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 4.0)
 
 if(PG_CLI_USAGE)
+    include("${CMAKE_CURRENT_LIST_DIR}/../../../cmake/Testing/TestWorkDirectory.cmake")
+    _pangu_begin_test_run("${PG_BINARY}")
     # 退役命令不保留别名，避免旧术语继续进入实际构建调用。
     foreach(args IN ITEMS "" "--unknown" "--check-sdk" "generate;--request;request.json")
         execute_process(
@@ -15,7 +17,6 @@ if(PG_CLI_USAGE)
         endif()
     endforeach()
     set(request "${PG_BINARY}/request.json")
-    file(MAKE_DIRECTORY "${PG_BINARY}")
     file(WRITE "${request}" "{ malformed")
     execute_process(
         COMMAND

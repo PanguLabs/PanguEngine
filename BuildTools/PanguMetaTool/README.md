@@ -25,9 +25,9 @@ Windows 工具使用 MSVC STL；Linux 工具使用 libstdc++；macOS 使用 libc
 ```sh
 cmake -S BuildTools/PanguMetaTool -B <host-build-root>/BuildTools/PanguMetaTool -G Ninja -DBUILD_TESTING=OFF
 cmake --build <host-build-root>/BuildTools/PanguMetaTool --target PanguMetaTool
-cmake -S BuildTools/PanguMetaTool -B <host-build-root>/Tests/BuildTools/PanguMetaTool -G Ninja -DBUILD_TESTING=ON
-cmake --build <host-build-root>/Tests/BuildTools/PanguMetaTool
-ctest --test-dir <host-build-root>/Tests/BuildTools/PanguMetaTool --no-tests=error --output-on-failure
+cmake -S BuildTools/PanguMetaTool -B <host-build-root>/Tests/PanguMetaTool -G Ninja -DBUILD_TESTING=ON
+cmake --build <host-build-root>/Tests/PanguMetaTool
+ctest --test-dir <host-build-root>/Tests/PanguMetaTool --no-tests=error --output-on-failure
 ```
 
 仅支持原生单配置 Ninja；宿主工具不继承 Engine/移动 Toolchain。父图生成的 `PanguMetaToolBuildInputs.cmake` 仅为原生依赖清单，包含资源目录、所选 LLVM 根和实际输入，不是需要手工准备的 SDK 配置。宿主入口保留源码/编译器/LLVM_ROOT 身份检查；不同身份应使用新缓存，旧准备层自动迁移已退役。

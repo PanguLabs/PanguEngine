@@ -5,7 +5,7 @@ function(_pangu_finalize_build_tools_tests tool)
     string(TOUPPER "${toolKey}" toolKey)
     get_property(source GLOBAL PROPERTY "PANGU_BUILD_TOOLS_${toolKey}_SOURCE")
     get_property(args GLOBAL PROPERTY "PANGU_BUILD_TOOLS_${toolKey}_ARGS")
-    set(binary "${CMAKE_BINARY_DIR}/Tests/BuildTools/${tool}")
+    set(binary "${PANGU_TEST_ARTIFACT_ROOT}/${tool}")
     if(CMAKE_HOST_WIN32)
         set(suffix .exe)
     else()
@@ -151,8 +151,9 @@ function(pangu_add_build_tools_tests)
         endif()
         pangu_test_build_dependencies(TIER "${level}" TARGETS "${tool}Tests${preparation}")
     endforeach()
+    set(testName "BuildTools.${tool}.${arg_GROUP}")
     pangu_register_test(
-        NAME "BuildTools.${tool}.${arg_GROUP}"
+        NAME "${testName}"
         COMMAND
             "${CMAKE_COMMAND}"
             -E
@@ -160,9 +161,9 @@ function(pangu_add_build_tools_tests)
             "CMAKE_BUILD_PARALLEL_LEVEL=${PANGU_TEST_BUILD_JOBS}"
             "PANGU_TEST_BUILD_JOBS=${PANGU_TEST_BUILD_JOBS}"
             "${CMAKE_COMMAND}"
-            "-DPANGU_BUILD_TOOLS_TEST_BINARY_DIR=${CMAKE_BINARY_DIR}/Tests/BuildTools/${tool}"
+            "-DPANGU_BUILD_TOOLS_TEST_BINARY_DIR=${PANGU_TEST_ARTIFACT_ROOT}/${tool}"
             "-DPANGU_BUILD_TOOLS_TEST_REGEX=${arg_TEST_REGEX}"
-            "-DPANGU_BUILD_TOOLS_TEST_RESULT_DIR=${CMAKE_BINARY_DIR}/Tests/Results/BuildTools.${tool}.${arg_GROUP}"
+            "-DPANGU_BUILD_TOOLS_TEST_RESULT_DIR=${PANGU_TEST_ARTIFACT_ROOT}/${testName}"
             "-DPANGU_BUILD_TOOLS_TEST_JOBS=${PANGU_TEST_BUILD_JOBS}"
             -P
             "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/Testing/RunBuildToolsTests.cmake"
@@ -176,7 +177,7 @@ function(pangu_add_build_tools_tests)
     )
     # 同一工具的组共用 PRE_TEST 发现与 CTest 临时日志；不同工具仍可并行。
     set_tests_properties(
-        "BuildTools.${tool}.${arg_GROUP}"
+        "${testName}"
         PROPERTIES
             RESOURCE_LOCK
                 "PanguBuildToolsCTest.${tool}"

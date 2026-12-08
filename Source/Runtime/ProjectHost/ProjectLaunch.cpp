@@ -112,9 +112,7 @@ bool FindDevelopmentManifest(const fs::path& manifest, fs::path& path, std::stri
         std::cerr << "Invalid project: " << Utf8(manifest) << '\n';
         return false;
     }
-#ifdef PG_EMBEDDED_PROJECT_ROOT
-    const auto projectBuildRoot = NativePath(PG_EMBEDDED_PROJECT_ROOT) / NativePath(*name);
-#elif defined(_WIN32) || defined(__ANDROID__)
+#if defined(_WIN32) || defined(__ANDROID__)
     const auto projectBuildRoot = manifest.parent_path() / "Build" / PG_PROJECT_PLATFORM;
 #else
     const auto* home = std::getenv("HOME");

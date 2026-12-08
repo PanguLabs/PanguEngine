@@ -1,4 +1,5 @@
 include("${CMAKE_CURRENT_LIST_DIR}/Helpers.cmake")
+_pangu_prepare_link_mode_fixture()
 if(CMAKE_HOST_WIN32)
     set(CMAKE_EXECUTABLE_SUFFIX .exe)
 endif()
@@ -39,8 +40,9 @@ foreach(mode IN ITEMS Monolithic Modular)
     else()
         set(wrong SHARED)
     endif()
+    # 同一 Project 重新配置时仍应拒绝不兼容的模块类型。
     _pangu_configure_link_mode_fixture(
-        "Wrong${mode}"
+        "Parent${mode}"
         FAIL
         "does not match PANGU_LINK_MODE"
         "-DPANGU_LINK_MODE=${mode}"
@@ -49,21 +51,21 @@ foreach(mode IN ITEMS Monolithic Modular)
     )
 endforeach()
 _pangu_configure_link_mode_fixture(
-    Lowercase
+    InvalidMode
     FAIL
     "Invalid PANGU_LINK_MODE"
     -DPANGU_LINK_MODE=modular
     -DEXPECT_MODE=Modular
 )
 _pangu_configure_link_mode_fixture(
-    Empty
+    InvalidMode
     FAIL
     "Invalid PANGU_LINK_MODE"
     -DPANGU_LINK_MODE:STRING=
     -DEXPECT_MODE=Modular
 )
 _pangu_configure_link_mode_fixture(
-    MidGraph
+    InvalidMode
     FAIL
     "Invalid PANGU_LINK_MODE"
     -DPANGU_LINK_MODE=Modular

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 4.0)
 
-set(toolchainRuntimeDirectory "${CMAKE_BINARY_DIR}/Tests/Toolchain")
+set(toolchainRuntimeDirectory "${PANGU_TEST_ARTIFACT_ROOT}/Toolchain")
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
     set(rendererLinkCheck PanguMetalRendererLinkCheck)
 endif()

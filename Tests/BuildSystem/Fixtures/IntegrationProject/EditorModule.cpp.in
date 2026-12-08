@@ -1,0 +1,22 @@
+#include "@name@Module.h"
+
+#include <ModuleDescriptor.h>
+#include <Result.h>
+
+#include <cstdio>
+
+namespace pg::project::@name@
+{
+const module::ModuleDefinition* QueryModule() noexcept
+{
+    static constexpr module::ModuleDefinition kDefinition{
+        .Descriptor = {.Id = kModuleId, .Version = {.Major = 1}, .DisplayName = "@name@"},
+        .RegisterModule = [](auto&) noexcept -> Status
+        {
+            std::puts("@name@ registered for @projectName@");
+            return {};
+        },
+    };
+    return &kDefinition;
+}
+} // namespace pg::project::@name@

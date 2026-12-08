@@ -11,8 +11,8 @@ Application 拥有 `EngineHost`，显式 Start、创建两个 Context 及各自 
 设置 LLVM_ROOT 指向完整 Clang 23 开发包并初始化 submodule 后走正常构建，无需独立 SDK 准备；见 [Meta 构建规范](../../../../wiki/foundation/build-system.md)。纯访问头不依赖 `EngineHost`，宿主按需包含 `HostMetaAccess.h`。
 
 ```powershell
-cmake --preset windows -DBUILD_TESTING=ON -DPANGU_BUILD_ENGINE_TESTS=ON
-cmake --build --preset windows --target PanguMinimalHost
+cmake --preset windows-tests
+cmake --build Build/Windows/Tests/Engine --target PanguMinimalHost
 ctest --preset windows -R '^MinimalHostSmoke$' --no-tests=error --output-on-failure
 ```
 

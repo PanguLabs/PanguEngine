@@ -5,7 +5,8 @@ param(
     [string]$Project,
     [string]$Scene,
     [string]$WorkingDirectory,
-    [ValidateSet('Red', 'Green')][string]$ShaderColor,
+    [ValidateSet('Red', 'Green', 'Blue')][string]$ShaderColor,
+    [switch]$ProjectShaderFirstFrameOnly,
     [switch]$VerifyPackage
 )
 
@@ -264,7 +265,7 @@ try {
     $window = $run.App.MainWindowHandle
     $sizeA = [RendererDesktop]::ClientSize($window)
     if ($ShaderColor) {
-        $wanted = if ($ShaderColor -eq 'Red') { '#FF0000' } else { '#00FF00' }
+        $wanted = @{ Red = '#FF0000'; Green = '#00FF00'; Blue = '#0000FF' }[$ShaderColor]
         $updatedColors = @($wanted, $wanted, '#000000', '#000000')
         Read-TrianglePixels 'project shader' $updatedColors
         if (!$VerifyPackage) {
@@ -307,6 +308,7 @@ try {
         Write-Output "A: client $sizeA, center #3F99C8 (sRGB RGB8)"
     }
 
+    if (!$ProjectShaderFirstFrameOnly) {
     # SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE
     if (-not [RendererDesktop]::SetWindowPos($window, [IntPtr]::Zero, 0, 0, 540, 360, 0x16)) {
         throw 'Cannot resize the Win32 window'
@@ -336,6 +338,7 @@ try {
         Wait-For { [RendererDesktop]::CaptureCenter($window) -eq '#FF0000' } 'sRGB color B after resize'
         Write-Output "B: client $sizeB, center #FF0000 (sRGB RGB8)"
     }
+    }
 
     $loaded = @{}
     $directory = [IO.Path]::GetDirectoryName($Executable)
@@ -349,7 +352,8 @@ try {
             !$module.FileName.StartsWith("$env:SystemRoot\", [StringComparison]::OrdinalIgnoreCase)) {
             throw "Loaded outside the package or Windows system directories: $($module.FileName)"
         }
-        if ($module.ModuleName -match '^(Pangu.*|D3D12Core|amd_ags_x64)[.]dll$') {
+        if ($module.ModuleName -match '^(Pangu.*|D3D12Core|amd_ags_x64)[.]dll$' -or
+            ($VerifyPackage -and (Test-Path -LiteralPath $packaged -PathType Leaf))) {
             $loaded[$module.ModuleName] = $module.FileName
             Write-Output "Loaded $($module.FileName)"
         }
@@ -373,7 +377,7 @@ try {
         throw "$Target failed acceptance (exit=$($run.App.ExitCode))"
     }
     Write-Output "Normal exit 0 with $($Matches[1]) present requests and $($Matches[2]) skipped frames"
-    if ($isTriangle) {
+    if ($isTriangle -and !$ProjectShaderFirstFrameOnly) {
         $swapchains = [regex]::Matches($run.Output, 'Adding D3D12 swapchain @ (\d+x\d+)')
         if ($swapchains.Count -ne 2 -or $swapchains[0].Groups[1].Value -ne $sizeA -or
             $swapchains[1].Groups[1].Value -ne $sizeB) {

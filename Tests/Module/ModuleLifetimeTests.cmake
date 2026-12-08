@@ -1,11 +1,12 @@
 cmake_minimum_required(VERSION 4.0)
-file(MAKE_DIRECTORY "${PANGU_TEST_ROOT}")
-string(RANDOM LENGTH 16 ALPHABET 0123456789abcdef runId)
+include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/Testing/TestWorkDirectory.cmake")
+_pangu_begin_test_run("${PANGU_TEST_ROOT}")
 foreach(mode IN ITEMS public private busy)
-    set(marker "${PANGU_TEST_ROOT}/${mode}-${runId}")
+    set(marker "${PANGU_TEST_ROOT}/${mode}")
     execute_process(
         COMMAND
             "${PANGU_MODULE_LIFETIME_TEST}" "${mode}" "${marker}"
+        WORKING_DIRECTORY "${PANGU_TEST_ROOT}"
         RESULT_VARIABLE result
         OUTPUT_VARIABLE stdout
         ERROR_VARIABLE stderr

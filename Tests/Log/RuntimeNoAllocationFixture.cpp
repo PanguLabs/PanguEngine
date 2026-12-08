@@ -1,5 +1,5 @@
-#include "../BuildSystem/ProjectIntegration/MyGame/Source/LogOutcome.h"
 #include "ConsumerPause.h"
+#include "LogOutcome.h"
 #include <FailureContext.h>
 #include <FailureReport.h>
 #include <Log.h>

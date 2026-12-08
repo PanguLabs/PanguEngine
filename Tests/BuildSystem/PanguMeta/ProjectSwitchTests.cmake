@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 4.0)
 set(PANGU_SWITCH_ONLY ON)
 include("${CMAKE_CURRENT_LIST_DIR}/BuildLayoutTests.cmake")
-set(engineA "${engineBuild}")
-set(engineB "${PANGU_TEST_ROOT}/EngineBuildB")
+set(baselineEngineBuild "${engineBuild}")
+set(alternateEngineBuild "${PANGU_TEST_ROOT}/AlternateEngineBuild")
 
 function(_pangu_check_meta_request name config key)
     set(root "${engineBuild}/Generated/PanguMeta/${config}/PanguLayoutValue")
@@ -21,10 +21,10 @@ function(_pangu_check_meta_request name config key)
             config
         OR NOT actualSource
             STREQUAL
-            "${PANGU_TEST_ROOT}/${name}"
+            "${enginePlugins}"
         OR NOT actualDatabase
             STREQUAL
-            "${PANGU_TEST_ROOT}/${name}Build/compile_commands.json"
+            "${engineBuild}/compile_commands.json"
     )
         message(FATAL_ERROR "Stale cross-project/configuration request: ${request}")
     endif()
@@ -33,12 +33,10 @@ function(_pangu_check_meta_request name config key)
 endfunction()
 
 function(_pangu_check_current_project name)
-    file(READ "${engineBuild}/Generated/BuildContext/CurrentProject.json" current)
-    string(JSON source GET "${current}" project_source)
-    string(JSON build GET "${current}" project_build)
-    if(NOT source STREQUAL "${PANGU_TEST_ROOT}/${name}" OR NOT build STREQUAL "${PANGU_TEST_ROOT}/${name}Build")
-        message(FATAL_ERROR "Stale embedded CurrentProject: ${current}")
-    endif()
+    set(projectBuild "${PANGU_TEST_ROOT}/${name}Build")
+    file(READ "${projectBuild}/ProjectBuildIdentity.cmake" identity)
+    _pangu_require_test_text("${identity}" "${PANGU_TEST_ROOT}/${name}/Project.toml")
+    _pangu_require_test_text("${identity}" "${engineBuild}")
 endfunction()
 
 # 检查实际产物，防止重新配置后沿用另一配置的第三方对象。
@@ -46,7 +44,7 @@ function(_pangu_check_third_party_configuration name config)
     if(NOT EXISTS "${PANGU_TEST_INSPECTOR}")
         message(FATAL_ERROR "ProjectSwitch requires the selected LLVM object inspector")
     endif()
-    file(READ "${PANGU_TEST_ROOT}/${name}Build/compile_commands.json" commands)
+    file(READ "${engineBuild}/compile_commands.json" commands)
     string(JSON count LENGTH "${commands}")
     math(EXPR last "${count}-1")
     set(found 0)
@@ -84,7 +82,7 @@ function(_pangu_check_third_party_configuration name config)
             "${command}"
         )
         set(object "${CMAKE_MATCH_1}")
-        cmake_path(ABSOLUTE_PATH object BASE_DIRECTORY "${PANGU_TEST_ROOT}/${name}Build" NORMALIZE)
+        cmake_path(ABSOLUTE_PATH object BASE_DIRECTORY "${engineBuild}" NORMALIZE)
         if(CMAKE_HOST_WIN32)
             _pangu_run_project_command(
                 PASS
@@ -129,82 +127,82 @@ function(_pangu_check_third_party_configuration name config)
     endif()
 endfunction()
 
-# 同参数的两个嵌入项目各自生成；构建 B 后 A 的成功记录仍然有效。
+# 同参数的两个项目消费图各自生成；构建 Alternate 后 Baseline 的成功记录仍然有效。
 set(stamp "${engineBuild}/Generated/PanguMeta/Debug/PanguLayoutValue/Meta.stamp")
-_pangu_configure_layout_fixture(A 17 Debug)
-# 冷启动宿主工具可能更新共享输入清单。记录 A 的成功标记前先让构建图读到新清单。
-_pangu_run_project_command(PASS "" "${CMAKE_COMMAND}" --build "${PANGU_TEST_ROOT}/ABuild"
+_pangu_configure_layout_fixture("${baselineProject}" 17 Debug)
+# 冷启动宿主工具可能更新共享输入清单。记录 Baseline 的成功标记前先让构建图读到新清单。
+_pangu_run_project_command(PASS "" "${CMAKE_COMMAND}" --build "${engineBuild}"
     --target PanguMetaToolHost --parallel "${PANGU_TEST_BUILD_JOBS}")
-_pangu_build_layout_fixture(A)
-_pangu_build_layout_fixture(A)
+_pangu_build_layout_fixture("${baselineProject}")
+_pangu_build_layout_fixture("${baselineProject}")
 _pangu_require_test_text("${buildOutput}" "no work to do")
-_pangu_run_layout_fixture(A 17)
-_pangu_check_current_project(A)
-_pangu_check_meta_request(A Debug A)
+_pangu_run_layout_fixture("${baselineProject}" 17)
+_pangu_check_current_project("${baselineProject}")
+_pangu_check_meta_request("${baselineProject}" Debug A)
 file(
     TIMESTAMP "${stamp}"
-    sameArgumentsA
+    baselineStamp
     "%s.%f"
 )
-if(sameArgumentsA STREQUAL "")
-    message(FATAL_ERROR "Initial A build must publish a success stamp")
+if(baselineStamp STREQUAL "")
+    message(FATAL_ERROR "Initial Baseline build must publish a success stamp")
 endif()
-set(engineBuild "${engineB}")
-_pangu_configure_layout_fixture(B 17 Debug)
-_pangu_check_current_project(B)
-_pangu_build_layout_fixture(B)
-_pangu_run_layout_fixture(B 17)
-_pangu_check_current_project(B)
-_pangu_check_meta_request(B Debug A)
+set(engineBuild "${alternateEngineBuild}")
+_pangu_configure_layout_fixture("${alternateProject}" 17 Debug)
+_pangu_check_current_project("${alternateProject}")
+_pangu_build_layout_fixture("${alternateProject}")
+_pangu_run_layout_fixture("${alternateProject}" 17)
+_pangu_check_current_project("${alternateProject}")
+_pangu_check_meta_request("${alternateProject}" Debug A)
 file(
-    TIMESTAMP "${engineB}/Generated/PanguMeta/Debug/PanguLayoutValue/Meta.stamp"
-    sameArgumentsB
+    TIMESTAMP "${alternateEngineBuild}/Generated/PanguMeta/Debug/PanguLayoutValue/Meta.stamp"
+    alternateStamp
     "%s.%f"
 )
-if(sameArgumentsB STREQUAL "")
-    message(FATAL_ERROR "B must publish its own success stamp")
+if(alternateStamp STREQUAL "")
+    message(FATAL_ERROR "Alternate must publish its own success stamp")
 endif()
-set(engineBuild "${engineA}")
-_pangu_build_layout_fixture(A)
-_pangu_run_layout_fixture(A 17)
-_pangu_check_current_project(A)
-_pangu_check_meta_request(A Debug A)
+set(engineBuild "${baselineEngineBuild}")
+_pangu_build_layout_fixture("${baselineProject}")
+_pangu_run_layout_fixture("${baselineProject}" 17)
+_pangu_check_current_project("${baselineProject}")
+_pangu_check_meta_request("${baselineProject}" Debug A)
 file(
     TIMESTAMP "${stamp}"
-    sameArgumentsRestored
+    restoredStamp
     "%s.%f"
 )
-if(NOT sameArgumentsRestored STREQUAL sameArgumentsA)
-    message(FATAL_ERROR "B must preserve the success stamp in A's embedded tree")
+if(NOT restoredStamp STREQUAL baselineStamp)
+    message(FATAL_ERROR "Alternate must preserve the success stamp in Baseline's Engine production graph")
 endif()
-_pangu_build_layout_fixture(A)
+_pangu_build_layout_fixture("${baselineProject}")
 _pangu_require_test_text("${buildOutput}" "no work to do")
 file(
     TIMESTAMP "${stamp}"
-    sameArgumentsNoOp
+    noOpStamp
     "%s.%f"
 )
-if(NOT sameArgumentsRestored STREQUAL sameArgumentsNoOp)
-    message(FATAL_ERROR "Restored same-argument A must preserve the success stamp on no-op")
+if(NOT restoredStamp STREQUAL noOpStamp)
+    message(FATAL_ERROR "Restored Baseline with the same arguments must preserve the success stamp on no-op")
 endif()
 
 foreach(config IN ITEMS Debug Release)
-    _pangu_configure_layout_fixture(A 17 Debug)
-    _pangu_build_layout_fixture(A)
-    _pangu_run_layout_fixture(A 17)
-    _pangu_check_third_party_configuration(A Debug)
-    set(resultA1 "${runOutput}")
-    _pangu_check_meta_request(A Debug A)
-    _pangu_check_layout_object_root(A)
-    set(commandA "${objectCommand}")
-    set(valueA "${valueObject}")
-    set(engineBuild "${engineB}")
-    _pangu_configure_layout_fixture(B 29 "${config}")
-    _pangu_build_layout_fixture(B)
-    _pangu_run_layout_fixture(B 29)
-    _pangu_check_third_party_configuration(B "${config}")
-    set(resultB "${runOutput}")
-    _pangu_check_meta_request(B "${config}" B)
+    _pangu_configure_layout_fixture("${baselineProject}" 17 Debug)
+    _pangu_build_layout_fixture("${baselineProject}")
+    _pangu_run_layout_fixture("${baselineProject}" 17)
+    _pangu_check_third_party_configuration("${baselineProject}" Debug)
+    set(baselineOutput "${runOutput}")
+    _pangu_check_meta_request("${baselineProject}" Debug A)
+    _pangu_check_layout_object_root("${baselineProject}")
+    set(baselineFoundationObject "${objectCommand}")
+    set(baselineValueObject "${valueObject}")
+    set(engineBuild "${alternateEngineBuild}")
+    _pangu_configure_layout_fixture("${alternateProject}" 29 "${config}")
+    _pangu_build_layout_fixture("${alternateProject}")
+    _pangu_run_layout_fixture("${alternateProject}" 29)
+    _pangu_check_third_party_configuration("${alternateProject}" "${config}")
+    set(alternateOutput "${runOutput}")
+    _pangu_check_meta_request("${alternateProject}" "${config}" B)
     if(config STREQUAL "Debug")
         configure_file(
             "${engineBuild}/Generated/PanguMeta/Debug/PanguLayoutValue/Meta.request.json"
@@ -227,28 +225,30 @@ foreach(config IN ITEMS Debug Release)
             message(FATAL_ERROR "Stale Debug request must fail semantically, not crash: ${commandResult}")
         endif()
     endif()
-    _pangu_check_layout_object_root(B)
+    _pangu_check_layout_object_root("${alternateProject}")
     # 两个源码嵌入调用者的对象属于各自的构建树。
-    set(objectB "${objectCommand}")
-    set(objectA "${commandA}")
-    if(objectA STREQUAL objectB OR valueA STREQUAL valueObject)
-        message(FATAL_ERROR "Embedded projects must keep separate Engine object paths: ${objectA} / ${objectB}")
+    set(alternateFoundationObject "${objectCommand}")
+    if(baselineFoundationObject STREQUAL alternateFoundationObject OR baselineValueObject STREQUAL valueObject)
+        message(
+            FATAL_ERROR
+            "Embedded projects must keep separate Engine object paths: ${baselineFoundationObject} / ${alternateFoundationObject}"
+        )
     endif()
-    set(engineBuild "${engineA}")
-    _pangu_build_layout_fixture(A)
-    _pangu_run_layout_fixture(A 17)
-    _pangu_check_third_party_configuration(A Debug)
-    _pangu_check_meta_request(A Debug A)
-    set(resultA2 "${runOutput}")
-    _pangu_require_test_text("${resultA1}" "value=17")
-    _pangu_require_test_text("${resultB}" "value=29")
-    _pangu_require_test_text("${resultA2}" "value=17")
-    _pangu_build_layout_fixture(A)
+    set(engineBuild "${baselineEngineBuild}")
+    _pangu_build_layout_fixture("${baselineProject}")
+    _pangu_run_layout_fixture("${baselineProject}" 17)
+    _pangu_check_third_party_configuration("${baselineProject}" Debug)
+    _pangu_check_meta_request("${baselineProject}" Debug A)
+    set(restoredOutput "${runOutput}")
+    _pangu_require_test_text("${baselineOutput}" "value=17")
+    _pangu_require_test_text("${alternateOutput}" "value=29")
+    _pangu_require_test_text("${restoredOutput}" "value=17")
+    _pangu_build_layout_fixture("${baselineProject}")
     _pangu_require_test_text("${buildOutput}" "no work to do")
 endforeach()
-# B 的 Meta 扫描失败后，直接构建参数不变的 A，验证其请求和产物仍然正确。
-set(engineBuild "${engineB}")
-_pangu_configure_layout_fixture(B 29 Debug)
+# Alternate 的 Meta 扫描失败后，直接构建参数不变的 Baseline，验证其请求和产物仍然正确。
+set(engineBuild "${alternateEngineBuild}")
+_pangu_configure_layout_fixture("${alternateProject}" 29 Debug)
 file(READ "${enginePlugins}/Plugins/Value/Context.h" originalContext)
 string(
     REPLACE "pga::Type"
@@ -262,7 +262,7 @@ _pangu_run_project_command(
     "invalid_type_id"
     "${CMAKE_COMMAND}"
     --build
-    "${PANGU_TEST_ROOT}/BBuild"
+    "${alternateBuild}"
     --target
     LayoutHost
     --parallel
@@ -272,11 +272,11 @@ if(NOT commandResult STREQUAL "1")
     message(FATAL_ERROR "Failed switch must report a normal build failure, not crash: ${commandResult}")
 endif()
 file(WRITE "${enginePlugins}/Plugins/Value/Context.h" "${originalContext}")
-set(engineBuild "${engineA}")
-_pangu_build_layout_fixture(A)
-_pangu_run_layout_fixture(A 17)
-_pangu_check_meta_request(A Debug A)
-_pangu_build_layout_fixture(A)
+set(engineBuild "${baselineEngineBuild}")
+_pangu_build_layout_fixture("${baselineProject}")
+_pangu_run_layout_fixture("${baselineProject}" 17)
+_pangu_check_meta_request("${baselineProject}" Debug A)
+_pangu_build_layout_fixture("${baselineProject}")
 _pangu_require_test_text("${buildOutput}" "no work to do")
 if(CMAKE_HOST_WIN32)
     function(_pangu_check_meta_host_runtime host)
@@ -289,7 +289,7 @@ if(CMAKE_HOST_WIN32)
         )
         # 改变 DLL 文件而保留导入库，模拟无需 Host 重链接的 Runtime 更新。
         file(APPEND "${engineBuild}/Bin/PanguLayoutValue.dll" "deployment-update")
-        _pangu_build_layout_fixture(A)
+        _pangu_build_layout_fixture("${baselineProject}")
         file(
             TIMESTAMP "${host}"
             hostAfter
@@ -301,10 +301,10 @@ if(CMAKE_HOST_WIN32)
             message(FATAL_ERROR "Runtime deployment must update without Host relinking")
         endif()
         _pangu_run_project_command(PASS "value=17" "${host}")
-        _pangu_build_layout_fixture(A)
+        _pangu_build_layout_fixture("${baselineProject}")
         _pangu_require_test_text("${buildOutput}" "no work to do")
         file(REMOVE "${hostDirectory}/PanguLayoutValue.dll")
-        _pangu_build_layout_fixture(A)
+        _pangu_build_layout_fixture("${baselineProject}")
         if(NOT EXISTS "${hostDirectory}/PanguLayoutValue.dll")
             message(FATAL_ERROR "Missing deployed Runtime DLL was not restored by ordinary build")
         endif()
@@ -317,23 +317,23 @@ if(CMAKE_HOST_WIN32)
         if(NOT hostAfter STREQUAL hostAfterRestore)
             message(FATAL_ERROR "Restoring a deployed Runtime DLL must not relink Host")
         endif()
-        _pangu_build_layout_fixture(A)
+        _pangu_build_layout_fixture("${baselineProject}")
         _pangu_require_test_text("${buildOutput}" "no work to do")
     endfunction()
 
-    _pangu_check_meta_host_runtime("${PANGU_TEST_ROOT}/ABuild/Bin/LayoutHost.exe")
+    _pangu_check_meta_host_runtime("${baselineBuild}/Bin/LayoutHost.exe")
     _pangu_run_project_command(
         PASS
         ""
         "${CMAKE_COMMAND}"
         -S
-        "${PANGU_TEST_ROOT}/A"
+        "${baselineSource}"
         -B
-        "${PANGU_TEST_ROOT}/ABuild"
+        "${baselineBuild}"
         -DPANGU_LAYOUT_CONFIG_HOST_DIR=ON
     )
-    _pangu_build_layout_fixture(A)
-    file(STRINGS "${PANGU_TEST_ROOT}/ABuild/Layout.txt" hostEntry REGEX "^host=")
+    _pangu_build_layout_fixture("${baselineProject}")
+    file(STRINGS "${baselineBuild}/Layout.txt" hostEntry REGEX "^host=")
     string(
         REGEX REPLACE "^host="
         ""
@@ -347,13 +347,13 @@ if(CMAKE_HOST_WIN32)
         ""
         "${CMAKE_COMMAND}"
         --build
-        "${PANGU_TEST_ROOT}/ABuild"
+        "${baselineBuild}"
         --target
         LayoutOtherHost
         --parallel
         "${PANGU_TEST_BUILD_JOBS}"
     )
-    file(READ "${PANGU_TEST_ROOT}/ABuild/OtherHost.txt" otherHost)
+    file(READ "${baselineBuild}/OtherHost.txt" otherHost)
     _pangu_require_test_text("${otherHost}" "/Bin/OtherDebug/LayoutOtherHost.exe")
     _pangu_run_project_command(PASS "value=17" "${otherHost}")
     _pangu_run_project_command(
@@ -361,7 +361,7 @@ if(CMAKE_HOST_WIN32)
         "unsupported output-directory generator expression"
         "${CMAKE_COMMAND}"
         -S
-        "${PANGU_TEST_ROOT}/A"
+        "${baselineSource}"
         -B
         "${PANGU_TEST_ROOT}/UnsupportedHostBuild"
         -G
@@ -370,12 +370,11 @@ if(CMAKE_HOST_WIN32)
         -DCMAKE_BUILD_TYPE=Debug
         -DPANGU_LINK_MODE=Modular
         -DPANGU_PROJECT_VALUE=17
-        "-DPANGU_ENGINE_SOURCE_DIR=${PANGU_ENGINE_SOURCE_DIR}"
+        "-DPANGU_ENGINE_SOURCE_DIR=${enginePlugins}" -DPANGU_TARGET_KIND=Game ${layoutToolArgs}
         "-DPANGU_ENGINE_BUILD_ROOT=${PANGU_TEST_ROOT}/UnsupportedEngineBuild"
-        "-DPANGU_FIXTURE_ENGINE_ROOT=${enginePlugins}"
         -DPANGU_LAYOUT_CONFIG_HOST_DIR=Unsupported
         -DBUILD_TESTING=OFF
         -DPANGU_BUILD_ENGINE_TESTS=OFF
     )
 endif()
-message(STATUS "Embedded project isolation and Debug/Release object verification passed")
+message(STATUS "Independent project graph isolation and Debug/Release object verification passed")

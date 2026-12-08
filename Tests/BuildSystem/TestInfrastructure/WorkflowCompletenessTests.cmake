@@ -12,14 +12,8 @@ else()
     set(platformDirectory Linux)
 endif()
 
-# 每轮只重置本回归拥有的夹具，不触碰 Engine 正式测试产物。
 set(source "${PANGU_TEST_ROOT}/Workflow Source")
 set(binary "${PANGU_TEST_ROOT}/Workflow Build")
-file(
-    REMOVE_RECURSE
-    "${source}"
-    "${binary}"
-)
 file(MAKE_DIRECTORY "${source}")
 configure_file("${fixture}/CMakeLists.txt" "${source}/CMakeLists.txt" COPYONLY)
 foreach(tier IN ITEMS Fast Full)

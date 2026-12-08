@@ -175,7 +175,7 @@ function(_pangu_add_application)
         message(FATAL_ERROR "pangu_add_application INDEXED_MESH requires KIND GRAPHICS")
     endif()
     if(NOT TARGET Pangu::EngineHost)
-        message(FATAL_ERROR "Call pangu_initialize before adding a Pangu Application")
+        message(FATAL_ERROR "A Pangu Application requires the EngineHost target from the Engine or Project consumer")
     endif()
 
     set(applicationSource "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../Source/Runtime/Application")

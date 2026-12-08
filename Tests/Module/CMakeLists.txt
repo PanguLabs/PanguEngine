@@ -205,7 +205,7 @@ if(PANGU_LINK_MODE STREQUAL "Modular")
         COMMAND
             "${CMAKE_COMMAND}"
             "-DPANGU_MODULE_LIFETIME_TEST=$<TARGET_FILE:PanguModuleLifetimeFixture>"
-            "-DPANGU_TEST_ROOT=${CMAKE_BINARY_DIR}/Tests/Work/ModuleLifetime"
+            "-DPANGU_TEST_ROOT=${PANGU_TEST_ARTIFACT_ROOT}/ModuleLifetime"
             -P
             "${CMAKE_CURRENT_SOURCE_DIR}/ModuleLifetimeTests.cmake"
         BOUNDARY integration
@@ -263,6 +263,7 @@ if(PANGU_LINK_MODE STREQUAL "Monolithic")
         COMMAND
             "${CMAKE_COMMAND}"
             "-DPANGU_SCOPE_TEST=$<TARGET_FILE:PanguScopeDestructorFixture>"
+            "-DPANGU_TEST_ROOT=${PANGU_TEST_ARTIFACT_ROOT}/ScopeDestructor"
             -P
             "${CMAKE_CURRENT_SOURCE_DIR}/ScopeDestructorTests.cmake"
         BOUNDARY integration

@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 4.0)
 
+include("${engineSource}/cmake/Testing/TestWorkDirectory.cmake")
+_pangu_begin_test_run("${testRoot}")
+
 foreach(order IN ITEMS LegacyFirst TransformFirst)
     set(build "${testRoot}/${order}")
     execute_process(
@@ -18,7 +21,7 @@ foreach(order IN ITEMS LegacyFirst TransformFirst)
     else()
         set(platform VULKAN)
     endif()
-    foreach(deploy IN ITEMS Old New Shared)
+    foreach(deploy IN ITEMS Legacy MeshTransform Shared)
         set(directory "${build}/${deploy}/${platform}")
         set(expected
             Graph.vert
@@ -27,7 +30,7 @@ foreach(order IN ITEMS LegacyFirst TransformFirst)
         if(CMAKE_HOST_WIN32)
             list(APPEND expected default.rootsig)
         endif()
-        if(NOT deploy STREQUAL "Old")
+        if(NOT deploy STREQUAL "Legacy")
             list(APPEND expected MeshTransform.vert)
         endif()
         file(GLOB actual RELATIVE "${directory}" "${directory}/*")
@@ -45,8 +48,7 @@ foreach(order IN ITEMS LegacyFirst TransformFirst)
 endforeach()
 
 # 在空目录里只调用路径校验，不执行 shader 发布或清理。
-string(RANDOM LENGTH 12 ALPHABET 0123456789abcdef guardId)
-set(guardRoot "${testRoot}/Ownership/${guardId}")
+set(guardRoot "${testRoot}/Ownership")
 file(
     MAKE_DIRECTORY
         "${guardRoot}/Project"

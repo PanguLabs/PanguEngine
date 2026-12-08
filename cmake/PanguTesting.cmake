@@ -1,4 +1,18 @@
 include_guard(GLOBAL)
+include("${CMAKE_CURRENT_LIST_DIR}/Testing/TestWorkDirectory.cmake")
+
+function(_pangu_test_artifact_root output graph)
+    if(CMAKE_CROSSCOMPILING)
+        set(root "${graph}/Tests")
+    elseif(graph MATCHES "^(.*)/(Editor|Game)/(Modular|Monolithic)/[^/]+$")
+        set(root "${CMAKE_MATCH_1}/Tests")
+    elseif(graph MATCHES "^(.*[/]Tests)/[^/]+$")
+        set(root "${CMAKE_MATCH_1}")
+    else()
+        set(root "${graph}/Tests")
+    endif()
+    set("${output}" "${root}" PARENT_SCOPE)
+endfunction()
 
 function(pangu_test_context)
     cmake_parse_arguments(PARSE_ARGV 0 arg "" "OWNER;ENABLED;PLUGIN_ID" "")
@@ -23,6 +37,14 @@ function(pangu_test_context)
     if(enabled)
         include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/PanguTestBuildJobs.cmake")
     endif()
+    set(testGraph "${CMAKE_BINARY_DIR}")
+    if(arg_OWNER STREQUAL "engine" AND PANGU_ENGINE_BUILD_ROOT)
+        set(testGraph "${PANGU_ENGINE_BUILD_ROOT}")
+    elseif(arg_OWNER STREQUAL "project" AND PANGU_PROJECT_OWNER_BUILD)
+        set(testGraph "${PANGU_PROJECT_OWNER_BUILD}")
+    endif()
+    _pangu_test_artifact_root(testRoot "${testGraph}")
+    set(PANGU_TEST_ARTIFACT_ROOT "${testRoot}" PARENT_SCOPE)
     set(PANGU_TEST_OWNER "${arg_OWNER}" PARENT_SCOPE)
     set(PANGU_TEST_ENABLED "${enabled}" PARENT_SCOPE)
     set(PANGU_TEST_PLUGIN_ID "${arg_PLUGIN_ID}" PARENT_SCOPE)
@@ -181,7 +203,7 @@ function(pangu_register_gtest)
     include(GoogleTest)
     string(SHA256 key "${arg_TARGET}")
     set(testList "panguDiscovered${key}")
-    set(testRoot "${CMAKE_BINARY_DIR}/Tests")
+    set(testRoot "${PANGU_TEST_ARTIFACT_ROOT}")
     set(testTarget "${arg_TARGET}")
     set(discoveryArgs)
     if(DEFINED arg_DISCOVERY_TIMEOUT)
@@ -191,7 +213,6 @@ function(pangu_register_gtest)
             "${arg_DISCOVERY_TIMEOUT}"
         )
     endif()
-    file(MAKE_DIRECTORY "${testRoot}/Results/${testTarget}")
     gtest_discover_tests(
         "${arg_TARGET}"
         TEST_PREFIX "${arg_TARGET}."
@@ -200,7 +221,6 @@ function(pangu_register_gtest)
         DISCOVERY_MODE PRE_TEST
         ${discoveryArgs}
         TEST_LIST "${testList}"
-        XML_OUTPUT_DIR "${testRoot}/Results/${testTarget}"
         PROPERTIES
             LABELS
                 "${testLabels}"
@@ -216,18 +236,6 @@ function(pangu_register_gtest)
             TEST_INCLUDE_FILES
                 "${configured}"
     )
-endfunction()
-
-# 嵌套测试的 XML 和 DXC 临时文件由第三方工具命名；短根的所有者同时包含图与用例身份。
-function(_pangu_prepare_source_test_root out engineRoot name)
-    if(CMAKE_HOST_WIN32)
-        include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/Testing/TestWorkDirectory.cmake")
-        file(REAL_PATH "${CMAKE_BINARY_DIR}" graph)
-        _pangu_claim_short_test_directory(work "${engineRoot}/Build/Windows/T" "${graph}\n${name}" 8)
-    else()
-        set(work "${CMAKE_BINARY_DIR}/Tests/Work/${name}")
-    endif()
-    set("${out}" "${work}" PARENT_SCOPE)
 endfunction()
 
 function(pangu_register_test)
@@ -260,8 +268,7 @@ function(pangu_register_test)
             add_custom_target(PanguTestsFast)
         endif()
     endif()
-    include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/Testing/TestWorkDirectory.cmake")
-    _pangu_prepare_test_directory(work "${CMAKE_BINARY_DIR}/Tests" "" "${arg_NAME}")
+    _pangu_prepare_test_directory(work "${PANGU_TEST_ARTIFACT_ROOT}" "${arg_NAME}")
     add_test(NAME "${arg_NAME}" COMMAND ${arg_COMMAND})
     set_tests_properties(
         "${arg_NAME}"

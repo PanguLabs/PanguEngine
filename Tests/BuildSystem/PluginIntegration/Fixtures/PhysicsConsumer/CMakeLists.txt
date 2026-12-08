@@ -1,18 +1,17 @@
 cmake_minimum_required(VERSION 4.0)
-
+set(PANGU_ENGINE_SOURCE_DIR "" CACHE PATH "PanguEngine source checkout")
+if(NOT EXISTS "${PANGU_ENGINE_SOURCE_DIR}/cmake/PanguProjectConsumer.cmake")
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Engine.commit")
+        file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/Engine.commit" expected LIMIT_COUNT 1)
+    endif()
+    message(FATAL_ERROR "PANGU_ENGINE_SOURCE_DIR must reference the PanguEngine source checkout: '${PANGU_ENGINE_SOURCE_DIR}', expected ${expected}")
+endif()
 include("${PANGU_ENGINE_SOURCE_DIR}/cmake/ValidateBuildEnvironment.cmake")
-project(
-    PhysicsConsumer
-    LANGUAGES
-        C
-        CXX
-)
-set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
-include(CTest)
-
-# 独立顶层不提供 MyGame/Source，验证 Engine 插件拥有完整公开接口。
-list(PREPEND CMAKE_MODULE_PATH "${PANGU_ENGINE_SOURCE_DIR}/cmake")
-find_package(PanguEngine REQUIRED MODULE)
-pangu_initialize()
-include("${PANGU_ENGINE_SOURCE_DIR}/cmake/PanguPlugins.cmake")
-pangu_add_enabled_plugins(ENGINE_ROOT "${PANGU_FIXTURE_ENGINE_ROOT}" ENABLED fixture.physics)
+include("${PANGU_ENGINE_SOURCE_DIR}/cmake/PanguProjectConsumer.cmake")
+set(PANGU_TARGET_KIND Game CACHE STRING "Project host kind")
+set(PANGU_LINK_MODE Monolithic CACHE STRING "Project module linkage")
+set(PANGU_PROJECT_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/Project.toml" CACHE FILEPATH "Selected Project.toml")
+pangu_initialize_project_launcher()
+project(PanguProject LANGUAGES C CXX)
+pangu_configure_project_consumer(MANIFEST "${PANGU_PROJECT_MANIFEST}" ENGINE_ROOT "${PANGU_ENGINE_SOURCE_DIR}"
+    ENGINE_BUILD "${PANGU_ENGINE_BUILD_ROOT}")

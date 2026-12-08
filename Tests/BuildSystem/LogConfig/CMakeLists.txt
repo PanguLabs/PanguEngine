@@ -30,10 +30,8 @@ pangu_register_test(
         "-DPANGU_SOURCE_ROOT=${PROJECT_SOURCE_DIR}"
         "-DPANGU_PARENT_CONFIG=${argumentsFile}"
         "-DPANGU_PARENT_CONTEXT=${CMAKE_BINARY_DIR}/Generated/BuildContext/CurrentContext.h"
-        "-DPANGU_TEST_ROOT=${CMAKE_BINARY_DIR}/Tests/Work/LogAssertConfig"
+        "-DPANGU_TEST_ROOT=${PANGU_TEST_ARTIFACT_ROOT}/LogAssertConfig"
         "-DPANGU_TEST_BUILD_JOBS=${PANGU_TEST_BUILD_JOBS}"
-        "-DPANGU_META_HOST_BUILD_ROOT=${PANGU_META_HOST_BUILD_ROOT}"
-        "-DPANGU_META_TOOL_SOURCE_DIR=${PANGU_META_TOOL_SOURCE_DIR}"
         -P
         "${CMAKE_CURRENT_SOURCE_DIR}/AssertConfigTests.cmake"
     BOUNDARY system

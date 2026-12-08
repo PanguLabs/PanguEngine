@@ -75,7 +75,7 @@ pangu_register_test(
     COMMAND
         "${CMAKE_COMMAND}"
         "-DFIXTURE=$<TARGET_FILE:PanguMetaLifetimeFixture>"
-        "-DMARKER_ROOT=${CMAKE_CURRENT_BINARY_DIR}/LifetimeMarkers"
+        "-DMARKER_ROOT=${PANGU_TEST_ARTIFACT_ROOT}/MetaLifetime"
         "-DMODULAR=$<STREQUAL:${PANGU_LINK_MODE},Modular>"
         -P
         "${CMAKE_CURRENT_SOURCE_DIR}/MetaLifetimeTests.cmake"

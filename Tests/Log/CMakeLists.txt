@@ -21,7 +21,7 @@ target_sources(
 target_compile_definitions(
     PanguLogUnitTests
     PRIVATE
-        PG_LOG_INIT_TEST_ROOT="${CMAKE_CURRENT_BINARY_DIR}/InitializationCases"
+        PG_LOG_INIT_TEST_ROOT="${PANGU_TEST_ARTIFACT_ROOT}/PanguLogUnitTests"
 )
 target_sources(PanguLogUnitTests PRIVATE "${PROJECT_SOURCE_DIR}/Source/Runtime/Log/Private/SpdlogBackend.cpp")
 target_include_directories(PanguLogUnitTests PRIVATE "${PROJECT_SOURCE_DIR}/Source/Runtime/Log/Private")
@@ -92,7 +92,7 @@ pangu_register_test(
         "${CMAKE_COMMAND}"
         "-DFORMAT_SETTINGS=${CMAKE_CURRENT_BINARY_DIR}/FormatCompileSettings.cmake"
         "-DFORMAT_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/Fixtures/FormatCompile"
-        "-DFORMAT_BINARY=${CMAKE_CURRENT_BINARY_DIR}/FormatCompile"
+        "-DFORMAT_BINARY=${PANGU_TEST_ARTIFACT_ROOT}/LogFormatCompile"
         -P
         "${CMAKE_CURRENT_SOURCE_DIR}/FormatCompileTests.cmake"
     BUILD_TARGETS
@@ -172,7 +172,7 @@ foreach(target IN ITEMS PanguLogFileTests PanguLogFileStoreFixture)
 endforeach()
 target_sources(PanguLogFileTests PRIVATE "${PROJECT_SOURCE_DIR}/Source/Runtime/Log/Private/SpdlogBackend.cpp")
 target_link_libraries(PanguLogFileTests PRIVATE ThirdParty::GoogleTestMain)
-target_compile_definitions(PanguLogFileTests PRIVATE PG_LOG_FILE_TEST_ROOT="${CMAKE_CURRENT_BINARY_DIR}/FileStoreCases")
+target_compile_definitions(PanguLogFileTests PRIVATE PG_LOG_FILE_TEST_ROOT="${PANGU_TEST_ARTIFACT_ROOT}/PanguLogFileTests")
 pangu_register_gtest(
     TARGET PanguLogFileTests
     BOUNDARY integration
@@ -188,7 +188,7 @@ pangu_register_test(
     COMMAND
         "${CMAKE_COMMAND}"
         "-DFIXTURE=$<TARGET_FILE:PanguLogFileStoreFixture>"
-        "-DWORK_ROOT=${CMAKE_CURRENT_BINARY_DIR}/FileStoreProcesses"
+        "-DWORK_ROOT=${PANGU_TEST_ARTIFACT_ROOT}/LogFileStoreProcesses"
         -P
         "${CMAKE_CURRENT_SOURCE_DIR}/RunFileStore.cmake"
     BUILD_TARGETS
@@ -206,7 +206,7 @@ add_executable(PanguLogInitializationFixture InitializationFixture.cpp)
 target_compile_definitions(
     PanguLogInitializationFixture
     PRIVATE
-        PG_LOG_INIT_TEST_ROOT="${CMAKE_CURRENT_BINARY_DIR}/InitializationCases"
+        PG_LOG_INIT_TEST_ROOT="${PANGU_TEST_ARTIFACT_ROOT}/LogInitializationFailures"
 )
 target_include_directories(PanguLogInitializationFixture PRIVATE "${PROJECT_SOURCE_DIR}/Source/Runtime/Log/Private")
 target_link_libraries(
@@ -277,7 +277,7 @@ add_executable(PanguLogLifetimeFixture LifetimeFixture.cpp)
 target_compile_definitions(
     PanguLogLifetimeFixture
     PRIVATE
-        PG_LOG_NATIVE_MARKER="${CMAKE_CURRENT_BINARY_DIR}/Lifetime/native-unloaded"
+        PG_LOG_NATIVE_MARKER="${PANGU_TEST_ARTIFACT_ROOT}/LogLifetime/native-unloaded"
 )
 target_link_libraries(
     PanguLogLifetimeFixture
@@ -316,7 +316,7 @@ pangu_register_test(
     COMMAND
         "${CMAKE_COMMAND}"
         "-DFIXTURE=$<TARGET_FILE:PanguLogLifetimeFixture>"
-        "-DWORK_ROOT=${CMAKE_CURRENT_BINARY_DIR}/Lifetime"
+        "-DWORK_ROOT=${PANGU_TEST_ARTIFACT_ROOT}/LogLifetime"
         -P
         "${CMAKE_CURRENT_SOURCE_DIR}/LifetimeTests.cmake"
     BUILD_TARGETS
@@ -346,7 +346,7 @@ target_include_directories(
 target_compile_definitions(
     PanguLogRuntimeNoAllocationFixture
     PRIVATE
-        PG_LOG_RUNTIME_ROOT="${CMAKE_CURRENT_BINARY_DIR}/RuntimeNoAllocation"
+        PG_LOG_RUNTIME_ROOT="${PANGU_TEST_ARTIFACT_ROOT}/LogRuntimeNoAllocation"
 )
 set_target_properties(
     PanguLogRuntimeNoAllocationFixture

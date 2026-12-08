@@ -41,7 +41,7 @@ if(NOT CMAKE_CROSSCOMPILING)
         PanguToolchainLinkTests
         PROPERTIES
             RUNTIME_OUTPUT_DIRECTORY
-                "${CMAKE_BINARY_DIR}/Tests/Toolchain"
+                "${PANGU_TEST_ARTIFACT_ROOT}/Toolchain"
     )
     pangu_register_test(
         NAME ToolchainLibraryLink

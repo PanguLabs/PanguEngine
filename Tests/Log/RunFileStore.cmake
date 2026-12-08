@@ -1,14 +1,10 @@
 cmake_minimum_required(VERSION 4.0)
-file(MAKE_DIRECTORY "${WORK_ROOT}")
+include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/Testing/TestWorkDirectory.cmake")
+_pangu_begin_test_run("${WORK_ROOT}")
 file(
     MAKE_DIRECTORY
         "${WORK_ROOT}/contention"
         "${WORK_ROOT}/crash"
-)
-file(
-    REMOVE
-    "${WORK_ROOT}/contention/ready"
-    "${WORK_ROOT}/contention/release"
 )
 # execute_process 的多个 COMMAND 同时启动；夹具使用固定标记进行有界握手。
 execute_process(

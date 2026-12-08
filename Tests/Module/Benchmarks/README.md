@@ -8,33 +8,33 @@ Windows PowerShell（BuildRoot 为 `D:/Git/PanguEngine/Build/Windows`）：
 
 ```powershell
 Set-Location D:/Git/PanguEngine
-cmake --preset windows -DPANGU_BUILD_BENCHMARKS=ON
-cmake --build --preset windows --target PanguModuleBenchmarks
+cmake --preset windows-tests -DPANGU_BUILD_BENCHMARKS=ON
+cmake --build Build/Windows/Tests/Engine --target PanguModuleBenchmarks
 New-Item -ItemType Directory -Force Build/Windows/BenchmarkResults/run
-& ./Build/Windows/Bin/PanguModuleBenchmarks.exe --benchmark_repetitions=5 --benchmark_out=Build/Windows/BenchmarkResults/run/results.json --benchmark_out_format=json
+& ./Build/Windows/Tests/Engine/Bin/PanguModuleBenchmarks.exe --benchmark_repetitions=5 --benchmark_out=Build/Windows/BenchmarkResults/run/results.json --benchmark_out_format=json
 ```
 
 使用 `ssh moozen-ubuntu` 登录 Ubuntu 真机后执行，BuildRoot 为 `$HOME/PanguEngineBuild/Linux`。
 
 ```sh
 cd /home/moozen/WindowsGit/PanguEngine
-cmake --preset linux -DPANGU_BUILD_BENCHMARKS=ON
-cmake --build --preset linux --target PanguModuleBenchmarks
+cmake --preset linux-tests -DPANGU_BUILD_BENCHMARKS=ON
+cmake --build "$HOME/PanguEngineBuild/Linux/Tests/Engine" --target PanguModuleBenchmarks
 mkdir -p "$HOME/PanguEngineBuild/Linux/BenchmarkResults/run"
-"$HOME/PanguEngineBuild/Linux/Bin/PanguModuleBenchmarks" --benchmark_repetitions=5 --benchmark_out="$HOME/PanguEngineBuild/Linux/BenchmarkResults/run/results.json" --benchmark_out_format=json
+"$HOME/PanguEngineBuild/Linux/Tests/Engine/Bin/PanguModuleBenchmarks" --benchmark_repetitions=5 --benchmark_out="$HOME/PanguEngineBuild/Linux/BenchmarkResults/run/results.json" --benchmark_out_format=json
 ```
 
 macOS shell（BuildRoot 为 `$HOME/PanguEngineBuild/macOS`）：
 
 ```sh
 cd /Users/moozen/WindowsGit/PanguEngine
-cmake --preset macos -DPANGU_BUILD_BENCHMARKS=ON
-cmake --build --preset macos --target PanguModuleBenchmarks
+cmake --preset macos-tests -DPANGU_BUILD_BENCHMARKS=ON
+cmake --build "$HOME/PanguEngineBuild/macOS/Tests/Engine" --target PanguModuleBenchmarks
 mkdir -p "$HOME/PanguEngineBuild/macOS/BenchmarkResults/run"
-"$HOME/PanguEngineBuild/macOS/Bin/PanguModuleBenchmarks" --benchmark_repetitions=5 --benchmark_out="$HOME/PanguEngineBuild/macOS/BenchmarkResults/run/results.json" --benchmark_out_format=json
+"$HOME/PanguEngineBuild/macOS/Tests/Engine/Bin/PanguModuleBenchmarks" --benchmark_repetitions=5 --benchmark_out="$HOME/PanguEngineBuild/macOS/BenchmarkResults/run/results.json" --benchmark_out_format=json
 ```
 
-仅冒烟时，将运行命令中的 `--benchmark_repetitions=5` 替换为 `--benchmark_dry_run`，使用独立 JSON 文件；不得将其当作正式测量。完成后在同一源码目录执行对应平台的 `cmake --preset <windows|linux|macos> -DBUILD_TESTING=ON -DPANGU_BUILD_ENGINE_TESTS=ON -DPANGU_BUILD_BENCHMARKS=OFF`，再构建所需测试集合，避免遗留 benchmark cache 状态。
+仅冒烟时，将运行命令中的 `--benchmark_repetitions=5` 替换为 `--benchmark_dry_run`，使用独立 JSON 文件。完成后在同一源码目录运行 `cmake --preset <平台名>-tests -DPANGU_BUILD_BENCHMARKS=OFF` 关闭基准，再构建所需测试集合。
 
 当前 v1.10.0 的三桌面验收和 Windows 基线见 [验收记录](../../../docs/superpowers/plans/2026-11-06-google-benchmark-1.10.0-validation.md)；旧 v1.9.5 基线保留为历史。
 
@@ -42,4 +42,4 @@ mkdir -p "$HOME/PanguEngineBuild/macOS/BenchmarkResults/run"
 
 两模式都显式构建并 dry run 全部六场景。CatalogCreate 的依赖业务输入和操作目的不变，但 Manager 接纳 Foundation/Log/Module 三个持久基础根；深复制、依赖检查及同步 Shutdown/析构成本仍在原区间，不用 PauseTiming 移走。Modular 的这些已链接 benchmark Query 是显式常驻集合，不测试动态 Load 吞吐。旧 StaticModuleHost 样本只有业务 Catalog，不能直接混合比较。新[验收记录](../../../docs/superpowers/plans/2026-11-06-module-manager-link-modes-validation.md)分别保存模式/源码/JSON，dry run 不建立新性能基线。
 
-模式循环使用 `cmake --preset <platform> -DPANGU_LINK_MODE=<Monolithic|Modular> -DPANGU_BUILD_BENCHMARKS=ON`，构建并以 `--benchmark_dry_run --benchmark_out=<独立结果文件> --benchmark_out_format=json` 运行。结束显式恢复桌面 Modular、BUILD_TESTING=ON、PANGU_BUILD_ENGINE_TESTS=ON、PANGU_BUILD_BENCHMARKS=OFF。
+模式切换时加 `--fresh` 重新配置 `<平台名>-tests` 并启用 `PANGU_BUILD_BENCHMARKS`，Monolithic 设置 `-DPANGU_TARGET_KIND=Game -DPANGU_LINK_MODE=Monolithic`。构建后以 `--benchmark_dry_run --benchmark_out=<独立结果文件> --benchmark_out_format=json` 运行。结束时用相同 preset 加 `--fresh` 恢复默认配置。

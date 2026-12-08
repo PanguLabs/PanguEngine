@@ -6,7 +6,7 @@
 
 测试分类、标签和运行集合的权威契约见[测试分类与运行契约](../wiki/foundation/testing.md)。本文件维护实际命令与测试生命周期。
 
-构建系统集成测试集中在 [BuildSystem](BuildSystem/README.md)，按 PluginIntegration、ProjectIntegration、TestInfrastructure 等职责组织。它承接原 `Tests/CMake/` 的正式覆盖，相关 CTest 使用同名职责前缀；文件及测试名称迁移映射见该目录 README，运行分层保持不变。
+构建系统集成测试按 PluginIntegration、ProjectContracts、TestInfrastructure 等职责组织。ProjectContracts 提供显式运行的桌面项目契约。构建系统共享夹具位于 BuildSystem/Fixtures，移动最终链接脚本位于 Toolchain/MobileLink。[构建系统集成测试](BuildSystem/README.md)
 
 Meta 首版的强类型访问、描述 Pin、真实卸载及 ARM64 移动最终链接入口见 [Meta 测试](Meta/README.md)，三桌面双模式与移动双模式证据见[Meta 正式验收](../docs/superpowers/plans/2026-11-09-pangumeta-tool-validation.md)。根 Full 包含 `BuildTools.PanguMetaTool` 的九个互斥组（Clang/IR/Request/Context/Ownership/Attr/CodeGen/Publish/Cli），其内层用例不与根调度数量累加。移动仅编译、最终链接和宿主产物检查。
 
@@ -35,7 +35,9 @@ Meta 首版的强类型访问、描述 Pin、真实卸载及 ARM64 移动最终�
 
 `Tests/` 保留测试源码、辅助脚本、夹具定义、必要输入和预期结果。需要版本化的二进制样本应有明确用途和来源；与运行时生成的产物区分。
 
-运行生成的日志、对象、归档、临时工程及缓存写入对应宿主的 BuildRoot；普通测试工作目录使用该构建树的测试子目录。普通测试不生成 AbiProfile 收据或兼容证明。可变夹具应在测试工作目录内生成或从只读输入复制，不直接修改共享源码中的正式文件。
+运行生成的日志、对象、归档、临时工程及缓存归属对应宿主的 BuildRoot。桌面测试在 `<平台 BuildRoot>/Tests/<测试单元>/` 保存生成物，测试单元使用可读的稳定名称。GoogleTest 用例目录保留 `<目标名>.<测试套件名>.<用例名>`，例如 `Tests/PanguMetaContextTests.MetaOwnership.ExistingAliases/`。每个用例在自己的目录运行并写入 `result.xml`。可变夹具在所属目录内生成或从只读输入复制。首次重置使用空目录并写入 `.pangu-test-run`。重跑前核对该标记的目录身份。若固定位置已有未标记的旧结果，整体备份后再运行。普通测试不生成 AbiProfile 收据或兼容证明，不直接修改共享源码中的正式文件。
+
+Engine 的桌面测试配置图固定在其平台构建根的 `Tests/Engine`。声明了自有 CTest 用例的 Project 将测试配置图放在自身平台构建根的 `Tests/Project`。Windows Project 平台构建根为 `<项目目录>/Build/Windows`，Linux 和 macOS 分别使用 `~/PanguProjectBuild/<项目名>/Linux` 和 `~/PanguProjectBuild/<项目名>/macOS`。各用例在所属平台构建根的 `Tests/<用例名>` 执行。
 
 各平台使用根目录 Preset 和隔离的 BuildRoot，具体路径以[构建系统](../wiki/foundation/build-system.md)为准。清理测试产物前确认没有任务使用；清理产物不删除正式测试源码，也不操作其他任务或平台的构建状态。
 
@@ -111,17 +113,17 @@ Linux/macOS 使用对应的 `linux` / `macos` 前缀和约定源码挂载路径�
 直接运行 test preset 前，必须先完成对应的 build preset，例如：
 
 ```sh
-cmake --preset windows
+cmake --preset windows-tests
 cmake --build --preset windows-precommit
 ctest --preset windows-precommit
 ```
 
-基础 `windows` build preset 仍是普通 ALL 构建，不保证独立宿主工具测试已准备；基础 test preset 与 full 选择一致。定向筛选可在完成相应构建后附加 CTest 的 `-R` 参数。
+基础 `windows` configure/build preset 用于产品构建，基础 test preset 与 full 选择一致，读取 `windows-tests` 配置的测试图。定向筛选可在完成相应构建后附加 CTest 的 `-R` 参数。
 
 以下示例先构建 precommit 集合，再用多个 `-L` 取交集；单个 `-L` 中的 `|` 取标签并集。两者都限定在已构建的 precommit 集合内：
 
 ```powershell
-cmake --preset windows
+cmake --preset windows-tests
 cmake --build --preset windows-precommit
 ctest --preset windows-precommit -L '^area\.module$' -L '^boundary\.integration$'
 ctest --preset windows-precommit -L '^area\.(module|foundation)$'
@@ -146,37 +148,25 @@ Module 基准的三桌面配置、采样与恢复命令见 [Benchmark 说明](Mo
 
 记录测试命令、源码版本或工作区状态、配置、实际结果，以及跳过、隔离、重跑和未验证范围。编译型测试即使没有对应的 CTest 条目，也应记录构建结果。不同提交或轮次的通过数量分别保留，不拼接成当前版本的完整矩阵通过结论。
 
-桌面测试 preset 在 `<用途>/<链接模式>/<配置>/` 配置 Engine 测试图。需要构建内置项目的集成用例显式选择清单，并对项目配置根调用正式目标。`ProjectIntegration.ExternalSwitch` 从实际内置清单枚举项目并逐项构建 `ForEditor`，同时保留外部项目严格版本锁和搬移后运行覆盖。[构建系统集成测试](BuildSystem/README.md)
+桌面 `<platform>-tests` preset 在 `<平台 BuildRoot>/Tests/Engine/` 配置 Engine 测试图。需要构建内置项目的专项显式选择清单，并对项目配置根调用正式目标。ProjectIntegration 的 BuildReuse 验证共享 Editor 的清单枚举和构建复用。[构建系统集成测试](BuildSystem/README.md)
 
 ## 双模式 ModuleManager 验收
 
 正式矩阵以[当前验收记录](../docs/superpowers/plans/2026-11-06-module-manager-link-modes-validation.md)为准。桌面默认 Modular；Monolithic 的旧有效 Module 覆盖保留，Modular 的 ModuleRegression 在独立子图自动执行，子标记只防递归。ModuleLinkModeMatrix/Switch 验证父模式、目标类型、非法值/中途改值和往返；真实 DLL 的 RTTI/Pin/Scope/物理卸载不能由静态归档替代。同根模式切换须等上一会话结束，最终 format/tidy/build/CTest 也串行。
 
-Android/iOS 两模式除正式根编译，还须显式运行 ProjectIntegration/CrossCompileTests.cmake，检查真实 Runtime/业务 Query、动态依赖、目标架构和最小宿主最终链接；不运行交叉目标 GTest，不宣称设备 RTTI/动态卸载、打包或签名。两模式六场景 benchmark 单独显式开启/dry run，完成恢复 OFF，新增常驻根成本保留在原计时区间，不混旧基线。
+Android/iOS 两模式除正式根编译，还须显式运行 Tests/Toolchain/MobileLink/CrossCompileTests.cmake，检查真实 Runtime/业务 Query、动态依赖、目标架构和最小宿主最终链接；不运行交叉目标 GTest，不宣称设备 RTTI/动态卸载、打包或签名。两模式六场景 benchmark 单独显式开启/dry run，完成恢复 OFF，新增常驻根成本保留在原计时区间，不混旧基线。
 
 ## 基础诊断与 Log 验收
 
 Tests/Foundation 与 Tests/Log 保留后端零分配、报告/卸载、Fatal 精确退出与负对照、格式子集、队列/竞争、文件分区/轮转、Flush/Stop、Host 和真实物理卸载回归。受监督程序是正式测试依赖，不因计划完成而删除。LogAssertConfig 在隔离子图运行 Release/Debug × Assert ON/OFF；不修改第三方 NDEBUG。
 
-三桌面正式验收先构建对应 full 目标再运行非空 full CTest，保留 ModuleRegression 和独立 Project；在固定已提交源码、override OFF 上按 Monolithic → Modular 执行。Full/Project Git 锁期间不修改共享 tracked 源码、文档或 HEAD。Android/iOS 两模式除正式根构建，另显式运行 ProjectIntegration/CrossCompileTests.cmake；它检查真实 LogSystem/FailureReport/Check 消费、Android 有类型 caller、ARM64 与动态依赖，拒绝宿主 LLVM/STL。移动不运行交叉 GTest，也不代表设备文件/线程/Fatal 验收。精确版本、命令、失败/重跑、计数及静态检查范围见[正式验收](../docs/superpowers/plans/2026-11-12-foundation-diagnostics-validation.md)。
+三桌面正式验收先构建对应 full 目标再运行非空 full CTest，保留 ModuleRegression 和独立 Project；在固定已提交源码、override OFF 上按 Monolithic → Modular 执行。Full/Project Git 锁期间不修改共享 tracked 源码、文档或 HEAD。Android/iOS 两模式除正式根构建，另显式运行 Tests/Toolchain/MobileLink/CrossCompileTests.cmake；它检查真实 LogSystem/FailureReport/Check 消费、Android 有类型 caller、ARM64 与动态依赖，拒绝宿主 LLVM/STL。移动不运行交叉 GTest，也不代表设备文件/线程/Fatal 验收。精确版本、命令、失败/重跑、计数及静态检查范围见[正式验收](../docs/superpowers/plans/2026-11-12-foundation-diagnostics-validation.md)。
 
-`ProjectIntegration.Base` 的 Base 场景验证 Enabled/Disabled、ServiceHosts 和锁失效；独立
-`ProjectIntegration.EmbeddedEngine` 验证 EngineOptIn 的真实 Full 构建、发现、owner 分类及反例恢复。
-两者各用独立冷根；Base 保留 900 秒监督，EmbeddedEngine 在 macOS 使用 1200 秒、其他平台
-保留 900 秒。macOS 完整冷场景实测 903.98 秒，新增余量只覆盖准备过程，不改变业务或发现期限。
-Full 必须选择两者，原覆盖不重复执行或删除。手动
-ProjectIntegrationTests.cmake 未指定阶段时仍运行 All。`PanguMetaProjectSwitch` 使用独立的嵌入根验证 A→B→A 实际运行和 no-op，并读取真实 fmt/spdlog 对象的 CRT/Debug 信息核对 B 的配置切换与 A 的 Debug 产物。
+独立 `EmbeddedProject` 用 Base 检查项目测试开关、服务宿主和锁失效，用 Engine 准备真实 Full 并验证发现、owner 分类和反例恢复。两个阶段使用独立冷根。
+`PanguMetaProjectSwitch` 使用各自的嵌入根验证 Baseline → Alternate → Baseline 的实际运行和 no-op，并读取真实 fmt/spdlog 对象的 CRT/Debug 信息，核对 Alternate 的配置切换与 Debug 产物。
 
-MyGamePluginCollaborationTests 仅在 macOS 显式设置 30 秒的启动发现窗口，测试自身仍为
-60 秒；外层准备场景按各自登记的 900 或 1500 秒执行。其余目标和平台保留 GoogleTest 默认 5 秒发现预算。
-这项容忍源自已记录的冷发现超时；系统扫描关联不是已完整证明的唯一原因，不能据此关闭安全检查。
-
-macOS 的 Owner 矩阵按独立冷工作量登记为四项：Base、Project、Provider 保留 900 秒，
-Engine 完整构建准备场景为 1500 秒（完整冷场景实测 1183.60 秒，不改变业务 deadline）。原
-ProjectIntegration.PluginTestOwnership 为 Base（origin 负例、NoPlugins、AllDisabled），另外登记
-ProjectIntegration.PluginTestOwnership.Project、ProjectIntegration.PluginTestOwnership.Engine、ProjectIntegration.PluginTestOwnership.Provider。
-每项从当前正式夹具准备完整输入/目标，单选不依赖历史日志或其他场景结果；原 All 块顺序和
-所有断言保持，Windows/Linux 默认继续执行 All，交叉测试 OFF 图不进入这些注册。
+`TestOwnership` 在 Windows 与 Ubuntu 执行 All，在 macOS 分别执行 Base、Project、Engine、Provider。每个阶段独立准备其夹具、目标和 CTest 发现。
+ProjectBehavior 复用启用测试目标的 Game Monolithic 消费图，直接运行 `MyGameProbe`、`MyGameGameplayPluginTests` 和 `MyGamePluginCollaborationTests`。两项 GoogleTest 按完整用例名筛选，并通过本次运行的 XML 核对各有一项成功执行。[专项命令](BuildSystem/ProjectIntegration/Desktop/README.md)
 
 ## EngineHost 生命周期验收
 
@@ -186,6 +176,6 @@ ProjectIntegration.PluginTestOwnership.Project、ProjectIntegration.PluginTestOw
 
 ## 项目产品与交付验收
 
-`ProjectIntegration.Manifest`、`Layout`、`NativeTargets`、`EditorActivation`、`ExternalSwitch`、`ProjectPlugins`、`GameEntry`、`Deployment` 与 `AndroidPackage` 按各自主机条件登记，分别检查清单、源码及产物归属、原生依赖、激活、外部图切换、插件隔离、业务渲染、可搬移目录与 Android 包隔离。ExternalSwitch 在正式共享 checkout 上验证修订；Linux 单项超时为 1800 秒。Engine CTest 使用引擎自带夹具，独立 RpgGame 在其仓库中维护产品身份与首帧启动断言。
+从仓库根显式运行 ProjectContracts，检查清单、源码与产物归属、原生依赖、插件隔离和版本锁。Game 入口、Editor 激活、构建复用和可搬移部署由 [项目集成桌面专项](BuildSystem/ProjectIntegration/Desktop/README.md) 验收，Android 打包见 [项目集成 Android 专项](BuildSystem/ProjectIntegration/Android/README.md)。独立 RpgGame 在其仓库维护产品身份与首帧启动断言。
 
-Windows 项目和插件的嵌套图以及 Renderer.ProjectShaders 在 `Build/Windows/T/<短键>` 生成可变夹具，避免宿主图目录、用例名与工具输出名叠加超过 Windows 文件名上限。短键由顶层构建图的物理路径与完整 CTest 名派生；同级 owner 文件保留两者，运行内按原先的 stage 和 runId 隔离。GoogleTest 仍为每个用例单独生成 XML。
+用例目录保留完整 CTest 名称，例如 `Tests/PluginIntegration.BuildToolConfigure/`、`Tests/TestInfrastructure.Registration/` 和 `Tests/Renderer.ProjectShaders/`。目录名中无法直接作为文件名的字符替换为 `_`。同级 `.owner` 文件记录完整 CTest 名称，配置或发现时检查目录归属。BuildTools 的独立测试图位于 `Tests/<工具名>/`，各工具组在 `Tests/BuildTools.<工具名>.<组名>/` 写入 `ctest.log` 和 CTest 生成的 `result.xml`。

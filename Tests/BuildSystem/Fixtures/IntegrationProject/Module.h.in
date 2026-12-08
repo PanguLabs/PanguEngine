@@ -1,0 +1,14 @@
+#pragma once
+
+#include <ModuleDescriptor.h>
+#include <ModuleIdentity.h>
+#include <@projectName@_@name@Export.h>
+
+#include <cstddef>
+
+// NOLINTNEXTLINE(readability-identifier-naming) -- 模块命名空间须与清单名称一致。
+namespace pg::project::@name@
+{
+inline constexpr module::ModuleId kModuleId{.Bytes = {std::byte{@id@}, std::byte{0x70}, std::byte{0x67}}};
+[[nodiscard]] @upperProject@_@upperName@_API const module::ModuleDefinition* QueryModule() noexcept;
+} // namespace pg::project::@name@

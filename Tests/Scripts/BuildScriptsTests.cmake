@@ -62,6 +62,9 @@ file(
 )
 file(COPY "${script}" DESTINATION "${fixture}/Scripts")
 file(WRITE "${fixture}/CMakePresets.json" "{}\n")
+if(NOT CMAKE_HOST_WIN32)
+    set(ENV{HOME} "${PANGU_TEST_ROOT}/home")
+endif()
 get_filename_component(scriptName "${script}" NAME)
 set(script "${fixture}/Scripts/${scriptName}")
 
@@ -202,18 +205,27 @@ foreach(
     _pangu_require_build_output("-DPANGU_LINK_MODE=Modular")
     _pangu_require_build_output("ConfigureEngineRoot.cmake")
     string(REPLACE "\\" "/" normalizedOutput "${output}")
-    if(NOT normalizedOutput MATCHES "-B [^\n]*Editor/Modular/Release[' ]*\r?\n")
-        message(FATAL_ERROR "Default configure must select the formal Editor configuration root: ${output}")
-    endif()
-    if(action STREQUAL "runtime")
-        _pangu_require_build_output("-DBUILD_TESTING=OFF")
-        _pangu_require_build_output("-DPANGU_BUILD_ENGINE_TESTS=OFF")
-    else()
+    if(action MATCHES "^(fast|precommit|full|benchmarks)$")
+        _pangu_require_build_output("--preset ${platform}-tests")
+        _pangu_require_build_output("-DtestGraph=ON")
+        if(NOT normalizedOutput MATCHES "-B [^\n]*Tests/Engine[' ]*\r?\n")
+            message(FATAL_ERROR "Test configure must select the fixed Engine test root: ${output}")
+        endif()
         _pangu_require_build_output("-DBUILD_TESTING=ON")
         _pangu_require_build_output("-DPANGU_BUILD_ENGINE_TESTS=ON")
+    else()
+        _pangu_reject_build_output("-DtestGraph=ON")
+        if(NOT normalizedOutput MATCHES "-B [^\n]*Editor/Modular/Release[' ]*\r?\n")
+            message(FATAL_ERROR "Default configure must select the formal Editor configuration root: ${output}")
+        endif()
+        _pangu_require_build_output("-DBUILD_TESTING=OFF")
+        _pangu_require_build_output("-DPANGU_BUILD_ENGINE_TESTS=OFF")
     endif()
     _pangu_reject_build_output("PANGU_BUILD_SAMPLES")
     if(action STREQUAL "benchmarks")
+        if(NOT normalizedOutput MATCHES "--build [^\n]*Tests/Engine([' ]|$)")
+            message(FATAL_ERROR "Benchmarks must build in the fixed Engine test graph: ${output}")
+        endif()
         _pangu_require_build_output("-DPANGU_BUILD_BENCHMARKS=ON")
         _pangu_require_build_output("-DPANGU_BUILD_META_BENCHMARKS=ON")
         _pangu_require_build_output("PanguModuleBenchmarks")
@@ -245,10 +257,10 @@ _pangu_run_build_script(
     build
     "${dry}"
     "${targetFlag}"
-    PanguMinimalHost
+    PanguEngineHost
 )
-_pangu_require_build_output("PanguMinimalHost")
-_pangu_require_build_output("-DPANGU_BUILD_ENGINE_TESTS=ON")
+_pangu_require_build_output("PanguEngineHost")
+_pangu_require_build_output("-DPANGU_BUILD_ENGINE_TESTS=OFF")
 _pangu_reject_build_output("PANGU_BUILD_SAMPLES")
 _pangu_run_build_script(
     0
@@ -339,9 +351,23 @@ _pangu_run_build_script(
     ${kindFlag}
     Game
 )
-_pangu_require_build_output("${gameModularPath}")
-_pangu_require_build_output("--target PanguTestsFast")
-_pangu_require_build_output("--test-dir")
+_pangu_require_build_output("-DPANGU_TARGET_KIND=Game")
+_pangu_require_build_output("--build --preset ${platform}-fast")
+_pangu_require_build_output("ctest --preset ${platform}-fast")
+string(REPLACE "\\" "/" normalizedOutput "${output}")
+if(NOT normalizedOutput MATCHES "-B [^\n]*Tests/Engine[' ]*\r?\n")
+    message(FATAL_ERROR "Explicit target kind must select the same Engine test root: ${output}")
+endif()
+_pangu_run_build_script(0 full ${dry} ${configFlag} Debug ${modeFlag} Monolithic ${kindFlag} Game ${jobsFlag} 2 ${freshFlag})
+_pangu_require_build_output("-DCMAKE_BUILD_TYPE=Debug")
+_pangu_require_build_output("-DPANGU_LINK_MODE=Monolithic")
+_pangu_require_build_output("-DPANGU_TARGET_KIND=Game")
+_pangu_require_build_output("--fresh")
+_pangu_require_build_output("--parallel 2")
+string(REPLACE "\\" "/" normalizedOutput "${output}")
+if(NOT normalizedOutput MATCHES "-B [^\n]*Tests/Engine[' ]*\r?\n")
+    message(FATAL_ERROR "Changing the configuration must select the same Engine test root: ${output}")
+endif()
 _pangu_run_build_script(
     0
     build
@@ -459,7 +485,8 @@ if(CMAKE_HOST_WIN32 OR CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
         "${modeFlag}"
         Modular
     )
-    _pangu_require_build_output("CrossCompileTests.cmake")
+    _pangu_require_build_output("Tests/Toolchain/MobileLink/CrossCompileTests.cmake")
+    _pangu_require_build_output("-DPANGU_TARGET_PRESET=${mobile}-arm64")
     string(REPLACE "\\" "/" output "${output}")
     if(NOT output MATCHES "-DPANGU_ENGINE_BUILD_ROOT=[^\n]*Game/Modular/Release")
         message(FATAL_ERROR "mobile-link must check its configured Release root: ${output}")

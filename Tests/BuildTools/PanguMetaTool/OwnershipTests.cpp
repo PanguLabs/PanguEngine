@@ -20,14 +20,17 @@ protected:
     {
         Root = std::filesystem::current_path() / "OwnershipFixture" /
                testing::UnitTest::GetInstance()->current_test_info()->name();
-        std::filesystem::create_directories(Root / "A");
-        std::filesystem::create_directories(Root / "B");
-        std::ofstream(Root / "A" / "Player.h") << "";
-        std::ofstream(Root / "B" / "Player.h") << "";
+        std::filesystem::create_directories(Root / "PrimaryHeaders");
+        std::filesystem::create_directories(Root / "AlternateHeaders");
+        std::ofstream(Root / "PrimaryHeaders" / "Player.h") << "";
+        std::ofstream(Root / "AlternateHeaders" / "Player.h") << "";
         Request.OutputRoot = Root / "Build" / "Generated" / "PanguMeta" / "Debug" / "Game";
         Request.EngineBuild = Root / "Build";
         std::filesystem::create_directories(Request.OutputRoot);
-        Request.Headers = {{.Path = Root / "A" / "Player.h", .Root = Root / "A", .Prefix = {}, .TypedAccess = true}};
+        Request.Headers = {{.Path = Root / "PrimaryHeaders" / "Player.h",
+                            .Root = Root / "PrimaryHeaders",
+                            .Prefix = {},
+                            .TypedAccess = true}};
         Request.Outputs = {"Public/Player.gen.h"};
     }
     void TearDown() override
@@ -40,7 +43,10 @@ protected:
 TEST_F(MetaOwnership, OutputMappingIsInjective)
 {
     ASSERT_TRUE(BuildOutputMapping(Request));
-    Request.Headers.push_back({.Path = Root / "B" / "Player.h", .Root = Root / "B", .Prefix = {}, .TypedAccess = true});
+    Request.Headers.push_back({.Path = Root / "AlternateHeaders" / "Player.h",
+                               .Root = Root / "AlternateHeaders",
+                               .Prefix = {},
+                               .TypedAccess = true});
     EXPECT_FALSE(ValidateOutputMapping(Request));
     Request.Headers.back().Prefix = "Extra";
     Request.Outputs.emplace_back("Public/Extra/Player.gen.h");
@@ -50,9 +56,9 @@ TEST_F(MetaOwnership, OutputMappingIsInjective)
     Request.Headers.front().Prefix = "../escape";
     EXPECT_FALSE(ValidateOutputMapping(Request));
     Request.Headers.front().Prefix.clear();
-    Request.Headers.front().Root = Root / "B";
+    Request.Headers.front().Root = Root / "AlternateHeaders";
     EXPECT_FALSE(ValidateOutputMapping(Request));
-    Request.Headers.front().Root = Root / "A";
+    Request.Headers.front().Root = Root / "PrimaryHeaders";
     Request.Headers.back().Prefix = "extra";
     Request.Headers.front().Prefix = "Extra";
     Request.Outputs = {"Public/Extra/Player.gen.h", "Public/extra/Player.gen.h"};
@@ -75,8 +81,8 @@ TEST_F(MetaOwnership, FixedSlotsAndConsumption)
     const auto result = BuildOutputMapping(Request);
     ASSERT_TRUE(result);
     EXPECT_EQ(result->size(), 4);
-    std::ofstream(Root / "A" / "ModuleMeta.h") << "";
-    Request.Headers.front().Path = Root / "A" / "ModuleMeta.h";
+    std::ofstream(Root / "PrimaryHeaders" / "ModuleMeta.h") << "";
+    Request.Headers.front().Path = Root / "PrimaryHeaders" / "ModuleMeta.h";
     EXPECT_FALSE(ValidateOutputMapping(Request));
     Request.Headers.clear();
     Request.Kind = TaskKind::kQuery;
@@ -98,8 +104,10 @@ TEST_F(MetaOwnership, ExistingAliases)
     std::filesystem::create_hard_link(Request.OutputRoot / "Public" / "Player.gen.h",
                                       Request.OutputRoot / "Public" / "Extra" / "Player.gen.h", error);
     ASSERT_FALSE(error) << error.message();
-    Request.Headers.push_back(
-        {.Path = Root / "B" / "Player.h", .Root = Root / "B", .Prefix = "Extra", .TypedAccess = true});
+    Request.Headers.push_back({.Path = Root / "AlternateHeaders" / "Player.h",
+                               .Root = Root / "AlternateHeaders",
+                               .Prefix = "Extra",
+                               .TypedAccess = true});
     Request.Outputs.emplace_back("Public/Extra/Player.gen.h");
     EXPECT_FALSE(ValidateOutputMapping(Request));
 
@@ -150,8 +158,10 @@ TEST_F(MetaOwnership, ExistingAliases)
 }
 TEST_F(MetaOwnership, ParentFileConflict)
 {
-    Request.Headers.push_back(
-        {.Path = Root / "B" / "Player.h", .Root = Root / "B", .Prefix = "Player.gen.h", .TypedAccess = true});
+    Request.Headers.push_back({.Path = Root / "AlternateHeaders" / "Player.h",
+                               .Root = Root / "AlternateHeaders",
+                               .Prefix = "Player.gen.h",
+                               .TypedAccess = true});
     Request.Outputs.emplace_back("Public/Player.gen.h/Player.gen.h");
     EXPECT_FALSE(ValidateOutputMapping(Request));
 }
@@ -159,19 +169,21 @@ TEST_F(MetaOwnership, UnicodeNamesAndCleanup)
 {
     const Path directory(u8"目录");
     const Path name(u8"角色.h");
-    std::filesystem::create_directories(Root / "A" / directory);
-    std::ofstream(Root / "A" / directory / name) << "";
-    Request.Headers.front().Path = Root / "A" / directory / name;
+    std::filesystem::create_directories(Root / "PrimaryHeaders" / directory);
+    std::ofstream(Root / "PrimaryHeaders" / directory / name) << "";
+    Request.Headers.front().Path = Root / "PrimaryHeaders" / directory / name;
     Request.Outputs = {Path(u8"Public/目录/角色.gen.h")};
     const auto unicodeMapping = ValidateOutputMapping(Request);
     ASSERT_TRUE(unicodeMapping) << (unicodeMapping ? ""
                                                    : unicodeMapping.error().front().Message + " " +
                                                          unicodeMapping.error().front().Source.File);
     EXPECT_TRUE(std::filesystem::is_empty(Request.OutputRoot));
-    std::filesystem::create_directories(Root / "B" / directory);
-    std::ofstream(Root / "B" / directory / name) << "";
-    Request.Headers.push_back(
-        {.Path = Root / "B" / directory / name, .Root = Root / "B", .Prefix = "Extra", .TypedAccess = true});
+    std::filesystem::create_directories(Root / "AlternateHeaders" / directory);
+    std::ofstream(Root / "AlternateHeaders" / directory / name) << "";
+    Request.Headers.push_back({.Path = Root / "AlternateHeaders" / directory / name,
+                               .Root = Root / "AlternateHeaders",
+                               .Prefix = "Extra",
+                               .TypedAccess = true});
     Request.Outputs.emplace_back(u8"Public/Extra/目录/角色.gen.h");
     EXPECT_TRUE(ValidateOutputMapping(Request));
     EXPECT_TRUE(std::filesystem::is_empty(Request.OutputRoot));
@@ -213,7 +225,7 @@ TEST_F(MetaOwnership, ScanQueryAndReservedSlots)
     Request.Outputs.pop_back();
     Request.Module.QuerySymbol.clear();
     EXPECT_FALSE(BuildOutputMapping(Request));
-    Request.Headers.front().Path = Root / "A" / "ModuleMeta.h";
+    Request.Headers.front().Path = Root / "PrimaryHeaders" / "ModuleMeta.h";
     std::ofstream(Request.Headers.front().Path) << "";
     Request.Headers.front().TypedAccess = true;
     Request.Headers.front().Description = false;
@@ -230,13 +242,13 @@ TEST_F(MetaOwnership, DirectoryAliasesAndEscape)
     std::error_code error;
     std::filesystem::create_directory_symlink(Request.OutputRoot / "Public", Request.OutputRoot / "Private", error);
     ASSERT_FALSE(error) << error.message();
-    Request.Headers.front().Path = Root / "A" / "ModuleMeta.h";
+    Request.Headers.front().Path = Root / "PrimaryHeaders" / "ModuleMeta.h";
     std::ofstream(Request.Headers.front().Path) << "";
     Request.Outputs = {"Public/ModuleMeta.gen.h"};
     EXPECT_FALSE(ValidateOutputMapping(Request));
-    std::filesystem::create_directory_symlink(Root / "B", Root / "A" / "Outside", error);
+    std::filesystem::create_directory_symlink(Root / "AlternateHeaders", Root / "PrimaryHeaders" / "Outside", error);
     ASSERT_FALSE(error) << error.message();
-    Request.Headers.front().Path = Root / "A" / "Outside" / "Player.h";
+    Request.Headers.front().Path = Root / "PrimaryHeaders" / "Outside" / "Player.h";
     Request.Outputs = {"Public/Outside/Player.gen.h"};
     EXPECT_FALSE(ValidateOutputMapping(Request));
 }

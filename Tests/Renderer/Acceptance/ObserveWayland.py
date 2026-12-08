@@ -139,10 +139,12 @@ def verify_window(args, tools, loader_debug):
                     "project shader color",
                     lambda: sample(initial, [(25, 40), (25, 60), (75, 40)], [wanted, wanted, "000000"], 4),
                 )
-                print(f"{args.project}: {pixels}", flush=True)
+                print(f"{args.project or args.executable}: {pixels}", flush=True)
                 control("kill")
                 if app.wait(timeout=8) != 0:
                     raise RuntimeError(f"Project shader fixture exited with {app.returncode}")
+                if args.loader_trace:
+                    print("Project shader fixture exit 0")
                 return
             if indexed:
                 positions = ((31.25, 31.25), (68.75, 68.75), (5, 5))

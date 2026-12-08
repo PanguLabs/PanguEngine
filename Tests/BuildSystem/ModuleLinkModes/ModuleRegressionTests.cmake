@@ -4,7 +4,7 @@ _pangu_run_link_mode_command(
     ""
     "${CMAKE_COMMAND}"
     -S
-    "${CMAKE_CURRENT_LIST_DIR}/RegressionFixture"
+    "${PANGU_SOURCE_ROOT}"
     -B
     "${PANGU_TEST_ROOT}/Monolithic"
     -G
@@ -14,6 +14,8 @@ _pangu_run_link_mode_command(
     "-DPANGU_SOURCE_ROOT=${PANGU_SOURCE_ROOT}"
     "-DPANGU_META_HOST_BUILD_ROOT=${PANGU_META_HOST_BUILD_ROOT}"
     -DPANGU_TEST_MODULE_MATRIX_CHILD=ON
+    -DPANGU_LINK_MODE=Monolithic
+    -DPANGU_TARGET_KIND=Game
     -DBUILD_TESTING=ON
     -DPANGU_BUILD_ENGINE_TESTS=ON
 )

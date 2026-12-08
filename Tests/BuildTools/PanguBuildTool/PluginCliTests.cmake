@@ -3,6 +3,8 @@ cmake_minimum_required(VERSION 4.0)
 if(NOT EXISTS "${PANGU_TOOL_EXE}" OR NOT DEFINED PANGU_TEST_ROOT)
     message(FATAL_ERROR "PluginCli requires PANGU_TOOL_EXE and PANGU_TEST_ROOT")
 endif()
+include("${CMAKE_CURRENT_LIST_DIR}/../../../cmake/Testing/TestWorkDirectory.cmake")
+_pangu_begin_test_run("${PANGU_TEST_ROOT}")
 set(engine "${PANGU_TEST_ROOT}/Engine")
 set(project "${PANGU_TEST_ROOT}/Project")
 file(

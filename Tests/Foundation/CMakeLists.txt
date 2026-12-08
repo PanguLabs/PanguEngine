@@ -82,7 +82,7 @@ pangu_register_test(
         "-DPANGU_FATAL_FIXTURE=$<TARGET_FILE:PanguFoundationFatalFixture>"
         "-DPANGU_ASSERTS=${PANGU_ENABLE_ASSERTS}"
         "-DPANGU_REENTRY_FIXTURE=$<TARGET_FILE:PanguFoundationFatalReentryFixture>"
-        "-DPANGU_TEST_ROOT=${CMAKE_BINARY_DIR}/Tests/Work/FoundationFatal"
+        "-DPANGU_TEST_ROOT=${PANGU_TEST_ARTIFACT_ROOT}/FoundationFatal"
         -P
         "${CMAKE_CURRENT_SOURCE_DIR}/FatalTests.cmake"
     BUILD_TARGETS

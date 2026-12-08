@@ -21,12 +21,12 @@
 桌面宿主使用根 Preset 的正式 BuildRoot。例如 Windows：
 
 ```sh
-cmake --preset windows
-cmake --build --preset windows
+cmake --preset windows-tests
+cmake --build Build/Windows/Tests/Engine
 ctest --preset windows -L '^area\.module$' --no-tests=error --output-on-failure
 ```
 
-Linux/macOS 替换为各自的 `linux`/`macos` Preset，源码仍读取约定共享挂载。夹具与生成 Catalog 放在宿主 BuildRoot；普通 Module 测试不生成 ABI 收据，也不修改共享测试源码。
+Linux/macOS 使用对应的 configure 和 CTest preset，构建对应平台根目录的 `Tests/Engine`，源码仍读取约定共享挂载。夹具与生成 Catalog 放在宿主 BuildRoot；普通 Module 测试不生成 ABI 收据，也不修改共享测试源码。
 
 普通单元、Mock 和真实集成从 `run.fast` 起执行；并发、Catalog 与析构检查从 `run.precommit` 起执行，均累计进入 `run.full`。
 真实集成与 Catalog 使用 `boundary.integration;area.module;owner.engine`，逐个 GTest 用例独立登记，默认超时 60 秒。

@@ -4,7 +4,7 @@
 
 PanguMetaTool 从 LLVM_ROOT 自动发现开发包，zlib/zstd 为同图普通私有目标，不需要独立环境准备目录或命令。Windows/MSVC STL、Linux/libstdc++、macOS/libc++；Clang 适配层 RTTI 匹配对应库，其他工具代码保留 RTTI。链接后自检失败阻断构建并移除失败工具，不编译 LLVM。生成器按目标数据库读取真实上下文，目标编译器编译生成 C++；移动图不导入 LLVM targets。每 Target/Config 唯一发布批次，内容相同保持 mtime、stamp 最后提交，失败可重试且只清理本批次拥有产物。
 
-Meta 生产缓存为 `<HostBuildRoot>/BuildTools/PanguMetaTool`，测试缓存为 `<HostBuildRoot>/Tests/BuildTools/PanguMetaTool`。根 Full 构建准备全部工具测试目标，再由九个互斥 `BuildTools.PanguMetaTool.Meta*` 组运行内层测试；内外层分别保留 JUnit/日志。原生工具输入失效才重建，共享宿主缓存有短期锁，普通 no-op 不启动工具。三桌面/ARM64 移动、性能、限制及决策归档见[正式验收](../docs/superpowers/plans/2026-11-09-pangumeta-tool-validation.md)。
+Meta 生产缓存为 `<HostBuildRoot>/BuildTools/PanguMetaTool`，测试缓存为 `<HostBuildRoot>/Tests/PanguMetaTool`。根 Full 构建准备全部工具测试目标，再由九个互斥 `BuildTools.PanguMetaTool.Meta*` 组运行内层测试；内外层分别保留 JUnit/日志。原生工具输入失效才重建，共享宿主缓存有短期锁，普通 no-op 不启动工具。三桌面/ARM64 移动、性能、限制及决策归档见[正式验收](../docs/superpowers/plans/2026-11-09-pangumeta-tool-validation.md)。
 
 `PanguBuildTool/` 是源码 Plugin 的独立 Build Tool，不是 Runtime Module，不提供 `Pangu::` Alias。已实现基于 `toml++` 的严格 `Plugin.toml` 校验、固定 Engine/Project 双根发现和稳定 JSON 输出。**所有顶层 Configure 固定配置、请求构建并执行该工具，包括零 Plugin**；首次实际编译，后续由独立 Ninja 图复用未变化的产物。普通无变更 Ninja 不启动工具或扫描插件。
 
@@ -19,27 +19,27 @@ Meta 生产缓存为 `<HostBuildRoot>/BuildTools/PanguMetaTool`，测试缓存�
 测试分类与单 BuildRoot 会话边界见[测试规范](../wiki/foundation/testing.md)。根调度与独立工具 CTest 的结果应分轮记录，不合并计数。
 
 Windows 验收入口如下；Linux/macOS 将 preset 改为 `linux` / `macos`，直接 CTest 的目录分别为
-`$HOME/PanguEngineBuild/Linux/Tests/BuildTools/PanguBuildTool` 和
-`$HOME/PanguEngineBuild/macOS/Tests/BuildTools/PanguBuildTool`。
+`$HOME/PanguEngineBuild/Linux/Tests/PanguBuildTool` 和
+`$HOME/PanguEngineBuild/macOS/Tests/PanguBuildTool`。
 
 ```sh
-cmake --preset windows
-cmake --build --preset windows --target PanguTestsPrecommit
-ctest --preset windows -R '^BuildTools[.]PanguBuildTool[.]' --no-tests=error --output-on-failure
-ctest --test-dir Build/Windows/Tests/BuildTools/PanguBuildTool --no-tests=error --output-on-failure
+cmake --preset windows-tests
+cmake --build --preset windows-precommit
+ctest --preset windows-precommit -R '^BuildTools[.]PanguBuildTool[.]' --no-tests=error --output-on-failure
+ctest --test-dir Build/Windows/Tests/PanguBuildTool --no-tests=error --output-on-failure
 ```
 
 根入口三个组依次选择 `^PanguPluginManifestTests[.]`、`^PanguPluginDiscoveryTests[.]`、
 `^PluginCli$`；独立宿主 CTest 仍按 GoogleTest 用例逐项登记。两个入口可分别使用，正式一轮
 完整验收从根入口调度一次，避免重复执行工具用例。内层失败、空匹配、缺程序、关键跳过
-均使根调度失败；每次原始 JUnit XML 和日志保存在根 BuildRoot 的
-`Tests/Results/BuildTools.PanguBuildTool.<Group>/`，GoogleTest XML 保存在宿主测试
-BuildRoot 的 `Tests/Results/<target>/`。
+均使根调度失败。组级日志和 JUnit XML 分别写入平台 BuildRoot 的
+`Tests/BuildTools.PanguBuildTool.<组名>/ctest.log` 和 `Tests/BuildTools.PanguBuildTool.<组名>/result.xml`。
+GoogleTest XML 写入 `Tests/<完整用例名>/result.xml`。
 
 也可直接配置独立工具工程，显式设置宿主 Clang、原生 Toolchain、`BUILD_TESTING=ON`
 及专用 binary directory；仅此开关开启时才访问根测试源码和固定 GoogleTest 依赖。
 普通 bootstrap 继续使用 `<BuildRoot>/BuildTools/PanguBuildTool` 与 `BUILD_TESTING=OFF`，
-不会访问根 `Tests/`。测试专用 `<BuildRoot>/Tests/BuildTools/PanguBuildTool` 与其缓存、产物完全分离。
+不会访问根 `Tests/`。测试专用 `<BuildRoot>/Tests/PanguBuildTool` 使用独立缓存和产物。
 测试程序保持工具自身无异常策略并保留 RTTI。CTest 为每例设置独立工作目录；直接批量运行
 `PanguPluginManifestTests` / `PanguPluginDiscoveryTests` 时，用 `cmake -E chdir <显式工作目录> <程序路径>`
 提供 BuildRoot 内已创建的工作目录。目录重解析逃逸在 Windows 使用真实 Junction，

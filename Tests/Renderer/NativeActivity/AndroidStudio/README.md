@@ -7,7 +7,7 @@ $project = (Resolve-Path Projects/OriginGame).Path
 .\Templates\Android\gradlew.bat -p Templates/Android :app:assembleAgdkDebug "-PpanguProject=$project" -PpanguLinkMode=Monolithic
 ```
 
-APK 位于项目的 `Build/Android/Gradle/<链接模式>/app/outputs/apk/agdk/debug/`。从同目录的 `output-metadata.json` 读取 `applicationId`，用 `Observe.ps1 -LogPath <文件> -ProjectPackage <applicationId>` 验证默认场景。追加 `-Scene clear|triangle|indexed-mesh|mesh-transform` 可用同一安装包验证显式场景。
+APK 位于项目的 `Build/Android/Gradle/<链接模式>/app/outputs/apk/agdk/debug/`，例如 `OriginGame-Monolithic-Debug.apk`。从同目录的 `output-metadata.json` 读取 `applicationId`（OriginGame 为 `org.panguengine.origingame`），用 `Observe.ps1 -LogPath <文件> -ProjectPackage <applicationId>` 验证默认场景。追加 `-Scene clear|triangle|indexed-mesh|mesh-transform` 可用同一安装包验证显式场景。
 
 共享包装器使用 Python 3 在启动 Gradle 前选择对应的 `GradleCache/`，支持 `-P`、`--project-prop` 和 `ORG_GRADLE_PROJECT_*` 参数。直接通过 Android Studio 或 `gradle.properties` 选择产品项目时，在 Gradle 参数中指定 `--project-cache-dir <项目>/Build/Android/Gradle/<链接模式>/GradleCache`。模板会校验实际目录，避免 Gradle 在切换项目时清理上一个 APK。默认的 Monolithic 测试夹具可以直接从 Studio 打开运行。
 

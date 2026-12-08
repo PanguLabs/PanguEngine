@@ -54,7 +54,7 @@ NoAllocationFixture；Windows 严格核对真实 `_ITERATOR_DEBUG_LEVEL=0/2`，D
 
 实际应用对单次正常 Info 提交如实交付两个互斥结果：接受时读取真实文件并输出完整交付；合法首条竞争拒收时输出不完整和累计 dropped=1，但业务关闭仍可成功。双路故障、异常 Closed/Disabled/Filtered 或统计不一致依旧失败。Project 的统一 CheckLogOutcome 精确检查唯一一行 H/accepted/dropped/两路送达/资源释放/完整性，不把拒收写成 complete。
 
-桌面先构建 `PanguLogLifetimeFixture PanguLogRuntimeNoAllocationFixture`，再以根 preset 运行 `ctest --preset windows -R '^LogLifetime$|^LogRuntimeNoAllocation$' --no-tests=error --output-on-failure`；Linux/macOS 使用对应 preset 与隔离 BuildRoot。受监督进程均有明确退出码和超时，错误退出或崩溃不能充当成功。
+Windows 运行 `cmake --preset windows-tests` 配置测试图，然后执行 `cmake --build Build/Windows/Tests/Engine --target PanguLogLifetimeFixture PanguLogRuntimeNoAllocationFixture` 和 `ctest --preset windows -R '^LogLifetime$|^LogRuntimeNoAllocation$' --no-tests=error --output-on-failure`。Linux/macOS 使用对应的 configure 和 CTest preset，构建对应平台根目录的 `Tests/Engine`。受监督进程均有明确退出码和超时，错误退出或崩溃不能充当成功。
 
 基准显式 `-DPANGU_BUILD_BENCHMARKS=ON` 后构建运行 `PanguLogBenchmarks`，完成恢复 OFF。程序输出每场景样本数、均值、p50/p95/p99，单位 ns，不设性能门槛。Disabled 10000 次、Accepted 2000 次（队列 4096、32 预留、16 MiB 预算）、FullDrop/ContentionDrop 各 10000 次（队列 8、1 预留）、报告构造复制 10000 次、真实双输出提交加 Flush 100 次。提交全部经过真实 Writer 存活/接纳 Gate；私有屏障只控制消费者调度，竞争场景明确持有真实队列锁以稳定量测拒收分支。Accepted 不包含随后异步 I/O，FullDrop/ContentionDrop 包含同步格式化；双输出包含消费者调度与原生刷新，目录准备/初始化/最终 Stop 排除于计时。计时包含两次 steady_clock 读取，不做空操作扣除；样本缓存、排序和输出在计时外。
 

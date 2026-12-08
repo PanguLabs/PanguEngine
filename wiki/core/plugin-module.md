@@ -60,7 +60,7 @@ Plugin / Module 体系要兼顾静态构建与动态扩展、Game 与 Editor 运
 2. **Module 生命周期受控**：不是成功载入镜像就等于初始化或具备可运行服务。
 3. **依赖先于使用**：启动、停止和卸载必须考虑 Module 间引用以及外部持有的资源、任务、回调。
 4. **安全卸载优先**：发现仍有使用者时拒绝或推迟卸载，不允许忽略悬空引用；动态库句柄与 CodePin 由现有 Module 机制维护，不建立独立 BinaryImageManager。
-5. **统一链接模式**：依据 [ADR-0015](../decisions/0015-unified-link-modes-module-manager.md)，同图 `PANGU_LINK_MODE=Monolithic|Modular` 统一全部 Module 为 STATIC/SHARED，桌面默认 Modular、移动默认 Monolithic，父 Project 控制 Engine 子目录；ThirdParty 按自身用途。不建同 Module 双变体或同库 Catalog。
+5. **统一链接模式**由 `PANGU_LINK_MODE=Monolithic|Modular` 指定，同图全部 Module 使用 STATIC 或 SHARED。桌面默认 Modular，移动默认 Monolithic。Project 消费图与所选 Engine 生产图使用相同模式。ThirdParty 按各自用途选择链接类型。每个 Module 在同图只有一个库目标，Catalog 按宿主生成。[ADR-0015](../decisions/0015-unified-link-modes-module-manager.md)
 6. **统一 C++23 Module 入口，无强制 C Bootstrap**：STATIC Catalog 和 SHARED Query 都返回同一种 C++23 ModuleDefinition，SHARED 仅保留固定 `extern "C"` 符号用于定位；不需要独立 C POD Discovery 或人工维护的 C 注册桥。同树源码构建不运行 AbiProfile，独立 Pangu 插件 ABI Preflight 路线已由 ADR-0014 终止；运行时入口与 CodePin 仍须校验。
 7. **ABI 边界**：受控同树 C++ 构建可以在满足所有权与生命周期契约下交换兼容 STL 类型，不运行 AbiProfile；普通第三方预编译库按自身 Toolchain/ABI 契约审查，不采用独立 Pangu Plugin 的过时 Preflight 流程。历史 strict-v1 Fingerprint 不再是普通构建协议。
 8. **构建与发现分离**：`Plugin.toml` 是固定两根配置期身份发现的必需文件；`CMakeLists.txt` 是唯一构建依赖权威。所有候选 Manifest 均校验；`PANGU_ENABLED_PLUGINS` 显式启用且 `EXCLUDE_FROM_ALL` 不自动编译。实际编译由消费者 Target 决定；运行时显式候选接纳/注册/激活由 ModuleManager 协调，完整产品清单另行设计。

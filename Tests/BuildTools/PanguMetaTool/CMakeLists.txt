@@ -22,10 +22,11 @@ foreach(
         LongModuleEntryRespectsColumnLimit
 )
     pangu_register_test(
-        NAME MetaCodeGen.${case}
+        NAME PanguMetaCodeGenTests.MetaCodeGen.${case}
         COMMAND
             "$<TARGET_FILE:PanguMetaCodeGenTests>"
             --gtest_filter=MetaCodeGen.${case}
+            --gtest_output=xml:result.xml
         BOUNDARY unit
         AREA build
         TIER precommit
@@ -49,7 +50,7 @@ pangu_register_test(
         "${CMAKE_COMMAND}"
         "-DPG_TOOL=$<TARGET_FILE:PanguMetaTool>"
         "-DPG_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}"
-        "-DPG_BINARY=${CMAKE_CURRENT_BINARY_DIR}/Consumer"
+        "-DPG_BINARY=${PANGU_TEST_ARTIFACT_ROOT}/MetaCli.ConsumerPipeline"
         "-DPG_ENGINE=${PANGU_ENGINE_ROOT}"
         "-DPG_COMPILER=${PANGU_META_HOST_COMPILER}"
         "-DPG_RESOURCE=${PANGU_META_RESOURCE_DIR}"
@@ -96,10 +97,11 @@ if(UNIX)
 endif()
 foreach(case IN LISTS publishCases)
     pangu_register_test(
-        NAME MetaPublish.${case}
+        NAME PanguMetaPublishTests.MetaPublish.${case}
         COMMAND
             "$<TARGET_FILE:PanguMetaPublishTests>"
             --gtest_filter=MetaPublish.${case}
+            --gtest_output=xml:result.xml
         BOUNDARY integration
         AREA build
         TIER precommit
@@ -162,10 +164,11 @@ foreach(
         CMakeCodeViewDebugContext
 )
     pangu_register_test(
-        NAME MetaContext.${case}
+        NAME PanguMetaContextTests.MetaContext.${case}
         COMMAND
             "$<TARGET_FILE:PanguMetaContextTests>"
             --gtest_filter=MetaContext.${case}
+            --gtest_output=xml:result.xml
         BOUNDARY integration
         AREA build
         TIER precommit
@@ -186,10 +189,11 @@ foreach(
         DirectoryAliasesAndEscape
 )
     pangu_register_test(
-        NAME MetaOwnership.${case}
+        NAME PanguMetaContextTests.MetaOwnership.${case}
         COMMAND
             "$<TARGET_FILE:PanguMetaContextTests>"
             --gtest_filter=MetaOwnership.${case}
+            --gtest_output=xml:result.xml
         BOUNDARY unit
         AREA build
         TIER precommit
@@ -219,10 +223,11 @@ foreach(
         MissingOutputsAreProspective
 )
     pangu_register_test(
-        NAME MetaRequest.${case}
+        NAME PanguMetaRequestTests.MetaRequest.${case}
         COMMAND
             "$<TARGET_FILE:PanguMetaRequestTests>"
             --gtest_filter=MetaRequest.${case}
+            --gtest_output=xml:result.xml
         BOUNDARY unit
         AREA build
         TIER precommit
@@ -232,10 +237,11 @@ foreach(
 endforeach()
 foreach(case IN ITEMS OptionalIdentityAndMerge OrderIsDeterministic OwnsDataAfterInputDestruction CanonicalFileAliases)
     pangu_register_test(
-        NAME MetaIR.${case}
+        NAME PanguMetaModelTests.MetaIR.${case}
         COMMAND
             "$<TARGET_FILE:PanguMetaModelTests>"
             --gtest_filter=MetaIR.${case}
+            --gtest_output=xml:result.xml
         BOUNDARY unit
         AREA build
         TIER precommit
@@ -253,10 +259,11 @@ target_link_libraries(
         ThirdParty::GoogleTestMain
 )
 pangu_register_test(
-    NAME MetaClang.AcceptsCompatibleClang
+    NAME PanguMetaClangTests.MetaClang.AcceptsCompatibleClang
     COMMAND
         "$<TARGET_FILE:PanguMetaClangTests>"
         --gtest_filter=MetaClang.AcceptsCompatibleClang
+        --gtest_output=xml:result.xml
     BOUNDARY integration
     AREA build
     TIER precommit
@@ -291,7 +298,7 @@ foreach(
         COMMAND
             "${CMAKE_COMMAND}"
             "-DPG_SOURCE=${PROJECT_SOURCE_DIR}"
-            "-DPG_BINARY=${CMAKE_BINARY_DIR}/Discovery/${case}"
+            "-DPG_BINARY=${PANGU_TEST_ARTIFACT_ROOT}/MetaClang.${case}"
             "-DPG_LLVM_ROOT=${llvmRoot}"
             "-DPG_ENGINE=${PANGU_ENGINE_SOURCE_DIR}"
             "-DPG_CASE=${case}"
@@ -328,7 +335,7 @@ pangu_register_test(
     COMMAND
         "${CMAKE_COMMAND}"
         "-DPG_TOOL=$<TARGET_FILE:PanguMetaTool>"
-        "-DPG_BINARY=${CMAKE_CURRENT_BINARY_DIR}/CliUsage"
+        "-DPG_BINARY=${PANGU_TEST_ARTIFACT_ROOT}/MetaClang.CliUsage"
         -DPG_CLI_USAGE=ON
         -P
         "${CMAKE_CURRENT_SOURCE_DIR}/CliUsageTests.cmake"
@@ -378,10 +385,11 @@ foreach(
         ConstantStringStorage
 )
     pangu_register_test(
-        NAME MetaAttr.${case}
+        NAME PanguMetaAttrTests.MetaAttr.${case}
         COMMAND
             "$<TARGET_FILE:PanguMetaAttrTests>"
             --gtest_filter=MetaAttr.${case}
+            --gtest_output=xml:result.xml
         BOUNDARY integration
         AREA build
         TIER precommit

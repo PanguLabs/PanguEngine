@@ -30,7 +30,7 @@ pangu_register_test(
     COMMAND
         "${CMAKE_COMMAND}"
         "-DPANGU_SOURCE_ROOT=${PROJECT_SOURCE_DIR}"
-        "-DPANGU_TEST_ROOT=${CMAKE_BINARY_DIR}/Tests/Work/LocalBuildScripts"
+        "-DPANGU_TEST_ROOT=${PANGU_TEST_ARTIFACT_ROOT}/LocalBuildScripts"
         -P
         "${CMAKE_CURRENT_SOURCE_DIR}/Scripts/BuildScriptsTests.cmake"
     BOUNDARY system
@@ -96,7 +96,7 @@ pangu_add_build_tools_tests(
         PanguMetaTool
         PanguMetaClangTests
         PanguMetaDependencySmoke
-    TEST_REGEX "^MetaClang[.]"
+    TEST_REGEX "^(PanguMetaClangTests[.])?MetaClang[.]"
 )
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     # 外层需要容纳两个 600 秒的发现用例及组内其余检查。
@@ -116,11 +116,9 @@ foreach(
         Cli
 )
     set(target "PanguMeta${group}Tests")
-    set(expression "^Meta${group}[.]")
     set(rootGroup "Meta${group}")
     set(boundary integration)
     if(group STREQUAL "Model")
-        set(expression "^MetaIR[.]")
         set(rootGroup MetaIR)
         set(boundary unit)
     elseif(group STREQUAL "Ownership")
@@ -130,6 +128,11 @@ foreach(
         set(target PanguMetaTool)
     elseif(group STREQUAL "Request" OR group STREQUAL "CodeGen")
         set(boundary unit)
+    endif()
+    if(group STREQUAL "Cli")
+        set(expression "^${rootGroup}[.]")
+    else()
+        set(expression "^${target}[.]${rootGroup}[.]")
     endif()
     pangu_add_build_tools_tests(
         TOOL_NAME PanguMetaTool

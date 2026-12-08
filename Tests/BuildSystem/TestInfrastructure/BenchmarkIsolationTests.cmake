@@ -1,11 +1,6 @@
 cmake_minimum_required(VERSION 4.0)
 include("${CMAKE_CURRENT_LIST_DIR}/TestInfrastructureHelpers.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/../NativeEngineFixture.cmake")
-if(CMAKE_HOST_WIN32)
-    string(SHA256 key "${PANGU_TEST_ROOT}")
-    string(SUBSTRING "${key}" 0 16 key)
-    set(PANGU_TEST_ROOT "${PANGU_ENGINE_ROOT}/Build/Windows/Tests/BI/${key}")
-endif()
 set(engineFixture "${PANGU_TEST_ROOT}/Engine")
 _pangu_prepare_native_engine_fixture(
     "${PANGU_ENGINE_ROOT}"

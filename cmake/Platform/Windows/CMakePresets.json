@@ -21,7 +21,17 @@
         "CMAKE_CXX_COMPILER": "$env{LLVM_ROOT}/bin/clang++.exe",
         "CMAKE_CXX_COMPILER_CLANG_SCAN_DEPS": "$env{LLVM_ROOT}/bin/clang-scan-deps.exe",
         "PANGU_TARGET_KIND": "Editor",
-        "PANGU_ENGINE_PRODUCER": true
+        "PANGU_ENGINE_PRODUCER": true,
+        "BUILD_TESTING": false
+      }
+    },
+    {
+      "name": "windows-tests",
+      "inherits": "windows",
+      "binaryDir": "${sourceDir}/Build/Windows/Tests/Engine",
+      "cacheVariables": {
+        "BUILD_TESTING": true,
+        "PANGU_BUILD_ENGINE_TESTS": true
       }
     },
     {
@@ -50,7 +60,7 @@
     },
     {
       "name": "windows-fast",
-      "configurePreset": "windows",
+      "configurePreset": "windows-tests",
       "targets": [
         "PanguTestsFast"
       ],
@@ -58,7 +68,7 @@
     },
     {
       "name": "windows-precommit",
-      "configurePreset": "windows",
+      "configurePreset": "windows-tests",
       "targets": [
         "PanguTestsPrecommit"
       ],
@@ -66,7 +76,7 @@
     },
     {
       "name": "windows-full",
-      "configurePreset": "windows",
+      "configurePreset": "windows-tests",
       "targets": [
         "PanguTestsFull"
       ],
@@ -84,7 +94,7 @@
   "testPresets": [
     {
       "name": "windows",
-      "configurePreset": "windows",
+      "configurePreset": "windows-tests",
       "output": {
         "outputOnFailure": true
       },
@@ -95,7 +105,7 @@
     },
     {
       "name": "windows-fast",
-      "configurePreset": "windows",
+      "configurePreset": "windows-tests",
       "output": {
         "outputOnFailure": true
       },
@@ -111,7 +121,7 @@
     },
     {
       "name": "windows-precommit",
-      "configurePreset": "windows",
+      "configurePreset": "windows-tests",
       "output": {
         "outputOnFailure": true
       },
@@ -127,7 +137,7 @@
     },
     {
       "name": "windows-full",
-      "configurePreset": "windows",
+      "configurePreset": "windows-tests",
       "output": {
         "outputOnFailure": true
       },
@@ -139,12 +149,12 @@
     {
       "name": "windows-game-monolithic",
       "inherits": "windows",
-      "configurePreset": "windows-game-monolithic"
+      "configurePreset": "windows-tests"
     },
     {
       "name": "windows-game-modular",
       "inherits": "windows",
-      "configurePreset": "windows-game-modular"
+      "configurePreset": "windows-tests"
     }
   ],
   "workflowPresets": [
@@ -153,7 +163,7 @@
       "steps": [
         {
           "type": "configure",
-          "name": "windows"
+          "name": "windows-tests"
         },
         {
           "type": "build",
@@ -170,7 +180,7 @@
       "steps": [
         {
           "type": "configure",
-          "name": "windows"
+          "name": "windows-tests"
         },
         {
           "type": "build",
@@ -187,7 +197,7 @@
       "steps": [
         {
           "type": "configure",
-          "name": "windows"
+          "name": "windows-tests"
         },
         {
           "type": "build",

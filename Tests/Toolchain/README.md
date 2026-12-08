@@ -11,20 +11,20 @@
 - `LinkProbe.cpp`：桌面构建 `PanguToolchainLinkTests`，实际链接两座库，CTest 名 `ToolchainLibraryLink`，运行时验证跨库 `std::expected<int, int>`；Modular 下显式导入 Probe 函数。
 - `Flecs/CompileProbe.cpp`：`FlecsCompileProbe` 验证 `ThirdParty::Flecs` 的链接模式、公开宏和原生 C++23 消费。桌面生成可执行文件，交叉编译生成 STATIC 归档。
 
-上述 Toolchain 测试的静态库、导入库、动态库及链接验证程序统一输出到所属宿主
-`<BuildRoot>/Tests/Toolchain/`，不在 BuildRoot 顶层另建 `Probe` 目录。
+上述 Toolchain 测试的静态库、导入库、动态库及链接验证程序在桌面平台输出到
+`<平台构建根>/Tests/Toolchain/`，移动平台输出到对应配置构建根的 `Tests/Toolchain/`。
 
 桌面正式构建：
 
 ```sh
-cmake --preset windows
+cmake --preset windows-tests
 cmake --build --preset windows-full
 ctest --preset windows-full -R '^ToolchainLibraryLink$' --output-on-failure
 ```
 
 完整验证可用 `cmake --workflow --preset windows-full`；普通 ALL 构建不保证独立宿主测试已准备。Linux/macOS 改用相应 preset。Android/iOS 默认 `BUILD_TESTING=OFF`；要检查上述编译型 target，可在 configure 时显式追加 `-DBUILD_TESTING=ON`。这不验证设备执行或独立预编译 SDK 的 ABI 兼容。
 
-macOS 的 `Renderer.TriangleLink` 使用 Engine Git 锁构建独立 `FirstTriangle` Project，检查同一绘制回调和 Renderer 入口的最终链接。该用例通过 `ctest --preset macos --no-tests=error -R '^Renderer[.]TriangleLink$'` 选取，无需 Metal 着色器编译器和窗口。
+macOS 的 `Renderer.TriangleLink` 使用 Engine Git 锁构建独立 `FirstTriangle` Project，检查同一绘制回调和 Renderer 入口的最终链接。运行 `cmake --preset macos-tests` 后，用 `ctest --preset macos --no-tests=error -R '^Renderer[.]TriangleLink$'` 选取该用例，无需 Metal 着色器编译器和窗口。
 
 ## 现行移动端真实 Module 最终链接
 
@@ -46,13 +46,13 @@ Linux 首帧使用原生 Wayland 桌面。Ubuntu 构建依赖包括 `libwayland-
 在 `moozen-ubuntu` 的共享源码根运行以下命令。桌面验收使用 Python 3、Sway（含 `swaymsg`）和 `grim`。通过 SSH 执行时，使用桌面会话所属用户的 `XDG_RUNTIME_DIR` 和 `WAYLAND_DISPLAY`（本机桌面为 `wayland-0`）。
 
 ```sh
-cmake --preset linux
+cmake --preset linux-tests
 ctest --preset linux --no-tests=error -R '^Renderer[.]DesktopFrame$' --output-on-failure
 ```
 
 `Renderer.DesktopFrame` 构建、搬移并运行独立 Project。[Wayland 观察器](../Renderer/Acceptance/ObserveWayland.py) 清除 X11 显示入口，在隔离的嵌套桌面按 PID 定位窗口。它先采样 720×480 窗口的中心像素 `#3F99C8`，调整到 560×360 后触发换色，确认 `#FF0000` 与至少 120 次呈现请求，再由合成器关闭窗口并检查进程成功退出。该轮的像素与退出摘要保存在测试运行目录的 `deployment.log`，逐帧计数在 `Deploy/first-frame.stdout`。[Renderer 接入规格](../../docs/superpowers/specs/2026-11-20-renderer-forge-igraphics-design.md)
 
-配置 Linux preset 时传入 `-DPANGU_BUILD_TRIANGLE_SHADER_CHECK=ON` 注册 `Renderer.DesktopTriangle`。它复用搬移部署和合成器关窗，在同一 Sway 窗口的四个采样点验证初始三角形、同交换链代次换位和 resize 后的绘制。`deployment.log` 记录三阶段尺寸、view ID、RGB 和呈现请求汇总，`Deploy/first-triangle.stdout` 保留原始交换链与逐帧记录。[首个三角形验收](../../docs/superpowers/plans/2026-11-25-renderer-first-triangle.md#首轮平台验收)
+配置 `linux-tests` 时传入 `-DPANGU_BUILD_TRIANGLE_SHADER_CHECK=ON` 注册 `Renderer.DesktopTriangle`。它复用搬移部署和合成器关窗，在同一 Sway 窗口的四个采样点验证初始三角形、同交换链代次换位和 resize 后的绘制。`deployment.log` 记录三阶段尺寸、view ID、RGB 和呈现请求汇总，`Deploy/first-triangle.stdout` 保留原始交换链与逐帧记录。[首个三角形验收](../../docs/superpowers/plans/2026-11-25-renderer-first-triangle.md#首轮平台验收)
 
 2026-11-23 在 `moozen-ubuntu` 验证了 `f2d551d` 加本轮未提交修复的 Release / Modular 工作区。独立 Project 使用本地源码锁覆盖。上述预览 CTest 在嵌套 Sway 中采到两种指定颜色和尺寸，并由合成器关闭成功。原生 Ubuntu v6 桌面运行了 120 次呈现请求，零跳帧。另用隔离的 Mutter 46 虚拟显示器最小化窗口，稳定后一秒内计数保持 98，恢复后增长至 160，随后收到关闭事件并正常退出。预览关闭的独立 Project 在无显示服务时通过 Open 拒绝检查。恢复预览和本地覆盖为 OFF 后，16 项 Renderer 单测及 Vulkan 导出符号检查通过，其中无可用呈现队列与查询失败由单测覆盖。
 
@@ -64,7 +64,7 @@ ctest --preset linux --no-tests=error -R '^Renderer[.]DesktopFrame$' --output-on
 正式根分别 `cmake --preset android-arm64|ios-arm64 -DPANGU_LINK_MODE=<Monolithic|Modular> -DBUILD_TESTING=ON -DPANGU_BUILD_ENGINE_TESTS=ON` 并用对应 build preset 编译，再显式执行：
 
 ```sh
-cmake -DPANGU_ENGINE_SOURCE_DIR=<共享源码根> -DPANGU_TEST_ROOT=<本平台BuildRoot>/Tests/ModuleLinkModes/<模式> -DPANGU_TARGET_PRESET=<android-arm64|ios-arm64> -DPANGU_LINK_MODE=<模式> -P Tests/BuildSystem/ProjectIntegration/CrossCompileTests.cmake
+cmake -DPANGU_ENGINE_SOURCE_DIR=<共享源码根> -DPANGU_TEST_ROOT=<本平台BuildRoot>/Tests/ModuleLinkModes/<模式> -DPANGU_TARGET_PRESET=<android-arm64|ios-arm64> -DPANGU_LINK_MODE=<模式> -P Tests/Toolchain/MobileLink/CrossCompileTests.cmake
 ```
 
 Android Windows 宿主根为 `D:/Git/PanguEngine`，iOS 在 `ssh -o BatchMode=yes moozen-macos` 的 `/Users/moozen/WindowsGit/PanguEngine` 执行，源码不能复制到临时目录。夹具只在平台 BuildRoot 生成可变 Project；Engine 仍指共享源码。Monolithic 真归档进入 Android 原生宿主 .so/iOS Mach-O executable；Modular 真实 Foundation/Module/业务库、固定 Query、Runtime 依赖及最小宿主最终链接均需宿主工具断言。Android 确认 ELF/AArch64，iOS 确认 ARM64/platform 2。精确命令、结果、原始路径见[验收记录](../../docs/superpowers/plans/2026-11-06-module-manager-link-modes-validation.md)。完成恢复移动 Monolithic、benchmark OFF。只做编译/链接/宿主检查，不是设备运行、打包、签名或设备级卸载证据。

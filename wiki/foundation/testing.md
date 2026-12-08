@@ -6,15 +6,15 @@
 
 需要可用图形设备或原生窗口的测试分别标记 `requires.gpu` 和 `requires.window`。Windows Renderer 的真实设备和窗口用例在 full 集合中运行。
 
-GoogleTest 按用例登记；CTest 工作目录和 XML 输出位于宿主 BuildRoot 中隔离的测试目录。直接批量运行时也须指定 BuildRoot 内工作目录。并发仅保证单一验证会话内经过隔离的测试；不得同时运行多个共享同一 BuildRoot 的 configure、build 或 test 会话。显式 BuildTools 的同一工具测试组共用 PRE_TEST 发现和 CTest 临时目录，使用工具级资源锁串行，不同工具可并行。嵌套构建应计入处理器预算。
+桌面测试使用 `<平台 BuildRoot>/Tests/<测试单元>/` 作为稳定的 CTest 工作目录。GoogleTest 按用例登记，在各自的目录写入 `result.xml`。脚本测试的夹具、子构建和日志放在所属测试单元内，重跑时刷新产物。同级 `.owner` 文件记录完整 CTest 名称，用于检测目录冲突。直接批量运行时也须指定 BuildRoot 内工作目录。并发仅保证单一验证会话内经过隔离的测试；不得同时运行多个共享同一 BuildRoot 的 configure、build 或 test 会话。显式 BuildTools 的同一工具测试组共用 PRE_TEST 发现和 CTest 临时目录，使用工具级资源锁串行，不同工具可并行。嵌套构建应计入处理器预算。
 
-桌面使用根 preset 的 `<platform>-fast`、`<platform>-precommit`、`<platform>-full` workflow；依次配置、构建和执行。正式 Engine full 需要 BUILD_TESTING、PANGU_BUILD_ENGINE_TESTS 均开启；接入 Engine 测试时始终配置 Toolchain 探针。fast 60 秒及 precommit 5 分钟是测试执行优化目标，构建单独记录，超时不删除覆盖。空测试选择应失败。详细命令和维护约定见 Tests README。
+桌面使用根 preset 的 `<platform>-fast`、`<platform>-precommit`、`<platform>-full` workflow，依次配置、构建和执行。它们通过 `<platform>-tests` 在 `<平台 BuildRoot>/Tests/Engine/` 配置 Engine 测试图，产品 preset 默认关闭测试。正式 Engine full 需要 BUILD_TESTING、PANGU_BUILD_ENGINE_TESTS 均开启；接入 Engine 测试时始终配置 Toolchain 探针。fast 60 秒及 precommit 5 分钟是测试执行优化目标，构建单独记录，超时不删除覆盖。空测试选择应失败。详细命令和维护约定见 Tests README。
 
 `PANGU_TEST_BUILD_JOBS` 是单项嵌套测试的处理器预算。根配置的显式值或已有 cache 优先，未指定的子配置从同名环境变量继承，完全未设置时为 2；启用测试上下文和执行测试脚本时初始化该预算。CTest 的嵌套测试环境与 `PROCESSORS` 使用同一预算，显式工具测试配置也消费父图预留预算，附加工具参数不能放大它。聚合构建外层保持串行，内层构建与 CTest 消费预留预算。
 
-Windows preset 在当前 12 逻辑处理器宿主的测量后采用内层 4、外层 CTest 预算 8；其他平台默认值不变。外层可同时调度两项占 4 处理器的测试，仍受资源锁约束。可用 `cmake --preset windows -DPANGU_TEST_BUILD_JOBS=<正整数>` 调整内层，用 `ctest --preset windows-full --parallel <正整数>` 调整外层；后续 workflow 配置会重新应用 preset 值。两层预算应结合宿主资源选择，不按进程层数相乘放大并发。测量边界与结果见[本轮计划](../../docs/superpowers/plans/2026-11-15-nested-test-builds.md)。
+Windows preset 在当前 12 逻辑处理器宿主的测量后采用内层 4、外层 CTest 预算 8；其他平台默认值不变。外层可同时调度两项占 4 处理器的测试，仍受资源锁约束。可用 `cmake --preset windows-tests -DPANGU_TEST_BUILD_JOBS=<正整数>` 调整内层，用 `ctest --preset windows-full --parallel <正整数>` 调整外层；后续 workflow 配置会重新应用 preset 值。两层预算应结合宿主资源选择，不按进程层数相乘放大并发。测量边界与结果见[本轮计划](../../docs/superpowers/plans/2026-11-15-nested-test-builds.md)。
 
-BuildTools 日常 bootstrap 与独立宿主测试使用不同构建目录和 cache；根 full 调度独立工具测试，独立 CTest 可单独检查运行能力，不应将两次执行合并计数。Benchmark 默认关闭，独立于正确性测试开关；dry run 仅验证可运行，不能替代性能测量。正式测量记录源码及依赖版本、工具链、配置、宿主负载、原始样本和离散程度，运行时避免其他本机构建和测试。
+BuildTools 日常 bootstrap 与独立宿主测试各有构建目录和 cache，独立测试图位于 `Tests/<工具名>/`。根 full 调度独立工具测试，各工具组在自己的目录写入 `ctest.log` 和 JUnit `result.xml`。独立 CTest 可单独检查运行能力，执行结果分别计数。Benchmark 默认关闭，独立于正确性测试开关；dry run 仅验证可运行，不能替代性能测量。正式测量记录源码及依赖版本、工具链、配置、宿主负载、原始样本和离散程度，运行时避免其他本机构建和测试。
 
 Android/iOS 交叉编译只保留 Toolchain 编译探针，不发现或执行目标 GoogleTest；最终链接和独立 Project Game/Editor、SHARED 部署需显式执行专项检查。链接和宿主检查均不代表设备运行。三桌面、移动端和基准的当前验收范围以验证记录为准。
 
@@ -24,22 +24,18 @@ Android/iOS 交叉编译只保留 Toolchain 编译探针，不发现或执行目
 
 正式入口位于 Tests/Foundation、Tests/Log、Tests/Module 与 Tests/EngineHost，后端、报告、Fatal、格式子集、拒收/FIFO、文件分区、Flush/Stop、Host 和真实卸载均保留在 Full。Assert 使用独立 Release/Debug × ON/OFF 子图，含第三方宏隔离与精确原生 Fatal 退出监督。移动通过显式 CrossCompileTests 验证 LogSystem/FailureReport/Check 的真实最终消费、ARM64 和动态依赖；Android caller 与实现共用类型声明。不运行交叉目标，最终矩阵、旧结果复用和未验证范围见[基础诊断验收](../../docs/superpowers/plans/2026-11-12-foundation-diagnostics-validation.md)。
 
-独立 Project 的 Base 与 EngineOptIn Full 分别登记为 ProjectIntegration.Base 和
-ProjectIntegration.EmbeddedEngine，各有独立冷根并保留完整原断言。Base 的监督为 900 秒；
-EmbeddedEngine 在 macOS 为 1200 秒、其他平台为 900 秒。macOS 完整冷场景实测 903.98 秒，
-调整只为全量准备和三轮分类检查留余量，业务与发现期限保持不变。配置恢复与无改动构建
-是不同契约：ProjectSwitch 同时验证实际原生产物配置、运行结果与 no-op，不能只看编译数据库。
+## 项目显式验收
 
-macOS 的 Owner 验收分为独立 Base、Project、Engine、Provider 四项；原
-ProjectIntegration.PluginTestOwnership 为 Base，另外登记 ProjectIntegration.PluginTestOwnership.Project、
-ProjectIntegration.PluginTestOwnership.Engine、ProjectIntegration.PluginTestOwnership.Provider。每项从当前正式输入完整准备，
-单选不依赖其他场景或历史日志，Full 必选且保留全部原断言。Base/Project/Provider 为900秒，
-Engine完整准备为1500秒；Windows/Linux默认All及原块顺序不变，移动测试OFF图不进入这些注册。
-仅Darwin的MyGamePluginCollaborationTests显式发现30秒，业务仍60秒，其他目标/平台默认发现5秒。
-准备预算、发现预算和业务deadline分别记录，冷成本、原超时与OS关联的证据边界见正式验收。
+ProjectIntegration 的桌面与 Android 验收从仓库根通过 `cmake -P` 独立执行。各入口在本平台 BuildRoot 的
+`Tests/ProjectIntegration/<专项名>/` 内准备夹具和产物。ProjectBehavior 直接执行项目行为程序，并从当次 XML 核对指定 GoogleTest 用例的实际结果。[运行入口](../../Tests/BuildSystem/README.md#projectintegration-显式验收)
+
+ProjectContracts 独立验证构建、消费与测试归属，产物写入 Engine 平台构建根的 `Tests/BuildSystem.<case>/`。
+`TestOwnership` 在隔离图中注册专用探针，验证发现、owner、插件标签、准备目标与实际执行。Windows 和 Ubuntu 执行 All，macOS 分别执行 Base、Project、Engine、Provider。Engine Full 的注册和准备图均不调用这些显式专项。[契约命令与平台条件](../../Tests/BuildSystem/README.md#桌面-project-契约)
+
+嵌入项目的 Base 与 Engine 各用独立冷根，Engine 阶段仍实际构建 Full 并验证发现和分类。
 
 ## 双模式 ModuleManager 验收
 
 正式矩阵以[当前验收记录](../../docs/superpowers/plans/2026-11-06-module-manager-link-modes-validation.md)为准。桌面默认 Modular；Monolithic 的旧有效 Module 覆盖保留，Modular 的 ModuleRegression 在独立子图自动执行，子标记只防递归。ModuleLinkModeMatrix/Switch 验证父模式、目标类型、非法值/中途改值和往返；真实 DLL 的 RTTI/Pin/Scope/物理卸载不能由静态归档替代。同根模式切换须等上一会话结束，最终 format/tidy/build/CTest 也串行。
 
-Android/iOS 两模式除正式根编译，还须显式运行 ProjectIntegration/CrossCompileTests.cmake，检查真实 Runtime/业务 Query、动态依赖、目标架构和最小宿主最终链接；不运行交叉目标 GTest，不宣称设备 RTTI/动态卸载、打包或签名。两模式六场景 benchmark 单独显式开启/dry run，完成恢复 OFF，新增常驻根成本保留在原计时区间，不混旧基线。
+Android/iOS 两模式除正式根编译，还须显式运行 Tests/Toolchain/MobileLink/CrossCompileTests.cmake，检查真实 Runtime/业务 Query、动态依赖、目标架构和最小宿主最终链接；不运行交叉目标 GTest，不宣称设备 RTTI/动态卸载、打包或签名。两模式六场景 benchmark 单独显式开启/dry run，完成恢复 OFF，新增常驻根成本保留在原计时区间，不混旧基线。

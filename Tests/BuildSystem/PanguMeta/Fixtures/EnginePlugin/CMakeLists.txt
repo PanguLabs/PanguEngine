@@ -34,3 +34,6 @@ set_property(
         CXX_SCAN_FOR_MODULES
             OFF
 )
+
+file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/EngineLayout.txt" CONTENT
+    "engine_binary=$<TARGET_PROPERTY:PanguFoundation,BINARY_DIR>\nengine_owner=$<TARGET_PROPERTY:PanguFoundation,PANGU_SOURCE_OWNER>\nplugin_binary=$<TARGET_PROPERTY:PanguLayoutValue,BINARY_DIR>\nplugin_owner=$<TARGET_PROPERTY:PanguLayoutValue,PANGU_SOURCE_OWNER>\nowned_file=$<TARGET_FILE:PanguLayoutOwnedProbe>\n")

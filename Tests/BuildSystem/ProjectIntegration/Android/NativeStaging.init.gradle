@@ -1,0 +1,12 @@
+// 独立保留原生中间产物，给 Windows Shader 工具留出路径空间。
+def nativeRoot = gradle.startParameter.systemPropertiesArgs["panguIntegrationNativeRoot"]
+if (nativeRoot == null) {
+    throw new GradleException("Missing panguIntegrationNativeRoot")
+}
+gradle.beforeProject { project ->
+    project.pluginManager.withPlugin("com.android.application") {
+        project.extensions.getByName("androidComponents").finalizeDsl { android ->
+            android.externalNativeBuild.cmake.buildStagingDirectory = new File(nativeRoot)
+        }
+    }
+}

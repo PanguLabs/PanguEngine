@@ -13,7 +13,7 @@ target_compile_definitions(PanguLogProducer PRIVATE $<$<STREQUAL:${PANGU_LINK_MO
 target_compile_definitions(
     PanguLogProducer
     PRIVATE
-        PG_LOG_NATIVE_MARKER="${CMAKE_CURRENT_BINARY_DIR}/../Lifetime/native-unloaded"
+        PG_LOG_NATIVE_MARKER="${PANGU_TEST_ARTIFACT_ROOT}/LogLifetime/native-unloaded"
 )
 pangu_export_module_query(
     TARGET PanguLogProducer

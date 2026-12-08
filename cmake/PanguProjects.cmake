@@ -86,10 +86,6 @@ function(_pangu_add_projects engineRoot selectedProject)
     if((WIN32 OR LINUX OR (APPLE AND NOT IOS)) AND PANGU_TARGET_KIND STREQUAL "Game")
         set(projectGraphicsHost ON)
     endif()
-    if(NOT PANGU_SHARED_HOST_CONSUMER)
-        set(embeddedProjectRoot "${CMAKE_BINARY_DIR}/Projects")
-        pangu_add_engine_host()
-    endif()
     if(TARGET PanguProjectHost)
         add_dependencies("Pangu${PANGU_TARGET_KIND}" PanguProjectHost)
     endif()
@@ -123,11 +119,6 @@ function(_pangu_add_projects engineRoot selectedProject)
                 CMAKE_CONFIGURE_DEPENDS
                     "${manifest}"
         )
-        if(PANGU_PROJECT_CONSUMER)
-            set(projectBuildRoot "${CMAKE_BINARY_DIR}")
-        else()
-            set(projectBuildRoot "${embeddedProjectRoot}/${name}")
-        endif()
         string(
             JSON requests
             GET "${projects}"
@@ -137,7 +128,7 @@ function(_pangu_add_projects engineRoot selectedProject)
         pangu_add_project_directory(
             SOURCE_DIR "${root}"
             NAME "${name}"
-            BUILD_ROOT "${projectBuildRoot}"
+            BUILD_ROOT "${CMAKE_BINARY_DIR}"
             ENTRY_DIR "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/PanguProject"
         )
     endforeach()

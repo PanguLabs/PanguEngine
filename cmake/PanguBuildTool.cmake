@@ -1,12 +1,17 @@
 include_guard(GLOBAL)
 
-function(pangu_prepare_build_tool outputVariable)
+function(_pangu_build_tool_source_dir output)
     set(source "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../BuildTools/PanguBuildTool")
     if(DEFINED PANGU_BUILD_TOOL_SOURCE_DIR)
         set(source "${PANGU_BUILD_TOOL_SOURCE_DIR}")
     endif()
     cmake_path(ABSOLUTE_PATH source BASE_DIRECTORY "${CMAKE_SOURCE_DIR}" NORMALIZE)
     file(REAL_PATH "${source}" source)
+    set("${output}" "${source}" PARENT_SCOPE)
+endfunction()
+
+function(pangu_prepare_build_tool outputVariable)
+    _pangu_build_tool_source_dir(source)
     if(
         NOT EXISTS
             "${source}/CMakeLists.txt"

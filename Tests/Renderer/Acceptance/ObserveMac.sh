@@ -12,6 +12,7 @@ sampledA=false
 sampledB=false
 sample=none
 captureDenied=false
+projectColor=${PANGU_EXPECT_PROJECT_COLOR:-}
 sample_window() {
     if sample=$("$sampler" "$app" 2> sampler.stderr); then
         return
@@ -32,6 +33,18 @@ while kill -0 "$app" 2>/dev/null; do
         exit 1
     fi
     if [ "$captureDenied" = true ]; then
+        sleep 0.05
+        continue
+    fi
+    if [ -n "$projectColor" ]; then
+        if [ "$sampledA" = false ] && grep -Eq '^first-triangle present-request-progress=[1-9][0-9]*$' first-frame.stdout; then
+            sample_window
+            if [ "$sample" = "$projectColor" ]; then
+                sampledA=true
+                echo "Metal window colors: project pixel $sample (sRGB RGB8)"
+                touch stop
+            fi
+        fi
         sleep 0.05
         continue
     fi
@@ -62,6 +75,21 @@ if [ "$result" -eq 1 ] &&
     grep -Eq '^Pangu Application: (error domain=70672e72656e64 code=261|No renderer device available)$' first-frame.stderr &&
     ! grep -q '^first-frame ' first-frame.stdout; then
     echo "Metal unavailable; Open failure and exit verified"
+    exit 0
+fi
+
+if [ -n "$projectColor" ]; then
+    if [ "$result" -ne 0 ] ||
+        ! grep -Eq '^first-triangle present-requests=[1-9][0-9]* skipped=[0-9]+ failures=0$' first-frame.stdout; then
+        echo "Project exited $result or submitted no frames" >&2
+        exit 1
+    fi
+    if [ "$captureDenied" = true ]; then
+        echo "Screen Recording unavailable; project present calls and normal exit verified"
+    elif [ "$sampledA" != true ]; then
+        echo "AppKit stopped before the project pixel was sampled: $sample" >&2
+        exit 1
+    fi
     exit 0
 fi
 

@@ -1,0 +1,6 @@
+[project]
+name='X2Game'
+[modules]
+game='X2Game'
+[plugins]
+game=[{id='pangu.layout-value', modules=['PanguLayoutValue']},{id='project.layout-value', modules=[]}]

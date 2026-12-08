@@ -8,10 +8,10 @@ foreach(case IN ITEMS BuildLayout ProjectSwitch)
         COMMAND
             "${CMAKE_COMMAND}"
             "-DPANGU_ENGINE_SOURCE_DIR=${PROJECT_SOURCE_DIR}"
-            "-DPANGU_TEST_ROOT=${CMAKE_BINARY_DIR}/Tests/Work/PanguMeta${case}"
+            "-DPANGU_TEST_ROOT=${PANGU_TEST_ARTIFACT_ROOT}/PanguMeta${case}"
             "-DPANGU_TEST_BUILD_JOBS=${PANGU_TEST_BUILD_JOBS}"
             "-DPANGU_TEST_INSPECTOR=${panguInspector}"
-            "-DPANGU_META_HOST_BUILD_ROOT=${CMAKE_BINARY_DIR}/Tests"
+            "-DPANGU_META_HOST_BUILD_ROOT=${PANGU_TEST_ARTIFACT_ROOT}"
             -P
             "${CMAKE_CURRENT_SOURCE_DIR}/${case}Tests.cmake"
         BOUNDARY system
@@ -34,8 +34,8 @@ foreach(case IN ITEMS Registration Incremental FailureRecovery)
         COMMAND
             "${CMAKE_COMMAND}"
             "-DPANGU_ENGINE_SOURCE_DIR=${PROJECT_SOURCE_DIR}"
-            "-DPANGU_TEST_ROOT=${CMAKE_BINARY_DIR}/Tests/Work/PanguMeta${case}"
-            "-DPANGU_META_HOST_BUILD_ROOT=${CMAKE_BINARY_DIR}/Tests"
+            "-DPANGU_TEST_ROOT=${PANGU_TEST_ARTIFACT_ROOT}/PanguMeta${case}"
+            "-DPANGU_META_HOST_BUILD_ROOT=${PANGU_TEST_ARTIFACT_ROOT}"
             "-DPANGU_TEST_BUILD_JOBS=${PANGU_TEST_BUILD_JOBS}"
             -P
             "${CMAKE_CURRENT_SOURCE_DIR}/${case}Tests.cmake"

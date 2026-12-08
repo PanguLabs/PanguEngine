@@ -9,6 +9,7 @@ function(
     scene
     cwd
     color
+    home
 )
     file(MAKE_DIRECTORY "${cwd}")
     if(CMAKE_HOST_WIN32)
@@ -62,7 +63,7 @@ function(
             "${color}"
         )
     endif()
-    execute_process(COMMAND ${observer} WORKING_DIRECTORY "${cwd}" COMMAND_ERROR_IS_FATAL ANY TIMEOUT 90)
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E env "HOME=${home}" ${observer} WORKING_DIRECTORY "${cwd}" COMMAND_ERROR_IS_FATAL ANY TIMEOUT 90)
 endfunction()
 
 if(NOT CMAKE_SCRIPT_MODE_FILE STREQUAL CMAKE_CURRENT_LIST_FILE)

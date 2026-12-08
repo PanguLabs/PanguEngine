@@ -6,7 +6,7 @@ if(LINUX OR (APPLE AND NOT IOS))
         COMMAND
             "${CMAKE_COMMAND}"
             "-DPANGU_SOURCE_ROOT=${PROJECT_SOURCE_DIR}"
-            "-DPANGU_TEST_ROOT=${CMAKE_BINARY_DIR}/Tests/Work/RuntimeDeployment"
+            "-DPANGU_TEST_ROOT=${PANGU_TEST_ARTIFACT_ROOT}/RuntimeDeployment"
             "-DPANGU_TEST_BUILD_JOBS=${PANGU_TEST_BUILD_JOBS}"
             -P
             "${CMAKE_CURRENT_SOURCE_DIR}/RuntimeDeploymentTests.cmake"
@@ -28,7 +28,7 @@ foreach(scenario IN ITEMS Matrix Switch)
         COMMAND
             "${CMAKE_COMMAND}"
             "-DPANGU_SOURCE_ROOT=${PROJECT_SOURCE_DIR}"
-            "-DPANGU_TEST_ROOT=${CMAKE_BINARY_DIR}/Tests/Work/ModuleLinkMode${scenario}"
+            "-DPANGU_TEST_ROOT=${PANGU_TEST_ARTIFACT_ROOT}/ModuleLinkMode${scenario}"
             "-DPANGU_TEST_BUILD_JOBS=${PANGU_TEST_BUILD_JOBS}"
             -P
             "${CMAKE_CURRENT_SOURCE_DIR}/Mode${scenario}Tests.cmake"
@@ -50,9 +50,9 @@ pangu_register_test(
     COMMAND
         "${CMAKE_COMMAND}"
         "-DPANGU_SOURCE_ROOT=${PROJECT_SOURCE_DIR}"
-        "-DPANGU_TEST_ROOT=${CMAKE_BINARY_DIR}/Tests/Work/ModuleSharedProject"
+        "-DPANGU_TEST_ROOT=${PANGU_TEST_ARTIFACT_ROOT}/ModuleSharedProject"
         "-DPANGU_TEST_BUILD_JOBS=${PANGU_TEST_BUILD_JOBS}"
-        "-DPANGU_META_HOST_BUILD_ROOT=${CMAKE_BINARY_DIR}/Tests"
+        "-DPANGU_META_HOST_BUILD_ROOT=${PANGU_TEST_ARTIFACT_ROOT}"
         -P
         "${CMAKE_CURRENT_SOURCE_DIR}/SharedProjectTests.cmake"
     BOUNDARY system
@@ -74,9 +74,9 @@ if(PANGU_LINK_MODE STREQUAL "Modular" AND NOT PANGU_TEST_MODULE_MATRIX_CHILD)
         COMMAND
             "${CMAKE_COMMAND}"
             "-DPANGU_SOURCE_ROOT=${PROJECT_SOURCE_DIR}"
-            "-DPANGU_TEST_ROOT=${CMAKE_BINARY_DIR}/Tests/Work/ModuleRegression"
+            "-DPANGU_TEST_ROOT=${PANGU_TEST_ARTIFACT_ROOT}/ModuleRegression"
             "-DPANGU_TEST_BUILD_JOBS=${PANGU_TEST_BUILD_JOBS}"
-            "-DPANGU_META_HOST_BUILD_ROOT=${CMAKE_BINARY_DIR}/Tests"
+            "-DPANGU_META_HOST_BUILD_ROOT=${PANGU_TEST_ARTIFACT_ROOT}"
             -P
             "${CMAKE_CURRENT_SOURCE_DIR}/ModuleRegressionTests.cmake"
         BOUNDARY system

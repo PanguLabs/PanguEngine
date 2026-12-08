@@ -1,16 +1,8 @@
 cmake_minimum_required(VERSION 4.0)
 include("${PANGU_SOURCE_ROOT}/cmake/PanguTestBuildJobs.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/../CommandTiming.cmake")
-string(RANDOM LENGTH 12 ALPHABET 0123456789abcdef runId)
-if(CMAKE_HOST_WIN32)
-    # 嵌套 CTest 仍需按完整用例名写 XML，给 Windows 路径保留足够空间。
-    string(SHA256 key "${PANGU_TEST_ROOT}")
-    string(SUBSTRING "${key}" 0 12 key)
-    set(PANGU_TEST_ROOT "${PANGU_SOURCE_ROOT}/Build/Windows/Tests/ML/${key}/${runId}")
-else()
-    set(PANGU_TEST_ROOT "${PANGU_TEST_ROOT}/${runId}")
-endif()
-file(MAKE_DIRECTORY "${PANGU_TEST_ROOT}")
+include("${PANGU_SOURCE_ROOT}/cmake/Testing/TestWorkDirectory.cmake")
+_pangu_begin_test_run("${PANGU_TEST_ROOT}")
 if(CMAKE_HOST_WIN32)
     set(compilerArgs
         "-DCMAKE_C_COMPILER:FILEPATH=$ENV{LLVM_ROOT}/bin/clang.exe"
@@ -43,13 +35,38 @@ function(_pangu_run_link_mode_command expected diagnostic)
     endif()
     set(commandOutput "${output}\n${error}" PARENT_SCOPE)
 endfunction()
+include("${PANGU_SOURCE_ROOT}/Tests/BuildSystem/Fixtures/SharedHostFixture.cmake")
+
+function(_pangu_prepare_link_mode_fixture)
+    file(COPY "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/Fixtures" DESTINATION "${PANGU_TEST_ROOT}")
+    set(fixtureProject "${PANGU_TEST_ROOT}/Fixtures")
+    file(COPY "${PANGU_SOURCE_ROOT}/Projects/X2Game/Source/X2Game" DESTINATION "${fixtureProject}/Source")
+    # 固定夹具 checkout 保留外部项目版本锁，运行时源码仍指向只读共享源码。
+    set(fixtureEngine "${PANGU_TEST_ROOT}/FixtureEngine")
+    set(PANGU_META_HOST_BUILD_ROOT "${PANGU_TEST_ROOT}/Tests")
+    _pangu_prepare_native_engine_fixture("${PANGU_SOURCE_ROOT}" "${fixtureEngine}" fixtureToolArgs Shaders)
+    file(MAKE_DIRECTORY "${fixtureEngine}/Projects")
+    _pangu_commit_fixture_engine("${fixtureEngine}" engineHead)
+    set(fixtureEngine "${fixtureEngine}" PARENT_SCOPE)
+    set(fixtureToolArgs "${fixtureToolArgs}" PARENT_SCOPE)
+    file(WRITE "${fixtureProject}/Engine.commit" "${engineHead}\n")
+    set(fixtureProject "${fixtureProject}" PARENT_SCOPE)
+endfunction()
+
 function(_pangu_configure_link_mode_fixture name expected diagnostic)
+    set(mode Modular)
+    foreach(option IN LISTS ARGN)
+        if(option MATCHES "^-DEXPECT_MODE=(Modular|Monolithic)$")
+            set(mode "${CMAKE_MATCH_1}")
+        endif()
+    endforeach()
+    set(producer "${PANGU_TEST_ROOT}/Engine-${mode}")
     _pangu_run_link_mode_command(
         "${expected}"
         "${diagnostic}"
         "${CMAKE_COMMAND}"
         -S
-        "${CMAKE_CURRENT_LIST_DIR}/Fixtures"
+        "${fixtureProject}"
         -B
         "${PANGU_TEST_ROOT}/${name}"
         -G
@@ -57,10 +74,29 @@ function(_pangu_configure_link_mode_fixture name expected diagnostic)
         ${compilerArgs}
         -DCMAKE_BUILD_TYPE=Release
         "-DPANGU_SOURCE_ROOT=${PANGU_SOURCE_ROOT}"
-        # 保留同一用例内的跨模式复用，其他 CTest 图的宿主清单刷新不会触发本图重配。
-        "-DPANGU_META_HOST_BUILD_ROOT=${PANGU_TEST_ROOT}/Tests"
+        ${fixtureToolArgs} "-DPANGU_ENGINE_SOURCE_DIR=${fixtureEngine}" "-DPANGU_ENGINE_BUILD_ROOT=${producer}"
+        -DPANGU_ENGINE_ALLOW_LOCAL_OVERRIDE=OFF
         ${ARGN}
     )
+    if(expected STREQUAL "PASS")
+        file(READ "${producer}/compile_commands.json" compilation)
+        string(JSON count LENGTH "${compilation}")
+        math(EXPR last "${count} - 1")
+        foreach(module IN ITEMS PanguFoundation PanguModule PanguEngineHost)
+            set(queryCount 0)
+            foreach(index RANGE ${last})
+                string(JSON source GET "${compilation}" ${index} file)
+                string(JSON object GET "${compilation}" ${index} output)
+                if(source MATCHES "/ModuleQuery(\\.gen)?\\.cpp$" AND object MATCHES "/${module}[.]dir/")
+                    math(EXPR queryCount "${queryCount} + 1")
+                endif()
+            endforeach()
+            if((mode STREQUAL "Modular" AND NOT queryCount EQUAL 1)
+                OR (mode STREQUAL "Monolithic" AND NOT queryCount EQUAL 0))
+                message(FATAL_ERROR "Unexpected ${module} native Query compilation count: ${queryCount}")
+            endif()
+        endforeach()
+    endif()
 endfunction()
 function(_pangu_build_and_run_link_mode_fixture name)
     _pangu_run_link_mode_command(

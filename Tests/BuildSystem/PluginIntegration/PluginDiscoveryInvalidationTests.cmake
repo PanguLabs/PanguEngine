@@ -10,8 +10,8 @@ if(NOT PANGU_INVALIDATION_SCENARIO MATCHES "^(All|FileLinks|DirectoryLinks)$")
     message(FATAL_ERROR "Unknown invalidation scenario: ${PANGU_INVALIDATION_SCENARIO}")
 endif()
 # 失败或中断后重跑从全新夹具开始；保留本轮内的失败/修复状态机。
-string(RANDOM LENGTH 12 ALPHABET 0123456789abcdef runId)
-set(PANGU_TEST_ROOT "${PANGU_TEST_ROOT}/${runId}")
+include("${PANGU_ENGINE_SOURCE_DIR}/cmake/Testing/TestWorkDirectory.cmake")
+_pangu_begin_test_run("${PANGU_TEST_ROOT}")
 file(
     TO_CMAKE_PATH
     "${PANGU_ENGINE_SOURCE_DIR}"
@@ -124,7 +124,7 @@ function(_pangu_run_plugin_build shouldPass diagnostic)
     endif()
 endfunction()
 
-# 普通文件的内容失效、删除和恢复由 ProjectIntegration.IncrementalBuild 覆盖。
+# 普通文件的内容失效、删除和恢复由 ProjectContracts 的 Incremental 专项覆盖。
 if(PANGU_INVALIDATION_SCENARIO MATCHES "^(All|FileLinks)$")
     file(RENAME "${plugin}/Plugin.toml" "${plugin}/Metadata.toml")
     _pangu_create_plugin_file_link("${plugin}/Metadata.toml" "${plugin}/Plugin.toml" linkStatus)
@@ -245,9 +245,8 @@ function(_pangu_update_plugin_directory_link action path target)
     endif()
 endfunction()
 
-string(RANDOM LENGTH 10 ALPHABET 0123456789abcdef directoryRun)
-set(source "${PANGU_TEST_ROOT}/DirectoryLinks-${directoryRun}")
-set(binary "${PANGU_TEST_ROOT}/DirectoryBinary-${directoryRun}")
+set(source "${PANGU_TEST_ROOT}/DirectoryLinks")
+set(binary "${PANGU_TEST_ROOT}/DirectoryBinary")
 set(directoryEngine "${source}/Engine")
 file(
     MAKE_DIRECTORY
@@ -280,8 +279,8 @@ file(WRITE "${directoryEngine}/Real/NewPlugin/CMakeLists.txt" "# new plugin requ
 _pangu_run_plugin_build(TRUE "no work to do")
 
 # 工程根参数自身的祖先入口不能在 canonicalize 时丢失。
-set(source "${PANGU_TEST_ROOT}/RootParameter-${directoryRun}")
-set(binary "${PANGU_TEST_ROOT}/RootParameterBinary-${directoryRun}")
+set(source "${PANGU_TEST_ROOT}/RootParameter")
+set(binary "${PANGU_TEST_ROOT}/RootParameterBinary")
 file(
     MAKE_DIRECTORY
         "${source}/GoodEngine/Plugins/Unused"

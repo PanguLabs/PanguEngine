@@ -1,4 +1,5 @@
-include("${PANGU_ENGINE_SOURCE_DIR}/Tests/BuildSystem/ProjectIntegration/ProjectTestHelpers.cmake")
+include("${PANGU_ENGINE_SOURCE_DIR}/Tests/BuildSystem/Fixtures/ProjectTestHelpers.cmake")
+_pangu_begin_test_run("${PANGU_TEST_ROOT}")
 set(source "${PANGU_TEST_ROOT}/Consumer")
 set(binary "${PANGU_TEST_ROOT}/Build")
 file(COPY "${CMAKE_CURRENT_LIST_DIR}/Fixtures/Consumer/" DESTINATION "${source}")

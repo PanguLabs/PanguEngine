@@ -1,0 +1,4 @@
+add_executable(TestOwnershipPluginCase EXCLUDE_FROM_ALL "${CMAKE_CURRENT_LIST_DIR}/Case.cpp")
+target_link_libraries(TestOwnershipPluginCase PRIVATE PanguBuildOptions MyGameGameplay ThirdParty::GoogleTestMain)
+pangu_stage_host_runtime(TARGET TestOwnershipPluginCase)
+pangu_register_gtest(TARGET TestOwnershipPluginCase BOUNDARY unit AREA build TIER fast DISCOVERY_TIMEOUT 30)

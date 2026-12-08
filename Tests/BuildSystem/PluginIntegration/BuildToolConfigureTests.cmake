@@ -4,6 +4,8 @@ if(NOT DEFINED PANGU_ENGINE_SOURCE_DIR OR NOT DEFINED PANGU_TEST_ROOT)
     message(FATAL_ERROR "PluginIntegration.BuildToolConfigure test requires Engine source and isolated test root")
 endif()
 
+include("${CMAKE_CURRENT_LIST_DIR}/../../../cmake/Testing/TestWorkDirectory.cmake")
+_pangu_begin_test_run("${PANGU_TEST_ROOT}")
 file(
     TO_CMAKE_PATH
     "${PANGU_ENGINE_SOURCE_DIR}"

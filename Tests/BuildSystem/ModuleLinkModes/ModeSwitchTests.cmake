@@ -1,4 +1,5 @@
 include("${CMAKE_CURRENT_LIST_DIR}/Helpers.cmake")
+_pangu_prepare_link_mode_fixture()
 if(CMAKE_HOST_WIN32)
     set(CMAKE_EXECUTABLE_SUFFIX .exe)
 endif()

@@ -33,7 +33,7 @@ pangu_register_test(
     COMMAND
         "${CMAKE_COMMAND}"
         "-DPANGU_TOOL_EXE=$<TARGET_FILE:PanguBuildTool>"
-        "-DPANGU_TEST_ROOT=${CMAKE_BINARY_DIR}/Tests/Work/PluginCli/路径 空格"
+        "-DPANGU_TEST_ROOT=${PANGU_TEST_ARTIFACT_ROOT}/PluginCli/路径 空格"
         -P
         "${CMAKE_CURRENT_SOURCE_DIR}/PluginCliTests.cmake"
     BOUNDARY system

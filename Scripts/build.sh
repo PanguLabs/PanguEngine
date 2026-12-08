@@ -34,9 +34,9 @@ mobile-link   iOS               编译根工程并验证真实 Module 最终链�
 前置条件：CMake 4.0+、Ninja、LLVM_ROOT（Clang 23）；Linux 需要匹配的 libc++。
 macOS/iOS 使用 MacPorts LLVM；iOS 还需要独立 iPhoneOS SDK，见 PANGU_IOS_SDK_PATH。
 Linux 源码：/home/moozen/WindowsGit/PanguEngine；macOS/iOS：/Users/moozen/WindowsGit/PanguEngine。
-产物目录：$HOME/PanguEngineBuild/{Linux,macOS,iOS}/<用途>/<链接模式>/<配置>，按宿主本地文件系统隔离。
-普通桌面构建开启测试；iOS 默认关闭测试。每个操作显式复位基准开关。
-操作会切换本平台 BuildRoot 配置，请勿与其他使用同一 BuildRoot 的任务并发运行。
+产品目录：$HOME/PanguEngineBuild/{Linux,macOS,iOS}/<用途>/<链接模式>/<配置>，按宿主本地文件系统隔离。
+桌面测试和基准使用各平台的 Tests/Engine。测试、基准和 mobile-link 开启测试配置。
+同一构建目录一次运行一个任务。每个操作显式复位基准开关。
 mobile-link 不运行设备程序，不代表打包或签名；源码锁校验沿用现有正式验证入口。
 
 示例：
@@ -171,38 +171,43 @@ if [ -n "$project" ]; then
     exit 0
 fi
 
-testing=ON
-if [ "$action" = runtime ] || { [ "$mobile" -eq 1 ] && [ "$action" != mobile-link ]; }; then testing=OFF; fi
+test_graph=$test_action
 benchmarks=OFF
-[ "$action" != benchmarks ] || benchmarks=ON
-configure_args=(--preset "$preset" "-DCMAKE_BUILD_TYPE=$config" "-DPANGU_LINK_MODE=$link_mode"
+if [ "$action" = benchmarks ]; then
+    benchmarks=ON
+    test_graph=1
+fi
+testing=OFF
+if [ "$test_graph" -eq 1 ] || [ "$action" = mobile-link ]; then testing=ON; fi
+configure_preset=$preset
+graph="$build_root/$kind/$link_mode/$config"
+launcher_args=("-DplatformRoot=$build_root" "-Dkind=$kind" "-Dmode=$link_mode" "-Dconfig=$config")
+if [ "$test_graph" -eq 1 ]; then
+    configure_preset=$preset-tests
+    graph="$build_root/Tests/Engine"
+    launcher_args+=(-DtestGraph=ON)
+fi
+configure_args=(--preset "$configure_preset" "-DCMAKE_BUILD_TYPE=$config" "-DPANGU_LINK_MODE=$link_mode"
     "-DBUILD_TESTING=$testing" "-DPANGU_BUILD_ENGINE_TESTS=$testing"
     "-DPANGU_BUILD_BENCHMARKS=$benchmarks" "-DPANGU_BUILD_META_BENCHMARKS=$benchmarks")
 [ "$fresh" -eq 0 ] || configure_args+=(--fresh)
-explicit_graph=0
+explicit_product_graph=0
 if [ "$mobile" -eq 1 ] || [ "$config" != Release ] || [ "$kind" = Game ]; then
-    explicit_graph=1
+    explicit_product_graph=1
 fi
-native_graph="$build_root/$kind/$link_mode/$config"
-configure_args=("-DplatformRoot=$build_root" "-Dkind=$kind" "-Dmode=$link_mode" "-Dconfig=$config"
+configure_args=("${launcher_args[@]}"
     -P "$source_root/cmake/ConfigureEngineRoot.cmake" -- "${configure_args[@]}"
-    "-DPANGU_TARGET_KIND=$kind" -B "$native_graph")
+    "-DPANGU_TARGET_KIND=$kind" -B "$graph")
 
-printf '源码：%s\n构建：%s；%s / %s / %s；操作 %s\n' "$source_root" "$build_root" "$config" "$kind" "$link_mode" "$action"
+printf '源码：%s\n构建：%s；%s / %s / %s；操作 %s\n' "$source_root" "$graph" "$config" "$kind" "$link_mode" "$action"
 cd -- "$source_root"
 run cmake "${configure_args[@]}"
 if [ "$action" != configure ]; then
     build_preset=$preset
     [ "$test_action" -eq 0 ] || build_preset=$preset-$action
     build_args=(--build --preset "$build_preset")
-    if [ "$explicit_graph" -eq 1 ]; then
-        build_args=(--build "$native_graph")
-        case "$action" in
-            fast) build_args+=(--target PanguTestsFast) ;;
-            precommit) build_args+=(--target PanguTestsPrecommit) ;;
-            full) build_args+=(--target PanguTestsFull) ;;
-        esac
-        if [ "$test_action" -eq 1 ] && [ -z "$jobs" ]; then build_args+=(--parallel 1); fi
+    if [ "$test_action" -eq 0 ] && { [ "$test_graph" -eq 1 ] || [ "$explicit_product_graph" -eq 1 ]; }; then
+        build_args=(--build "$graph")
     fi
     [ -z "$jobs" ] || build_args+=(--parallel "$jobs")
     if [ -n "$target" ]; then build_args+=(--target "$target")
@@ -212,14 +217,12 @@ if [ "$action" != configure ]; then
     run cmake "${build_args[@]}"
 fi
 if [ "$test_action" -eq 1 ]; then
-    test_args=(--preset "$preset-$action")
-    [ "$explicit_graph" -eq 0 ] || test_args+=(--test-dir "$native_graph")
-    run ctest "${test_args[@]}"
+    run ctest --preset "$preset-$action"
 fi
 if [ "$action" = mobile-link ]; then
     link_args=("-DPANGU_ENGINE_SOURCE_DIR=$source_root"
         "-DPANGU_TEST_ROOT=$build_root/Tests/ModuleLinkModes/$link_mode" "-DPANGU_TARGET_PRESET=$preset"
-        "-DPANGU_LINK_MODE=$link_mode" "-DPANGU_ENGINE_BUILD_ROOT=$native_graph")
+        "-DPANGU_LINK_MODE=$link_mode" "-DPANGU_ENGINE_BUILD_ROOT=$graph")
     [ -z "$jobs" ] || link_args+=("-DPANGU_TEST_BUILD_JOBS=$jobs")
-    run cmake "${link_args[@]}" -P Tests/BuildSystem/ProjectIntegration/CrossCompileTests.cmake
+    run cmake "${link_args[@]}" -P Tests/Toolchain/MobileLink/CrossCompileTests.cmake
 fi

@@ -19,7 +19,17 @@
         "PANGU_LINK_MODE": "Modular",
         "CMAKE_CXX_COMPILER_CLANG_SCAN_DEPS": "$env{LLVM_ROOT}/bin/clang-scan-deps",
         "PANGU_TARGET_KIND": "Editor",
-        "PANGU_ENGINE_PRODUCER": true
+        "PANGU_ENGINE_PRODUCER": true,
+        "BUILD_TESTING": false
+      }
+    },
+    {
+      "name": "linux-tests",
+      "inherits": "linux",
+      "binaryDir": "$env{HOME}/PanguEngineBuild/Linux/Tests/Engine",
+      "cacheVariables": {
+        "BUILD_TESTING": true,
+        "PANGU_BUILD_ENGINE_TESTS": true
       }
     },
     {
@@ -48,7 +58,7 @@
     },
     {
       "name": "linux-fast",
-      "configurePreset": "linux",
+      "configurePreset": "linux-tests",
       "targets": [
         "PanguTestsFast"
       ],
@@ -56,7 +66,7 @@
     },
     {
       "name": "linux-precommit",
-      "configurePreset": "linux",
+      "configurePreset": "linux-tests",
       "targets": [
         "PanguTestsPrecommit"
       ],
@@ -64,7 +74,7 @@
     },
     {
       "name": "linux-full",
-      "configurePreset": "linux",
+      "configurePreset": "linux-tests",
       "targets": [
         "PanguTestsFull"
       ],
@@ -82,7 +92,7 @@
   "testPresets": [
     {
       "name": "linux",
-      "configurePreset": "linux",
+      "configurePreset": "linux-tests",
       "output": {
         "outputOnFailure": true
       },
@@ -92,7 +102,7 @@
     },
     {
       "name": "linux-fast",
-      "configurePreset": "linux",
+      "configurePreset": "linux-tests",
       "output": {
         "outputOnFailure": true
       },
@@ -107,7 +117,7 @@
     },
     {
       "name": "linux-precommit",
-      "configurePreset": "linux",
+      "configurePreset": "linux-tests",
       "output": {
         "outputOnFailure": true
       },
@@ -122,7 +132,7 @@
     },
     {
       "name": "linux-full",
-      "configurePreset": "linux",
+      "configurePreset": "linux-tests",
       "output": {
         "outputOnFailure": true
       },
@@ -133,12 +143,12 @@
     {
       "name": "linux-game-monolithic",
       "inherits": "linux",
-      "configurePreset": "linux-game-monolithic"
+      "configurePreset": "linux-tests"
     },
     {
       "name": "linux-game-modular",
       "inherits": "linux",
-      "configurePreset": "linux-game-modular"
+      "configurePreset": "linux-tests"
     }
   ],
   "workflowPresets": [
@@ -147,7 +157,7 @@
       "steps": [
         {
           "type": "configure",
-          "name": "linux"
+          "name": "linux-tests"
         },
         {
           "type": "build",
@@ -164,7 +174,7 @@
       "steps": [
         {
           "type": "configure",
-          "name": "linux"
+          "name": "linux-tests"
         },
         {
           "type": "build",
@@ -181,7 +191,7 @@
       "steps": [
         {
           "type": "configure",
-          "name": "linux"
+          "name": "linux-tests"
         },
         {
           "type": "build",

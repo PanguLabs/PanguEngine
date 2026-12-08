@@ -4,7 +4,8 @@ include("${CMAKE_CURRENT_LIST_DIR}/TestInfrastructureHelpers.cmake")
 if(NOT EXISTS "${PANGU_ENGINE_ROOT}/cmake/PanguBuildToolsTesting.cmake")
     message(FATAL_ERROR "BuildTools shared testing wiring is missing")
 endif()
-set(host "${PANGU_TEST_BUILD_ROOT}/Tests/BuildTools/PanguBuildTool")
+cmake_path(GET PANGU_TEST_ROOT PARENT_PATH testRoot)
+set(host "${testRoot}/PanguBuildTool")
 set(bootstrap "${PANGU_TEST_BUILD_ROOT}/BuildTools/PanguBuildTool")
 file(STRINGS "${bootstrap}/CMakeCache.txt" bootstrapTesting REGEX "^BUILD_TESTING:BOOL=")
 file(STRINGS "${host}/CMakeCache.txt" hostTesting REGEX "^BUILD_TESTING:BOOL=")
@@ -154,6 +155,10 @@ foreach(index RANGE 0 ${lastBudgetTest})
         "${name}"
     )
     set(tool "${CMAKE_MATCH_1}")
+    set(results "${binary}/Tests/${name}")
+    if(NOT EXISTS "${results}/result.xml" OR NOT EXISTS "${results}/ctest.log")
+        message(FATAL_ERROR "BuildTools group did not write its named results: ${results}")
+    endif()
     set(groupLock)
     string(JSON propertyCount LENGTH "${properties}")
     math(EXPR lastProperty "${propertyCount} - 1")
@@ -228,12 +233,12 @@ foreach(tool IN ITEMS FixtureAlpha FixtureBeta)
             MATCHES
             "BuildTools[.]${tool}[.]Behavior"
         OR NOT EXISTS
-            "${binary}/Tests/BuildTools/${tool}/CMakeCache.txt"
+            "${binary}/Tests/${tool}/CMakeCache.txt"
     )
         message(FATAL_ERROR "Shared BuildTools registration is not isolated for ${tool}")
     endif()
     file(
-        STRINGS "${binary}/Tests/BuildTools/${tool}/CMakeCache.txt"
+        STRINGS "${binary}/Tests/${tool}/CMakeCache.txt"
         nestedBudget
         REGEX "^PANGU_TEST_BUILD_JOBS:STRING="
     )

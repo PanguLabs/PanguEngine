@@ -6,13 +6,18 @@ _pangu_run_link_mode_command(
     ""
     "${CMAKE_COMMAND}"
     -S
-    "${PANGU_SOURCE_ROOT}/Tests/Module/Fixtures/SharedProject"
+    "${PANGU_SOURCE_ROOT}"
     -B
     "${binary}"
     -G
     Ninja
     ${compilerArgs}
     -DCMAKE_BUILD_TYPE=Release
+    -DPANGU_LINK_MODE=Modular
+    -DPANGU_TARGET_KIND=Game
+    -DPANGU_TEST_MODULE_MATRIX_CHILD=ON
+    -DBUILD_TESTING=ON
+    -DPANGU_BUILD_ENGINE_TESTS=ON
     "-DPANGU_META_HOST_BUILD_ROOT=${PANGU_META_HOST_BUILD_ROOT}"
 )
 _pangu_run_link_mode_command(

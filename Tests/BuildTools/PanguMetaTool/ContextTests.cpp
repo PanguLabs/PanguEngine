@@ -39,7 +39,7 @@ protected:
         std::ofstream(Root / "CMakeCache.txt") << "CMAKE_GENERATOR:INTERNAL=Ninja\nCMAKE_BUILD_TYPE:STRING=Debug\n";
         std::ofstream(Root / "Context.cpp") << "";
         std::ofstream(Root / "Header.h") << "struct Value {};\n";
-        Request.Target = "B";
+        Request.Target = "Context";
         Request.Config = "Debug";
         Request.EngineBuild = Root;
         Request.Context = {
@@ -197,7 +197,7 @@ TEST_F(MetaContext, RejectsUnsupportedDriverAndBinaryInputs)
 
 TEST_F(MetaContext, DedicatedSourceAndConfigurationGuards)
 {
-    Request.OutputRoot = Root / "Generated" / "PanguMeta" / "Debug" / "B";
+    Request.OutputRoot = Root / "Generated" / "PanguMeta" / "Debug" / Request.Target;
     Request.Context.Source = Request.OutputRoot / "Private" / "MetaContext.cpp";
     Request.Context.Object.clear();
     std::filesystem::create_directories(Request.Context.Source.parent_path());
@@ -216,7 +216,7 @@ TEST_F(MetaContext, DedicatedSourceAndConfigurationGuards)
     EXPECT_FALSE(BuildInvocation(Request, Header));
     entry.at("arguments").erase(entry.at("arguments").end() - 1);
     Database(Json::array({entry}));
-    Request.OutputRoot = Root / "Generated" / "PanguMeta" / "Debug" / "A";
+    Request.OutputRoot = Root / "Generated" / "PanguMeta" / "Debug" / "OtherTarget";
     EXPECT_FALSE(BuildInvocation(Request, Header));
     Request.OutputRoot = Request.Context.Source.parent_path().parent_path();
     std::ofstream(Root / "CMakeCache.txt")

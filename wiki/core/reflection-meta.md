@@ -274,7 +274,7 @@ Android 复用 Windows 宿主工具；iOS 复用 macOS 宿主工具。宿主 Att
 - **Engine 自身 Module、Engine Plugin**：`<EngineBuildRoot>/Generated/PanguMeta/<Config>/<CMakeTarget>/`。
 - **Game Project 自身 Module、Project Plugin、Game/Editor Host Catalog**：`<ProjectBuildRoot>/Generated/PanguMeta/<Config>/<CMakeTarget>/`。
 
-`EngineBuildRoot`、`ProjectBuildRoot` 分别是同一宿主上 Engine 侧和 Project 侧的本地构建根，均遵守既有 Windows/Android 与 Linux/macOS/iOS 构建树规则；结果不写回各自的业务 `Source/`，也不纳入 Git。**即使 Game Project 通过 `add_subdirectory()` 将 Engine 源码纳入同一个 CMake 目标图，Engine 的 PanguMetaTool 产物仍留在 Engine 侧；Project 的产物留在 Project 侧。** 此时顶层 `CMAKE_BINARY_DIR` 通常指向 Project 构建树，不能直接作为两者共用的输出根。
+`EngineBuildRoot`、`ProjectBuildRoot` 分别是同一宿主上 Engine 侧和 Project 侧的本地构建根，均遵守既有 Windows/Android 与 Linux/macOS/iOS 构建树规则；结果不写回各自的业务 `Source/`，也不纳入 Git。Engine 产物由独立生产图生成，项目扩展与项目插件的产物由消费图生成。
 
 **`CMakeTarget` 指直接编译该生成实现的实际 CMake 目标名**：Module 元数据使用其唯一库目标名，Host Catalog 使用对应宿主目标名。这里不是 UE/UBT 的应用级 Target，也不是平台 Target Triple、生成任务的辅助目标或逻辑 Module 名；不使用 `Pangu::Foundation` 这样的 Alias 作为目录标识。Module 名与库目标名可以不同，目录以实际构建归属为准。
 
@@ -286,7 +286,7 @@ Android 复用 Windows 宿主工具；iOS 复用 macOS 宿主工具。宿主 Att
 | Game Host（独立 Project 测试夹具） | `MyGame` | 无 |
 | Editor Host（同一测试夹具） | `MyEditor` | 无 |
 
-上述名称对应现有 `Source/Runtime/{Foundation,Module,EngineHost}/CMakeLists.txt` 与 `Tests/BuildSystem/ProjectIntegration/MyGame/CMakeLists.txt` 的目标定义，这些目标已接入 PanguMetaTool Query/Catalog 登记。下面的 `MyGameGameplay` 则是 **Game Project 自有 Module 的假设库目标名**，不是已核实的项目目标。
+Engine 目标在 `Source/Runtime/{Foundation,Module,EngineHost}/CMakeLists.txt` 定义。项目行为夹具通过 `Tests/BuildSystem/Fixtures/ProjectBehavior/cmake/PanguProject/Project.cmake` 定义测试宿主，`MyGameGameplay` 由该夹具的 Gameplay 插件定义。示例展示 Query 和 Catalog 的产物归属。
 
 ```text
 # Engine 侧（Windows 示例，不在 MyGame 的构建树中）

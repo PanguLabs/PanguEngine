@@ -39,9 +39,9 @@ mobile-link   Android           编译根工程并验证真实 Module 最终链�
 
 前置条件：CMake 4.0+、Ninja；Windows 设置 LLVM_ROOT（Clang 23），并提供 MSVC STL/SDK。
 Android 设置 ANDROID_HOME 与 ANDROID_NDK_HOME，使用官方 NDK Clang。
-产物目录：Build/{Windows,Android}/<用途>/<链接模式>/<配置>，各配置根内保存 Bin、Lib 和生成物。
-普通桌面构建开启测试；Android 默认关闭测试。每个操作显式复位基准开关。
-操作会切换本平台 BuildRoot 配置，请勿与其他使用同一 BuildRoot 的任务并发运行。
+产品目录：Build/{Windows,Android}/<用途>/<链接模式>/<配置>，各配置根内保存 Bin、Lib 和生成物。
+桌面测试和基准使用 Build/Windows/Tests/Engine。测试、基准和 mobile-link 开启测试配置。
+同一构建目录一次运行一个任务。每个操作显式复位基准开关。
 mobile-link 不运行设备程序，不代表打包或签名；源码锁校验沿用现有正式验证入口。
 
 示例：
@@ -146,8 +146,9 @@ if ($targetKind -eq 'Editor') {
 $preset = if ($mobile) { 'android-arm64' } else { 'windows' }
 $sourceRoot = Split-Path -Parent $PSScriptRoot
 $buildRoot = Join-Path $sourceRoot $(if ($mobile) { 'Build/Android' } else { 'Build/Windows' })
-$windowsGraph = Join-Path $buildRoot "$targetKind/$linkMode/$config"
-$explicitWindowsGraph = !$mobile -and ($config -ne 'Release' -or $targetKind -eq 'Game')
+$testGraph = $testAction -or $action -eq 'benchmarks'
+$graph = Join-Path $buildRoot $(if ($testGraph) { 'Tests/Engine' } else { "$targetKind/$linkMode/$config" })
+$explicitProductGraph = $mobile -or $config -ne 'Release' -or $targetKind -eq 'Game'
 
 function Invoke-BuildCommand([string] $Tool, [string[]] $CommandArguments) {
     $display = foreach ($part in $CommandArguments) {
@@ -161,17 +162,17 @@ function Invoke-BuildCommand([string] $Tool, [string[]] $CommandArguments) {
     }
 }
 
-$editorMutex = $null
-$ownsEditorMutex = $false
+$graphMutex = $null
+$ownsGraphMutex = $false
 try {
     if (!$mobile -and !$dryRun) {
-        $graphRoot = [IO.Path]::GetFullPath($windowsGraph).ToUpperInvariant()
+        $graphRoot = [IO.Path]::GetFullPath($graph).ToUpperInvariant()
         $sha = [Security.Cryptography.SHA256]::Create()
         try { $key = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($graphRoot))) }
         finally { $sha.Dispose() }
-        $editorMutex = [Threading.Mutex]::new($false, "Global\PanguEngine.Build.$key")
-        try { $ownsEditorMutex = $editorMutex.WaitOne() }
-        catch [Threading.AbandonedMutexException] { $ownsEditorMutex = $true }
+        $graphMutex = [Threading.Mutex]::new($false, "Global\PanguEngine.Build.$key")
+        try { $ownsGraphMutex = $graphMutex.WaitOne() }
+        catch [Threading.AbandonedMutexException] { $ownsGraphMutex = $true }
     }
     if ($projectManifest) {
         $manifestPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($projectManifest)
@@ -190,31 +191,28 @@ try {
         }
     }
 
-    $testing = if ($action -eq 'runtime' -or ($mobile -and $action -ne 'mobile-link')) { 'OFF' } else { 'ON' }
+    $testing = if ($testGraph -or $action -eq 'mobile-link') { 'ON' } else { 'OFF' }
     $benchmarks = if ($action -eq 'benchmarks') { 'ON' } else { 'OFF' }
-    $configureArguments = @('--preset', $preset, "-DCMAKE_BUILD_TYPE=$config", "-DPANGU_LINK_MODE=$linkMode",
+    $configurePreset = if ($testGraph) { "$preset-tests" } else { $preset }
+    $configureArguments = @('--preset', $configurePreset, "-DCMAKE_BUILD_TYPE=$config", "-DPANGU_LINK_MODE=$linkMode",
         "-DBUILD_TESTING=$testing", "-DPANGU_BUILD_ENGINE_TESTS=$testing",
         "-DPANGU_BUILD_BENCHMARKS=$benchmarks", "-DPANGU_BUILD_META_BENCHMARKS=$benchmarks")
     if ($fresh) { $configureArguments += '--fresh' }
-    $configureArguments = @("-DplatformRoot=$buildRoot", "-Dkind=$targetKind", "-Dmode=$linkMode", "-Dconfig=$config",
-        '-P', (Join-Path $sourceRoot 'cmake/ConfigureEngineRoot.cmake'), '--') + $configureArguments +
-        @("-DPANGU_TARGET_KIND=$targetKind", '-B', $windowsGraph)
+    $launcherArguments = @("-DplatformRoot=$buildRoot", "-Dkind=$targetKind", "-Dmode=$linkMode", "-Dconfig=$config")
+    if ($testGraph) { $launcherArguments += '-DtestGraph=ON' }
+    $configureArguments = $launcherArguments + @('-P', (Join-Path $sourceRoot 'cmake/ConfigureEngineRoot.cmake'), '--') +
+        $configureArguments + @("-DPANGU_TARGET_KIND=$targetKind", '-B', $graph)
 
     Write-Host "源码：$sourceRoot"
-    Write-Host "构建：$buildRoot；$config / $targetKind / $linkMode；操作 $action"
+    Write-Host "构建：$graph；$config / $targetKind / $linkMode；操作 $action"
     Push-Location -LiteralPath $sourceRoot
     try {
         Invoke-BuildCommand cmake $configureArguments
         if ($action -ne 'configure') {
             $buildPreset = if ($testAction) { "$preset-$action" } else { $preset }
             $buildArguments = @('--build', '--preset', $buildPreset)
-            if ($explicitWindowsGraph -or $mobile) {
-                $buildArguments = @('--build', $windowsGraph)
-                if ($testAction) {
-                    $testTargets = @{ fast = 'PanguTestsFast'; precommit = 'PanguTestsPrecommit'; full = 'PanguTestsFull' }
-                    $buildArguments += @('--target', $testTargets[$action])
-                    if (!$jobs) { $buildArguments += @('--parallel', '1') }
-                }
+            if (!$testAction -and ($testGraph -or $explicitProductGraph)) {
+                $buildArguments = @('--build', $graph)
             }
             if ($jobs) { $buildArguments += @('--parallel', $jobs) }
             if ($target) { $buildArguments += @('--target', $target) }
@@ -224,16 +222,14 @@ try {
             Invoke-BuildCommand cmake $buildArguments
         }
         if ($testAction) {
-            $testArguments = @('--preset', "$preset-$action")
-            if ($explicitWindowsGraph) { $testArguments += @('--test-dir', $windowsGraph) }
-            Invoke-BuildCommand ctest $testArguments
+            Invoke-BuildCommand ctest @('--preset', "$preset-$action")
         }
         if ($action -eq 'mobile-link') {
             $linkArguments = @("-DPANGU_ENGINE_SOURCE_DIR=$sourceRoot",
                 "-DPANGU_TEST_ROOT=$buildRoot/Tests/ModuleLinkModes/$linkMode", "-DPANGU_TARGET_PRESET=$preset",
-                "-DPANGU_LINK_MODE=$linkMode", "-DPANGU_ENGINE_BUILD_ROOT=$windowsGraph")
+                "-DPANGU_LINK_MODE=$linkMode", "-DPANGU_ENGINE_BUILD_ROOT=$graph")
             if ($jobs) { $linkArguments += "-DPANGU_TEST_BUILD_JOBS=$jobs" }
-            $linkArguments += @('-P', 'Tests/BuildSystem/ProjectIntegration/CrossCompileTests.cmake')
+            $linkArguments += @('-P', 'Tests/Toolchain/MobileLink/CrossCompileTests.cmake')
             Invoke-BuildCommand cmake $linkArguments
         }
     }
@@ -244,6 +240,6 @@ catch {
     exit 1
 }
 finally {
-    if ($ownsEditorMutex) { $editorMutex.ReleaseMutex() }
-    if ($editorMutex) { $editorMutex.Dispose() }
+    if ($ownsGraphMutex) { $graphMutex.ReleaseMutex() }
+    if ($graphMutex) { $graphMutex.Dispose() }
 }

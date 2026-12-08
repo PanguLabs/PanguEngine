@@ -26,6 +26,8 @@ PanguEngine 的 CMake 4.0+ / Ninja 与 C++23/Clang 单图构建已替代自制 P
 - 新的 `Plugin.toml` 和 `PanguBuildTool` 是**目标方案**；在实际代码、CTest 和各平台产物落地前，不应宣称功能已经实现。历史 ADR-0013 对普通增量构建的决定继续有效，但其独立 Pangu Plugin/SDK 未来交付分支由本 ADR 精确替代。
 - 与本 ADR 同步修订 [Plugin/Module](../core/plugin-module.md)、[ABI](../foundation/abi.md)、[构建系统](../foundation/build-system.md)、[ThirdParty](../foundation/third-party.md) 的现行规范；不篡改已经发生的 ABI Profile 历史实验和验证记录。
 
+完整项目早期的源码接入入口已由 [ADR-0022](0022-retire-engine-source-embedding.md) 替代。插件发现、版本锁和源码依赖边界继续适用。
+
 2026-11-16 接入入口更新：独立 Project 通过 `FindPanguEngine.cmake` / `find_package(PanguEngine REQUIRED MODULE)` 查找源码包，在 `project()` 后调用 `pangu_initialize()`；内部仍为 `add_subdirectory()` 同图构建。当前产物分根与 Project 切换规则以[构建系统](../foundation/build-system.md)为准，不改变本 ADR 的源码交付、工具链和依赖所有权政策。
 
 2026-11-16 用户进一步收窄 CMake 命名边界：`Pangu::` 别名仅由 `Source/Runtime/` 定义；Project、测试夹具和 Toolchain Module 使用普通目标名，例如 `MyGameGameplay`、`FixtureEnginePhysics`、`PanguToolchainProbe`，外部消费者仍通过 Runtime 别名依赖 Engine。该规则使保留命名空间直接表达正式 Runtime 归属，替代第 6 项中更宽泛的 Module 别名范围；不改变一 Module 一真实库、ModuleId、C++ Query 或统一动态入口协议。

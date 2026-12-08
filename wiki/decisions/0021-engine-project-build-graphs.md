@@ -2,6 +2,8 @@
 
 > Status：Accepted。本文替代 [ADR-0020](0020-project-graphs.md) 的图组织、正式目录和入口。源码插件发现、Module 所有权及 Meta 生成规则继续适用。
 
+完整 Engine 独占源码嵌入条款已由 [ADR-0022](0022-retire-engine-source-embedding.md) 替代。生产图与消费图的目录和依赖边界继续适用。
+
 ## 背景
 
 内置和外部项目都需要按路径独立配置、构建与交付。同一 Engine checkout 和兼容配置可共享 Runtime、宿主和插件，项目各自维护自己的资源和构建状态。五个平台继续使用各宿主本地的构建目录。

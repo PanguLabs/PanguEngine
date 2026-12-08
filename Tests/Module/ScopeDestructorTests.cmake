@@ -1,12 +1,11 @@
 cmake_minimum_required(VERSION 4.0)
-string(RANDOM LENGTH 16 ALPHABET 0123456789abcdef runId)
-if(NOT DEFINED PANGU_TEST_ROOT)
-    set(PANGU_TEST_ROOT "${CMAKE_CURRENT_BINARY_DIR}")
-endif()
-set(marker "${PANGU_TEST_ROOT}/scope-destructor-${runId}.txt")
+include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/Testing/TestWorkDirectory.cmake")
+_pangu_begin_test_run("${PANGU_TEST_ROOT}")
+set(marker "${PANGU_TEST_ROOT}/scope-destructor.txt")
 execute_process(
     COMMAND
         "${PANGU_SCOPE_TEST}" "${marker}"
+    WORKING_DIRECTORY "${PANGU_TEST_ROOT}"
     RESULT_VARIABLE result
     OUTPUT_VARIABLE stdout
     ERROR_VARIABLE stderr

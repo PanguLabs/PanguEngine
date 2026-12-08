@@ -11,9 +11,9 @@ set_target_properties(
     PanguToolchainProbe
     PROPERTIES
         ARCHIVE_OUTPUT_DIRECTORY
-            "${CMAKE_BINARY_DIR}/Tests/Toolchain"
+            "${PANGU_TEST_ARTIFACT_ROOT}/Toolchain"
         LIBRARY_OUTPUT_DIRECTORY
-            "${CMAKE_BINARY_DIR}/Tests/Toolchain"
+            "${PANGU_TEST_ARTIFACT_ROOT}/Toolchain"
         RUNTIME_OUTPUT_DIRECTORY
-            "${CMAKE_BINARY_DIR}/Tests/Toolchain"
+            "${PANGU_TEST_ARTIFACT_ROOT}/Toolchain"
 )

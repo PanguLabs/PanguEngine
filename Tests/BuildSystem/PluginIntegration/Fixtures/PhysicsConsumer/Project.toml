@@ -1,0 +1,6 @@
+[project]
+name='X2Game'
+[modules]
+game='X2Game'
+[plugins]
+game=[{id='fixture.physics', modules=['FixtureEnginePhysics']}]

@@ -71,4 +71,6 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 项目包装器按项目和链接模式隔离 Gradle 缓存与 APK 输出。Native CMake 构建完成原生链接，Gradle 包装步骤显式消费选定原生配置。分别记录 APK 的 SHA-256 与设备上安装的版本，按同一次安装的项目场景、实际画面与呈现证据核验设备结果。
 
-Gradle 将所选项目的 `Assets/` 和 `Config/` 递归打入 APK 的 `assets/Assets/` 和 `assets/Config/`，保留各自的相对路径。开发包的 `applicationId` 取决于项目检出目录的规范绝对路径。在另一目录检出同一项目会生成不同的应用 ID，设备会并列安装两个包；需要覆盖安装时应沿用原检出路径及签名。发布包的稳定 ID 待专项设计。
+Gradle 使用 Python 3.11 或更新版本读取 `Project.toml` 中的 `[project].name`。项目的 `applicationId` 采用 `org.panguengine.<小写项目名>`，其中 `-` 转为 `_`，首字符非字母时加 `p_` 前缀。同名项目的不同检出、链接模式和构建类型共用同一个应用 ID，覆盖安装需要签名一致。
+
+APK 文件名采用 `<大驼峰项目名>-<链接模式>-<构建类型>.apk`，例如 `OriginGame-Monolithic-Debug.apk`。Gradle 将所选项目的 `Assets/` 和 `Config/` 递归打入 APK 的 `assets/Assets/` 和 `assets/Config/`，保留各自的相对路径。

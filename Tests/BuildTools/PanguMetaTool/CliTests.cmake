@@ -1,4 +1,6 @@
 cmake_minimum_required(VERSION 4.0)
+include("${CMAKE_CURRENT_LIST_DIR}/../../../cmake/Testing/TestWorkDirectory.cmake")
+_pangu_begin_test_run("${PG_BINARY}")
 set(args)
 if(PG_TOOLCHAIN)
     list(APPEND args "-DCMAKE_TOOLCHAIN_FILE=${PG_TOOLCHAIN}")
