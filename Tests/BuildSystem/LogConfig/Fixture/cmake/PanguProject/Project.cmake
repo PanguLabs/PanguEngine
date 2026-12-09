@@ -1,6 +1,6 @@
 set(fixtureSource "${PANGU_PROJECT_OWNER_SOURCE}")
 if(CMAKE_CROSSCOMPILING)
-    # 移动端最终链接由 mobile-link 的真实 MobileHost 覆盖。
+    # 移动端最终链接专项使用真实 MobileHost 覆盖这一场景。
     return()
 endif()
 add_library(AssertOtherConsumer STATIC "${fixtureSource}/OtherConsumer.cpp")

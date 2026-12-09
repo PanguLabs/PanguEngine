@@ -11,6 +11,7 @@
 | `Fixtures/` | 共享生产图、插件夹具和构建日志工具 |
 | `TestInfrastructure/` | 测试注册、分类、依赖与基准隔离、构建工具测试准备及 workflow 完整性 |
 | `ModuleLinkModes/` | Monolithic / Modular 配置与同目录切换、三个桌面平台的旧运行库清理和用户文件保护 |
+| `MobileLink/` | Android 和 iOS 的 Engine 与独立 Project 最终链接、目标架构和 Query 检查 |
 | `RuntimeDeployment/` | Linux 和 macOS 的运行库部署与搬移专项，包含 macOS Framework 资源和清理回归 |
 | `PanguMeta/` | Meta 注册、增量、失败恢复、BuildRoot 归属与 Project 切换 |
 | `LogConfig/` | 编译配置与 Assert 选项组合、第三方宏隔离及真实分配夹具验证 |
@@ -112,6 +113,45 @@ game="$HOME/PanguEngineBuild/Linux/Game"
 )
 ```
 
+## 移动端最终链接专项
+
+Android 和 iOS 从共享源码根用 `cmake -P` 运行 `MobileLink/CrossCompileTests.cmake`。先按目标平台 preset 配置对应的 `Game/<模式>/Release` 生产根，并构建宿主 `PanguMetaToolHost` 及目标平台编译探针。验收覆盖真实 Runtime 与业务 Module 的最终链接、架构、Query 和动态依赖。
+
+以下命令在 Windows 宿主验收 Android Monolithic。
+
+```powershell
+$source = (Get-Location).Path.Replace('\', '/')
+$mode = 'Monolithic'
+$producer = "$source/Build/Android/Game/$mode/Release"
+cmake --preset android-arm64 -B "$producer" "-DPANGU_LINK_MODE=$mode" `
+    -DBUILD_TESTING=ON -DPANGU_BUILD_ENGINE_TESTS=ON
+cmake --build "$producer" --target PanguMetaToolHost
+cmake --build "$producer"
+cmake "-DPANGU_ENGINE_SOURCE_DIR=$source" `
+    "-DPANGU_TEST_ROOT=$source/Build/Android/Tests/ModuleLinkModes/$mode" `
+    -DPANGU_TARGET_PRESET=android-arm64 "-DPANGU_LINK_MODE=$mode" "-DPANGU_ENGINE_BUILD_ROOT=$producer" `
+    -P Tests/BuildSystem/MobileLink/CrossCompileTests.cmake
+```
+
+以下命令在 macOS 共享源码根验收 iOS Monolithic。
+
+```sh
+source_root=$(pwd -P)
+mode=Monolithic
+platform_root="$HOME/PanguEngineBuild/iOS"
+producer="$platform_root/Game/$mode/Release"
+cmake --preset ios-arm64 -B "$producer" "-DPANGU_LINK_MODE=$mode" \
+    -DBUILD_TESTING=ON -DPANGU_BUILD_ENGINE_TESTS=ON
+cmake --build "$producer" --target PanguMetaToolHost
+cmake --build "$producer"
+cmake "-DPANGU_ENGINE_SOURCE_DIR=$source_root" \
+    "-DPANGU_TEST_ROOT=$platform_root/Tests/ModuleLinkModes/$mode" \
+    -DPANGU_TARGET_PRESET=ios-arm64 "-DPANGU_LINK_MODE=$mode" "-DPANGU_ENGINE_BUILD_ROOT=$producer" \
+    -P Tests/BuildSystem/MobileLink/CrossCompileTests.cmake
+```
+
+验收 Modular 时设置 `mode` 为 `Modular`。各模式的夹具和日志放在对应的测试工作目录。
+
 ## 运行库部署专项
 
 修改运行库部署、搬移或清理时，在 Linux 或 macOS 从仓库根运行以下命令。
@@ -206,13 +246,9 @@ Physics 自身测试目标为 `FixtureEnginePhysicsPluginTests`，对应 CTest �
 通过 [Tests/CMakeLists.txt](../CMakeLists.txt) 注册到 Engine 的用例随根 CTest 执行。先用相应宿主的 build preset 准备所选集合。[Tests 维护规范](../README.md)
 
 桌面根 CTest 图位于 `<平台构建根>/Tests/Engine`，用例工作目录及生成夹具位于 `<平台构建根>/Tests/<用例名>`。
-显式移动最终链接入口保留构建脚本定义的 `<BuildRoot>/Tests/ModuleLinkModes/<模式>/` 隔离目录；
-两者均不在本目录修改共享源码。
 Project / Full 的 Git 锁校验保持原策略；正式验收记录固定源码版本、override 状态和实际执行范围。
 
 Project、ModuleLinkModes、LogConfig 和 TestInfrastructure 的共享命令辅助函数还会在本轮夹具根写入 `command-times.tsv`，按 `configure`、`build`、`discovery`、`test`、`run` 记录命令壁钟耗时（微秒）、退出结果及原命令，不改变捕获输出与失败判断。配置耗时可能包含宿主工具准备，构建耗时可能包含嵌套工具构建，不能将这些阶段当作纯 CMake 或纯编译 CPU 时间。比较时保持相同源码、平台、配置及夹具准备条件。
 
 已有嵌套夹具的 CMake Cache 若记录原源码目录，迁移后需重新生成该夹具缓存；只处理受影响的
 隔离测试构建目录，不复用旧源码路径的 Cache，也不清空整个宿主 BuildRoot。
-Android/iOS 的 `Tests/Toolchain/MobileLink/CrossCompileTests.cmake` 验证真实 Runtime / 业务 Module 的最终链接，
-不表示设备执行、打包或签名。

@@ -24,7 +24,6 @@ fast          Windows           配置、准备并运行快速测试集合
 precommit     Windows           配置、准备并运行提交前测试集合
 full          Windows           配置、准备并运行完整测试集合
 benchmarks    Windows           构建 Module / Log / Meta 基准，不自动采样
-mobile-link   Android           编译根工程并验证真实 Module 最终链接，仅支持 Release
 
 选项
   -Platform windows|android           默认 windows；Android 为 ARM64/API29
@@ -40,9 +39,9 @@ mobile-link   Android           编译根工程并验证真实 Module 最终链�
 前置条件：CMake 4.0+、Ninja；Windows 设置 LLVM_ROOT（Clang 23），并提供 MSVC STL/SDK。
 Android 设置 ANDROID_HOME 与 ANDROID_NDK_HOME，使用官方 NDK Clang。
 产品目录：Build/{Windows,Android}/<用途>/<链接模式>/<配置>，各配置根内保存 Bin、Lib 和生成物。
-桌面测试和基准使用 Build/Windows/Tests/Engine。测试、基准和 mobile-link 开启测试配置。
+桌面测试和基准使用 Build/Windows/Tests/Engine，并开启测试配置。
 同一构建目录一次运行一个任务。每个操作显式复位基准开关。
-mobile-link 不运行设备程序，不代表打包或签名；源码锁校验沿用现有正式验证入口。
+独立测试专项的 cmake -P 命令见 Tests/BuildSystem/README.md。
 
 示例：
   .\Scripts\build.ps1 fast
@@ -50,7 +49,6 @@ mobile-link 不运行设备程序，不代表打包或签名；源码锁校验�
   .\Scripts\build.ps1 build -Kind Game -Target PanguGame
   .\Scripts\build.ps1 full -LinkMode Monolithic -DryRun
   .\Scripts\build.ps1 build -Platform android
-  .\Scripts\build.ps1 mobile-link -Platform android -LinkMode Modular
 '@ | Write-Host
 }
 
@@ -105,7 +103,7 @@ for ($index = 0; $index -lt $args.Count; ++$index) {
 }
 
 if ($action -notin 'help', 'configure', 'build', 'runtime', 'fast', 'precommit', 'full',
-    'benchmarks', 'mobile-link') { Stop-Usage "未知操作 $action" }
+    'benchmarks') { Stop-Usage "未知操作 $action" }
 if ($platform -notin 'windows', 'android') { Stop-Usage '此入口仅支持 Windows 宿主的 windows/android' }
 if ($config -notin 'Release', 'Debug') { Stop-Usage 'Config 必须为 Release 或 Debug' }
 $config = if ($config -eq 'Debug') { 'Debug' } else { 'Release' }
@@ -126,9 +124,6 @@ $mobile = $platform -eq 'android'
 $testAction = $action -in 'fast', 'precommit', 'full'
 if ($mobile -and ($testAction -or $action -eq 'benchmarks')) {
     Stop-Usage "$action 仅用于桌面平台"
-}
-if ($action -eq 'mobile-link' -and (-not $mobile -or $config -ne 'Release')) {
-    Stop-Usage 'mobile-link 仅用于 Android 的现有 Release 链接验证夹具'
 }
 if (-not $linkMode) { $linkMode = if ($mobile) { 'Monolithic' } else { 'Modular' } }
 $linkMode = if ($linkMode -eq 'Monolithic') { 'Monolithic' } else { 'Modular' }
@@ -191,7 +186,7 @@ try {
         }
     }
 
-    $testing = if ($testGraph -or $action -eq 'mobile-link') { 'ON' } else { 'OFF' }
+    $testing = if ($testGraph) { 'ON' } else { 'OFF' }
     $benchmarks = if ($action -eq 'benchmarks') { 'ON' } else { 'OFF' }
     $configurePreset = if ($testGraph) { "$preset-tests" } else { $preset }
     $configureArguments = @('--preset', $configurePreset, "-DCMAKE_BUILD_TYPE=$config", "-DPANGU_LINK_MODE=$linkMode",
@@ -223,14 +218,6 @@ try {
         }
         if ($testAction) {
             Invoke-BuildCommand ctest @('--preset', "$preset-$action")
-        }
-        if ($action -eq 'mobile-link') {
-            $linkArguments = @("-DPANGU_ENGINE_SOURCE_DIR=$sourceRoot",
-                "-DPANGU_TEST_ROOT=$buildRoot/Tests/ModuleLinkModes/$linkMode", "-DPANGU_TARGET_PRESET=$preset",
-                "-DPANGU_LINK_MODE=$linkMode", "-DPANGU_ENGINE_BUILD_ROOT=$graph")
-            if ($jobs) { $linkArguments += "-DPANGU_TEST_BUILD_JOBS=$jobs" }
-            $linkArguments += @('-P', 'Tests/Toolchain/MobileLink/CrossCompileTests.cmake')
-            Invoke-BuildCommand cmake $linkArguments
         }
     }
     finally { Pop-Location }

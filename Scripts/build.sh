@@ -18,7 +18,6 @@ fast          Linux/macOS       配置、准备并运行快速测试集合
 precommit     Linux/macOS       配置、准备并运行提交前测试集合
 full          Linux/macOS       配置、准备并运行完整测试集合
 benchmarks    Linux/macOS       构建 Module / Log / Meta 基准，不自动采样
-mobile-link   iOS               编译根工程并验证真实 Module 最终链接，仅支持 Release
 
 选项
   --platform linux|macos|ios           默认当前桌面宿主；iOS 为 ARM64/iOS18.0
@@ -35,9 +34,9 @@ mobile-link   iOS               编译根工程并验证真实 Module 最终链�
 macOS/iOS 使用 MacPorts LLVM；iOS 还需要独立 iPhoneOS SDK，见 PANGU_IOS_SDK_PATH。
 Linux 源码：/home/moozen/WindowsGit/PanguEngine；macOS/iOS：/Users/moozen/WindowsGit/PanguEngine。
 产品目录：$HOME/PanguEngineBuild/{Linux,macOS,iOS}/<用途>/<链接模式>/<配置>，按宿主本地文件系统隔离。
-桌面测试和基准使用各平台的 Tests/Engine。测试、基准和 mobile-link 开启测试配置。
+桌面测试和基准使用各平台的 Tests/Engine，并开启测试配置。
 同一构建目录一次运行一个任务。每个操作显式复位基准开关。
-mobile-link 不运行设备程序，不代表打包或签名；源码锁校验沿用现有正式验证入口。
+独立测试专项的 cmake -P 命令见 Tests/BuildSystem/README.md。
 
 示例：
   bash Scripts/build.sh fast
@@ -45,7 +44,6 @@ mobile-link 不运行设备程序，不代表打包或签名；源码锁校验�
   bash Scripts/build.sh build --kind Game --target PanguGame
   bash Scripts/build.sh full --link-mode Monolithic --dry-run
   bash Scripts/build.sh build --platform ios
-  bash Scripts/build.sh mobile-link --platform ios --link-mode Modular
 EOF
 }
 
@@ -101,7 +99,7 @@ while [ "$#" -gt 0 ]; do
 done
 
 case "$action" in
-    help|configure|build|runtime|fast|precommit|full|benchmarks|mobile-link) ;;
+    help|configure|build|runtime|fast|precommit|full|benchmarks) ;;
     *) fail "未知操作 $action" ;;
 esac
 case "$platform" in
@@ -125,9 +123,6 @@ test_action=0
 case "$action" in fast|precommit|full) test_action=1 ;; esac
 if [ "$mobile" -eq 1 ]; then
     case "$action" in fast|precommit|full|benchmarks) fail "$action 仅用于桌面平台" ;; esac
-fi
-if [ "$action" = mobile-link ] && { [ "$mobile" -ne 1 ] || [ "$config" != Release ]; }; then
-    fail 'mobile-link 仅用于 iOS 的现有 Release 链接验证夹具'
 fi
 if [ -z "$link_mode" ]; then
     if [ "$mobile" -eq 1 ]; then link_mode=Monolithic; else link_mode=Modular; fi
@@ -178,7 +173,7 @@ if [ "$action" = benchmarks ]; then
     test_graph=1
 fi
 testing=OFF
-if [ "$test_graph" -eq 1 ] || [ "$action" = mobile-link ]; then testing=ON; fi
+if [ "$test_graph" -eq 1 ]; then testing=ON; fi
 configure_preset=$preset
 graph="$build_root/$kind/$link_mode/$config"
 launcher_args=("-DplatformRoot=$build_root" "-Dkind=$kind" "-Dmode=$link_mode" "-Dconfig=$config")
@@ -218,11 +213,4 @@ if [ "$action" != configure ]; then
 fi
 if [ "$test_action" -eq 1 ]; then
     run ctest --preset "$preset-$action"
-fi
-if [ "$action" = mobile-link ]; then
-    link_args=("-DPANGU_ENGINE_SOURCE_DIR=$source_root"
-        "-DPANGU_TEST_ROOT=$build_root/Tests/ModuleLinkModes/$link_mode" "-DPANGU_TARGET_PRESET=$preset"
-        "-DPANGU_LINK_MODE=$link_mode" "-DPANGU_ENGINE_BUILD_ROOT=$graph")
-    [ -z "$jobs" ] || link_args+=("-DPANGU_TEST_BUILD_JOBS=$jobs")
-    run cmake "${link_args[@]}" -P Tests/Toolchain/MobileLink/CrossCompileTests.cmake
 fi

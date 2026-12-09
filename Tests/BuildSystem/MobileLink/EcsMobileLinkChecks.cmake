@@ -1,4 +1,4 @@
-include("${CMAKE_CURRENT_LIST_DIR}/../../BuildSystem/Fixtures/EcsArtifactChecks.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/../Fixtures/EcsArtifactChecks.cmake")
 
 function(_pangu_inspect_ecs_mobile_image path kind)
     _pangu_inspect_native_dependencies("${path}")

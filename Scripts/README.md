@@ -91,11 +91,10 @@ Linux 构建产物写入 Ubuntu 真机的本地 ext4，macOS/iOS 写入 Mac 的�
 | `precommit` | Windows | Linux 或 macOS | 配置 `<平台>-tests` → `<平台>-precommit` build preset → 同名 test preset | 提交前检查，累计包含 fast |
 | `full` | Windows | Linux 或 macOS | 配置 `<平台>-tests` → `<平台>-full` build preset → 同名 test preset | 当前平台/配置的完整回归，累计包含 precommit；耗时可能较长 |
 | `benchmarks` | Windows | Linux 或 macOS | 在 `Tests/Engine` 开启普通/Meta 基准，构建 `PanguModuleBenchmarks`、`PanguLogBenchmarks`、`PanguMetaAccessBenchmarks` | 准备性能测量程序；不自动采样 |
-| `mobile-link` | Android | iOS | 开启根编译型测试并构建，再显式运行 `CrossCompileTests.cmake` | 检查真实 Runtime/业务 Module、目标架构、动态依赖和最小宿主最终链接 |
 
 `fast/precommit/full` 在各桌面平台的 `<BuildRoot>/Tests/Engine/` 配置、准备对应集合，再运行匹配的 CTest Preset，空集合会报错。脚本切换配置、Kind 或链接模式时会自动以 `--fresh` 重新配置固定测试根。同一测试根一次运行一个完整测试会话。
 
-`mobile-link` 沿用现有固定 Release 的正式夹具，仅支持 Release。它只做编译、最终链接和宿主检查，不运行设备程序，不执行 APK/IPA 打包或签名。验证产物在 `<BuildRoot>/Tests/ModuleLinkModes/<模式>/` 下；源码 Git 锁校验保持开启，正式验收应使用已提交、干净的源码。普通移动 `build/runtime/configure` 支持 Debug。
+独立测试专项从共享源码根直接运行 `cmake -P`。移动端最终链接专项按设备平台和链接模式准备 Release 生产根后执行。[专项运行命令](../Tests/BuildSystem/README.md)
 
 ## 完整参数
 
@@ -129,7 +128,7 @@ Get-ChildItem Projects -Directory | ForEach-Object {
 }
 ```
 
-`-Jobs/--jobs` 调整本次显式构建的并行数；`mobile-link` 还将其传给既有夹具。CTest 并行和测试内部处理器预算仍由现有配置管理。
+`-Jobs/--jobs` 调整本次显式构建的并行数。CTest 并行和测试内部处理器预算由各自配置管理。
 
 ## 清理引擎 BuildRoot
 
@@ -205,8 +204,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Scripts\build.ps1 fast
 .\Scripts\build.ps1 build -Platform android
 .\Scripts\build.ps1 runtime -Platform android -Config Debug
 .\Scripts\build.ps1 build -Platform android -LinkMode Modular
-.\Scripts\build.ps1 mobile-link -Platform android -LinkMode Monolithic
-.\Scripts\build.ps1 mobile-link -Platform android -LinkMode Modular
 ```
 
 将旧 `-DPANGU_EXTERNAL_PROJECT` 调用迁到 `cmake/ProjectConsumer`，在 `-B` 指定项目配置根，并以 `-DPANGU_PROJECT_MANIFEST` 和 `-DPANGU_ENGINE_SOURCE_DIR` 选择项目与引擎。Android 配置沿用 NDK toolchain、原生配置、ABI、API 和 STL 选项。
@@ -229,7 +226,7 @@ cmake --build $graph --target RpgGameForGame
 .\Templates\Android\gradlew.bat -p Templates/Android :app:assembleAgdkDebug '-PpanguProject=D:/Git/PanguProjects/RpgGame' '-PpanguLinkMode=Modular'
 ```
 
-Android CLI 和 Gradle 在相同原生配置下使用同一个 Engine 配置根。Gradle 管理应用 staging 及 APK，Engine 侧按实际 Swappy 输入复用兼容的对象和归档。移动端的 `mobile-link` 仍可先独立检查最终链接。
+Android CLI 和 Gradle 在相同原生配置下使用同一个 Engine 配置根。Gradle 管理应用 staging 及 APK，Engine 侧按实际 Swappy 输入复用兼容的对象和归档。[移动端最终链接专项](../Tests/BuildSystem/README.md#移动端最终链接专项)
 
 ## Linux：在 Ubuntu 真机执行
 
@@ -261,8 +258,6 @@ bash Scripts/build.sh benchmarks
 bash Scripts/build.sh build --platform ios
 bash Scripts/build.sh runtime --platform ios --config Debug
 bash Scripts/build.sh build --platform ios --link-mode Modular
-bash Scripts/build.sh mobile-link --platform ios --link-mode Monolithic
-bash Scripts/build.sh mobile-link --platform ios --link-mode Modular
 ```
 
 iOS 外部项目也从项目消费入口选择清单。以下示例配置一个 Game Modular 项目并链接设备应用。

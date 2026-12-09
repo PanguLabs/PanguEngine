@@ -177,7 +177,6 @@ foreach(
         precommit
         full
         benchmarks
-        mobile-link
 )
     _pangu_require_build_output("${action}")
 endforeach()
@@ -477,31 +476,13 @@ if(CMAKE_HOST_WIN32 OR CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
     )
     _pangu_require_build_output("仅支持 Kind Game")
     _pangu_run_build_script(
-        0
-        mobile-link
-        "${dry}"
-        "${platformFlag}"
-        "${mobile}"
-        "${modeFlag}"
-        Modular
-    )
-    _pangu_require_build_output("Tests/Toolchain/MobileLink/CrossCompileTests.cmake")
-    _pangu_require_build_output("-DPANGU_TARGET_PRESET=${mobile}-arm64")
-    string(REPLACE "\\" "/" output "${output}")
-    if(NOT output MATCHES "-DPANGU_ENGINE_BUILD_ROOT=[^\n]*Game/Modular/Release")
-        message(FATAL_ERROR "mobile-link must check its configured Release root: ${output}")
-    endif()
-    _pangu_require_build_output("-DPANGU_LINK_MODE=Modular")
-    _pangu_require_build_output("-DBUILD_TESTING=ON")
-    _pangu_run_build_script(
         2
         mobile-link
         "${dry}"
         "${platformFlag}"
         "${mobile}"
-        "${configFlag}"
-        Debug
     )
+    _pangu_require_build_output("未知操作 mobile-link")
     foreach(
         action
         IN
@@ -533,6 +514,7 @@ _pangu_run_build_script(
     mobile-link
     "${dry}"
 )
+_pangu_require_build_output("未知操作 mobile-link")
 _pangu_run_build_script(
     2
     full

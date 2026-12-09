@@ -20,7 +20,7 @@ cmake -Dcase=EcsWorld -DPANGU_LINK_MODE=Monolithic -P Tests/BuildSystem/ProjectC
 
 ## 移动最终链接
 
-在 Windows 运行 `./Scripts/build.ps1 mobile-link -Platform android -LinkMode Monolithic` 和 `-LinkMode Modular`。在 macOS 的正式挂载路径运行 `bash Scripts/build.sh mobile-link --platform ios --link-mode Monolithic` 和 `--link-mode Modular`。Android 实际链接导出入口及 caller，iOS 链接同源可执行程序。检查由宿主执行，移动设备运行、打包和签名单独验收。[工具链测试](../Toolchain/README.md)
+在 Windows 验收 Android，在 macOS 的正式挂载路径验收 iOS，各运行 Monolithic 和 Modular 的 `cmake -P` 专项。Android 实际链接导出入口及 caller，iOS 链接同源可执行程序。检查由宿主执行，移动设备运行、打包和签名单独验收。[移动端最终链接专项](../BuildSystem/README.md#移动端最终链接专项)
 
 ## Release 断言对照基准
 

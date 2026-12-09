@@ -50,4 +50,4 @@ Matrix 和 Switch 由同一会话独占当前 Engine checkout 的两套 Game Rel
 
 双模式 ModuleManager 的历史覆盖和用例迁移见 [2026-11-06 验收记录](../../docs/superpowers/plans/2026-11-06-module-manager-link-modes-validation.md)。
 
-Android/iOS 两模式除正式根编译，还须显式运行 Tests/Toolchain/MobileLink/CrossCompileTests.cmake，检查真实 Runtime/业务 Query、动态依赖、目标架构和最小宿主最终链接；不运行交叉目标 GTest，不宣称设备 RTTI/动态卸载、打包或签名。两模式六场景 benchmark 单独显式开启/dry run，完成恢复 OFF，新增常驻根成本保留在原计时区间，不混旧基线。
+Android/iOS 两模式除正式根编译，还须显式运行 Tests/BuildSystem/MobileLink/CrossCompileTests.cmake，检查真实 Runtime/业务 Query、动态依赖、目标架构和最小宿主最终链接；不运行交叉目标 GTest，不宣称设备 RTTI/动态卸载、打包或签名。两模式六场景 benchmark 单独显式开启/dry run，完成恢复 OFF，新增常驻根成本保留在原计时区间，不混旧基线。

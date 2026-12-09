@@ -6,7 +6,7 @@
 
 测试分类、标签和运行集合的权威契约见[测试分类与运行契约](../wiki/foundation/testing.md)。本文件维护实际命令与测试生命周期。
 
-构建系统集成测试按 PluginIntegration、ProjectContracts、TestInfrastructure 等职责组织。ProjectContracts 提供显式运行的桌面项目契约。构建系统共享夹具位于 BuildSystem/Fixtures，移动最终链接脚本位于 Toolchain/MobileLink。[构建系统集成测试](BuildSystem/README.md)
+构建系统集成测试按 PluginIntegration、ProjectContracts、TestInfrastructure 等职责组织。ProjectContracts 提供显式运行的桌面项目契约。构建系统共享夹具位于 BuildSystem/Fixtures，移动最终链接脚本位于 BuildSystem/MobileLink。[构建系统集成测试](BuildSystem/README.md)
 
 Meta 首版的强类型访问、描述 Pin、真实卸载及 ARM64 移动最终链接入口见 [Meta 测试](Meta/README.md)，三桌面双模式与移动双模式证据见[Meta 正式验收](../docs/superpowers/plans/2026-11-09-pangumeta-tool-validation.md)。根 Full 包含 `BuildTools.PanguMetaTool` 的九个互斥组（Clang/IR/Request/Context/Ownership/Attr/CodeGen/Publish/Cli），其内层用例不与根调度数量累加。移动仅编译、最终链接和宿主产物检查。
 
@@ -156,13 +156,13 @@ Module 基准的三桌面配置、采样与恢复命令见 [Benchmark 说明](Mo
 
 五个专项都在 Engine Full 之外显式运行，结果位于 `<平台 BuildRoot>/Tests/<专项名>/`。Matrix 和 Switch 的正式验收使用干净 checkout 及默认 Git 版本锁。[2026-11-06 双模式历史验收](../docs/superpowers/plans/2026-11-06-module-manager-link-modes-validation.md)
 
-Android/iOS 两模式除正式根编译，还须显式运行 Tests/Toolchain/MobileLink/CrossCompileTests.cmake，检查真实 Runtime/业务 Query、动态依赖、目标架构和最小宿主最终链接；不运行交叉目标 GTest，不宣称设备 RTTI/动态卸载、打包或签名。两模式六场景 benchmark 单独显式开启/dry run，完成恢复 OFF，新增常驻根成本保留在原计时区间，不混旧基线。
+Android/iOS 两模式除正式根编译，还须显式运行 Tests/BuildSystem/MobileLink/CrossCompileTests.cmake，检查真实 Runtime/业务 Query、动态依赖、目标架构和最小宿主最终链接；不运行交叉目标 GTest，不宣称设备 RTTI/动态卸载、打包或签名。两模式六场景 benchmark 单独显式开启/dry run，完成恢复 OFF，新增常驻根成本保留在原计时区间，不混旧基线。
 
 ## 基础诊断与 Log 验收
 
 Tests/Foundation 与 Tests/Log 保留后端零分配、报告/卸载、Fatal 精确退出与负对照、格式子集、队列/竞争、文件分区/轮转、Flush/Stop、Host 和真实物理卸载回归。受监督程序是正式测试依赖，不因计划完成而删除。LogAssertConfig 在隔离子图运行 Release/Debug × Assert ON/OFF；不修改第三方 NDEBUG。
 
-三桌面正式验收先构建对应 full 目标再运行非空 full CTest，Module 和 Project 各自按需运行专项。测试 Git 版本锁时，使用已提交的干净源码和 override OFF。Android/iOS 两模式除正式根构建，另显式运行 Tests/Toolchain/MobileLink/CrossCompileTests.cmake；它检查真实 LogSystem/FailureReport/Check 消费、Android 有类型 caller、ARM64 与动态依赖，拒绝宿主 LLVM/STL。移动不运行交叉 GTest，也不代表设备文件/线程/Fatal 验收。精确版本、命令、失败/重跑、计数及静态检查范围见[正式验收](../docs/superpowers/plans/2026-11-12-foundation-diagnostics-validation.md)。
+三桌面正式验收先构建对应 full 目标再运行非空 full CTest，Module 和 Project 各自按需运行专项。测试 Git 版本锁时，使用已提交的干净源码和 override OFF。Android/iOS 两模式除正式根构建，另显式运行 Tests/BuildSystem/MobileLink/CrossCompileTests.cmake；它检查真实 LogSystem/FailureReport/Check 消费、Android 有类型 caller、ARM64 与动态依赖，拒绝宿主 LLVM/STL。移动不运行交叉 GTest，也不代表设备文件/线程/Fatal 验收。精确版本、命令、失败/重跑、计数及静态检查范围见[正式验收](../docs/superpowers/plans/2026-11-12-foundation-diagnostics-validation.md)。
 
 独立 `EmbeddedProject` 用 Base 检查项目测试开关、服务宿主和锁失效，用 Engine 准备真实 Full 并验证发现、owner 分类和反例恢复。两个阶段使用独立冷根。
 `PanguMetaProjectSwitch` 使用各自的嵌入根验证 Baseline → Alternate → Baseline 的实际运行和 no-op，并读取真实 fmt/spdlog 对象的 CRT/Debug 信息，核对 Alternate 的配置切换与 Debug 产物。
