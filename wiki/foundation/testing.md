@@ -36,6 +36,18 @@ ProjectContracts 独立验证构建、消费与测试归属，产物写入 Engin
 
 ## 双模式 ModuleManager 验收
 
-正式矩阵以[当前验收记录](../../docs/superpowers/plans/2026-11-06-module-manager-link-modes-validation.md)为准。桌面默认 Modular；Monolithic 的旧有效 Module 覆盖保留，Modular 的 ModuleRegression 在独立子图自动执行，子标记只防递归。ModuleLinkModeMatrix/Switch 验证父模式、目标类型、非法值/中途改值和往返；真实 DLL 的 RTTI/Pin/Scope/物理卸载不能由静态归档替代。同根模式切换须等上一会话结束，最终 format/tidy/build/CTest 也串行。
+桌面默认 Modular。Engine 的 CTest 清单及 Full 选择集合不包含以下五个专项。Monolithic Engine 图继续注册 `ScopeDestructor`。
+
+| 专项 | 手动触发条件 | 宿主 |
+| --- | --- | --- |
+| `ModuleLinkModeMatrix` | 修改默认模式、父项目模式选择、目标类型或非法配置诊断 | Windows、Linux、macOS |
+| `ModuleLinkModeSwitch` | 修改同目录模式切换、旧动态库清理或 Query 用例发现 | Windows、Linux、macOS |
+| `RuntimeDeployment` | 修改运行库部署、搬移、RPATH 或 Framework 资源 | Linux、macOS |
+| `ModularGameNativeModuleLibrary` | 修改原生模块库加载或 Query | Windows、Linux、macOS |
+| `MonolithicModuleAndEngineHost` | 修改 Module 或 EngineHost 的跨模式行为 | Windows、Linux、macOS |
+
+Matrix 和 Switch 由同一会话独占当前 Engine checkout 的两套 Game Release 生产根，并串行运行。两根先构建 `PanguEngineTargets`，正式验收使用干净 checkout 和默认 Git 版本锁。各专项的夹具和日志写入 `<平台 BuildRoot>/Tests/<专项名>/`。[构建系统专项命令](../../Tests/BuildSystem/README.md#模块链接模式专项) · [Module 专项命令](../../Tests/Module/README.md#game-模块与宿主专项)
+
+双模式 ModuleManager 的历史覆盖和用例迁移见 [2026-11-06 验收记录](../../docs/superpowers/plans/2026-11-06-module-manager-link-modes-validation.md)。
 
 Android/iOS 两模式除正式根编译，还须显式运行 Tests/Toolchain/MobileLink/CrossCompileTests.cmake，检查真实 Runtime/业务 Query、动态依赖、目标架构和最小宿主最终链接；不运行交叉目标 GTest，不宣称设备 RTTI/动态卸载、打包或签名。两模式六场景 benchmark 单独显式开启/dry run，完成恢复 OFF，新增常驻根成本保留在原计时区间，不混旧基线。

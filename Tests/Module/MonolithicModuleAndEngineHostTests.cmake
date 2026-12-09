@@ -1,5 +1,11 @@
-include("${CMAKE_CURRENT_LIST_DIR}/Helpers.cmake")
-_pangu_run_link_mode_command(
+cmake_minimum_required(VERSION 4.0)
+if(NOT (CMAKE_HOST_WIN32 OR CMAKE_HOST_LINUX OR CMAKE_HOST_APPLE))
+    message(FATAL_ERROR "MonolithicModuleAndEngineHost requires a Windows, Linux or macOS host")
+endif()
+set(unit MonolithicModuleAndEngineHost)
+include("${CMAKE_CURRENT_LIST_DIR}/../BuildSystem/Fixtures/StandaloneBuildTest.cmake")
+_pangu_begin_test_run("${PANGU_TEST_ROOT}")
+_pangu_run_project_command(
     PASS
     ""
     "${CMAKE_COMMAND}"
@@ -9,17 +15,16 @@ _pangu_run_link_mode_command(
     "${PANGU_TEST_ROOT}/Monolithic"
     -G
     Ninja
-    ${compilerArgs}
+    ${projectCompilerArgs}
     -DCMAKE_BUILD_TYPE=Release
     "-DPANGU_SOURCE_ROOT=${PANGU_SOURCE_ROOT}"
     "-DPANGU_META_HOST_BUILD_ROOT=${PANGU_META_HOST_BUILD_ROOT}"
-    -DPANGU_TEST_MODULE_MATRIX_CHILD=ON
     -DPANGU_LINK_MODE=Monolithic
     -DPANGU_TARGET_KIND=Game
     -DBUILD_TESTING=ON
     -DPANGU_BUILD_ENGINE_TESTS=ON
 )
-_pangu_run_link_mode_command(
+_pangu_run_project_command(
     PASS
     ""
     "${CMAKE_COMMAND}"
@@ -40,7 +45,7 @@ _pangu_run_link_mode_command(
     PanguEngineHostConcurrencyTests
     PanguMinimalHost
 )
-_pangu_run_link_mode_command(
+_pangu_run_project_command(
     PASS
     "100% tests passed"
     "${CMAKE_CTEST_COMMAND}"

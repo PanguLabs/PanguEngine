@@ -207,10 +207,24 @@ foreach(index RANGE 0 ${last})
     endif()
     list(APPEND seen "${name}")
 endforeach()
-# 同二进制终止回归在 Modular 中通过独立 Monolithic 子图保留。
-if(PANGU_TEST_LINK_MODE STREQUAL "Modular")
-    set(moduleLifecycleRegression ModuleRegression)
-else()
+foreach(
+    standalone
+    IN
+    ITEMS
+        RuntimeDeployment
+        ModuleSharedProject
+        ModuleRegression
+        ModularGameNativeModuleLibrary
+        MonolithicModuleAndEngineHost
+        ModuleLinkModeMatrix
+        ModuleLinkModeSwitch
+)
+    if(standalone IN_LIST seen)
+        message(FATAL_ERROR "Standalone build test registered in Engine: ${standalone}")
+    endif()
+endforeach()
+set(moduleLifecycleRegression)
+if(PANGU_TEST_LINK_MODE STREQUAL "Monolithic")
     set(moduleLifecycleRegression ScopeDestructor)
 endif()
 foreach(

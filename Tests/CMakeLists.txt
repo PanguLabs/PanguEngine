@@ -51,7 +51,6 @@ add_subdirectory(Renderer)
 add_subdirectory(Meta)
 add_subdirectory(BuildSystem/PluginIntegration)
 add_subdirectory(BuildSystem/TestInfrastructure)
-add_subdirectory(BuildSystem/ModuleLinkModes)
 add_subdirectory(BuildSystem/PanguMeta)
 
 include("${PROJECT_SOURCE_DIR}/cmake/PanguBuildToolsTesting.cmake")

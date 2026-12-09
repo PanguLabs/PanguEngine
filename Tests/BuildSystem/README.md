@@ -10,7 +10,8 @@
 | `ProjectContracts/` | 桌面 Project 构建与消费的显式专项 |
 | `Fixtures/` | 共享生产图、插件夹具和构建日志工具 |
 | `TestInfrastructure/` | 测试注册、分类、依赖与基准隔离、构建工具测试准备及 workflow 完整性 |
-| `ModuleLinkModes/` | Monolithic / Modular 配置与切换、三个桌面平台的旧运行库清理和用户文件保护、跨模式回归及独立 SharedProject 接入 |
+| `ModuleLinkModes/` | Monolithic / Modular 配置与同目录切换、三个桌面平台的旧运行库清理和用户文件保护 |
+| `RuntimeDeployment/` | Linux 和 macOS 的运行库部署与搬移专项，包含 macOS Framework 资源和清理回归 |
 | `PanguMeta/` | Meta 注册、增量、失败恢复、BuildRoot 归属与 Project 切换 |
 | `LogConfig/` | 编译配置与 Assert 选项组合、第三方宏隔离及真实分配夹具验证 |
 | `EnvironmentTests.cmake` | 工具链环境变量缺失时的配置预检 |
@@ -75,6 +76,51 @@ cmake -P Tests/BuildSystem/ProjectIntegration/Android/AndroidPackageTests.cmake
 专项验证 CLI 与 AGP 原生产物复用、Swappy 和 APK 内容。[Android 打包说明](ProjectIntegration/Android/README.md)
 
 各入口在对应平台 BuildRoot 的 `Tests/ProjectIntegration/<专项名>/` 下准备自己的夹具和产物。旧 `ProjectIntegration.*` CTest 注册已于 2026-12-05 退役，这六个入口由脚本独立运行。[迁移验收记录](../../docs/superpowers/plans/2026-12-08-project-integration-explicit-entrypoints.md#执行与验收记录)
+
+## 模块链接模式专项
+
+修改链接模式选择或同目录模式切换时，在 Windows、Linux 或 macOS 运行 Matrix 和 Switch。先使用宿主的 `*-game-modular` 和 `*-game-monolithic` configure preset 分别准备 Game Release，并在两个根构建 `PanguEngineTargets`。以下是从 Windows 仓库根运行的命令。
+
+```powershell
+cmake --preset windows-game-modular
+cmake --build --preset windows-game-modular --target PanguEngineTargets
+cmake --preset windows-game-monolithic
+cmake --build --preset windows-game-monolithic --target PanguEngineTargets
+$game = (Resolve-Path Build/Windows/Game).Path
+$roots = @("-DPANGU_MODULAR_ENGINE_BUILD_ROOT=$game/Modular/Release",
+           "-DPANGU_MONOLITHIC_ENGINE_BUILD_ROOT=$game/Monolithic/Release")
+cmake @roots -P Tests/BuildSystem/ModuleLinkModes/ModeMatrixTests.cmake
+cmake @roots -P Tests/BuildSystem/ModuleLinkModes/ModeSwitchTests.cmake
+```
+
+Linux 和 macOS 分别使用 `linux` 和 `macos` 预设前缀。用同样的 `-D` 参数传入 `$HOME/PanguEngineBuild/Linux/Game` 或 `$HOME/PanguEngineBuild/macOS/Game` 下的 `Modular/Release` 和 `Monolithic/Release`。使用专用验收根时，给 configure preset 加 `-B <目录>`，再运行 `cmake --build <目录> --target PanguEngineTargets`。生产根和消费图须使用当前宿主的同一构建环境。
+
+两套生产根须属于同一 Engine checkout，由当前会话独占。两个专项共用生产根时串行运行。正式验收使用干净 checkout 和默认 Git 版本锁，开发时可显式传入 `-DPANGU_ENGINE_ALLOW_LOCAL_OVERRIDE=ON`。现有 Project 启动器负责刷新生产图和增量更新。消费图、部署夹具、`commands.log` 和 `command-times.tsv` 分别写入 `<平台 BuildRoot>/Tests/ModuleLinkModeMatrix/` 和 `ModuleLinkModeSwitch/`。
+
+Ubuntu 和 macOS 通过 SMB 使用启用了 `core.autocrlf=true` 的 Windows checkout 时，在运行专项的进程中采用相同的换行规则。如果子模块仅因换行差异被报告为修改，可用以下命令运行严格版本锁验收。macOS 将示例中的 `Linux` 改为 `macOS`，专用验收根则传入实际路径。
+
+```sh
+game="$HOME/PanguEngineBuild/Linux/Game"
+(
+    export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.autocrlf GIT_CONFIG_VALUE_0=true
+    cmake "-DPANGU_MODULAR_ENGINE_BUILD_ROOT=$game/Modular/Release" \
+        "-DPANGU_MONOLITHIC_ENGINE_BUILD_ROOT=$game/Monolithic/Release" \
+        -P Tests/BuildSystem/ModuleLinkModes/ModeMatrixTests.cmake &&
+    cmake "-DPANGU_MODULAR_ENGINE_BUILD_ROOT=$game/Modular/Release" \
+        "-DPANGU_MONOLITHIC_ENGINE_BUILD_ROOT=$game/Monolithic/Release" \
+        -P Tests/BuildSystem/ModuleLinkModes/ModeSwitchTests.cmake
+)
+```
+
+## 运行库部署专项
+
+修改运行库部署、搬移或清理时，在 Linux 或 macOS 从仓库根运行以下命令。
+
+```sh
+cmake -P Tests/BuildSystem/RuntimeDeployment/RuntimeDeploymentTests.cmake
+```
+
+夹具、`commands.log` 和 `command-times.tsv` 位于 `<平台 BuildRoot>/Tests/RuntimeDeployment/`。三个专项的嵌套构建预算均可通过 `-DPANGU_TEST_BUILD_JOBS=<数值>` 指定。
 
 ## 路径迁移
 
@@ -154,10 +200,10 @@ Physics 自身测试目标为 `FixtureEnginePhysicsPluginTests`，对应 CTest �
 `EngineEmbedding` 从仓库外的父工程验证完整源码嵌入的拒绝诊断。正式清单消费入口为
 `cmake/ProjectConsumer` 和 `Templates/PanguProject`，单模块隔离测试继续接入所需模块源码。
 
-`ModuleSharedProject` 在独立的 Engine Modular 图中构建并运行原生模块库测试。Shared 目标定义位于
-`Tests/Module/Fixtures/Shared/`。
+`ModularGameNativeModuleLibrary` 在独立的 Game Modular 图中构建并运行原生模块库测试，Shared 目标定义位于
+`Tests/Module/Fixtures/Shared/`。[运行 Module 专项](../Module/README.md#game-模块与宿主专项)
 
-由 [Tests/CMakeLists.txt](../CMakeLists.txt) 接入根 CTest。使用相应宿主的根 Preset，先完成所选测试集合的构建，再执行 CTest；具体规则见 [Tests 维护规范](../README.md)。
+通过 [Tests/CMakeLists.txt](../CMakeLists.txt) 注册到 Engine 的用例随根 CTest 执行。先用相应宿主的 build preset 准备所选集合。[Tests 维护规范](../README.md)
 
 桌面根 CTest 图位于 `<平台构建根>/Tests/Engine`，用例工作目录及生成夹具位于 `<平台构建根>/Tests/<用例名>`。
 显式移动最终链接入口保留构建脚本定义的 `<BuildRoot>/Tests/ModuleLinkModes/<模式>/` 隔离目录；

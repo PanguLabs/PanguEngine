@@ -152,7 +152,9 @@ Module 基准的三桌面配置、采样与恢复命令见 [Benchmark 说明](Mo
 
 ## 双模式 ModuleManager 验收
 
-正式矩阵以[当前验收记录](../docs/superpowers/plans/2026-11-06-module-manager-link-modes-validation.md)为准。桌面默认 Modular；Monolithic 的旧有效 Module 覆盖保留，Modular 的 ModuleRegression 在独立子图自动执行，子标记只防递归。ModuleLinkModeMatrix/Switch 验证父模式、目标类型、非法值/中途改值和往返；真实 DLL 的 RTTI/Pin/Scope/物理卸载不能由静态归档替代。同根模式切换须等上一会话结束，最终 format/tidy/build/CTest 也串行。
+桌面默认 Modular。修改原生模块库加载、Query 或 Module 与 EngineHost 的跨模式行为时，按需运行 Game 模块与宿主专项。修改父模式、目标类型或同目录模式切换时，先构建两套 Game Release 的 `PanguEngineTargets`，再串行运行 Matrix 和 Switch。修改部署、搬移或清理时，在 Linux 或 macOS 运行 RuntimeDeployment。[Game 模块与宿主专项](Module/README.md#game-模块与宿主专项) · [链接模式和运行库部署命令](BuildSystem/README.md#模块链接模式专项)
+
+五个专项都在 Engine Full 之外显式运行，结果位于 `<平台 BuildRoot>/Tests/<专项名>/`。Matrix 和 Switch 的正式验收使用干净 checkout 及默认 Git 版本锁。[2026-11-06 双模式历史验收](../docs/superpowers/plans/2026-11-06-module-manager-link-modes-validation.md)
 
 Android/iOS 两模式除正式根编译，还须显式运行 Tests/Toolchain/MobileLink/CrossCompileTests.cmake，检查真实 Runtime/业务 Query、动态依赖、目标架构和最小宿主最终链接；不运行交叉目标 GTest，不宣称设备 RTTI/动态卸载、打包或签名。两模式六场景 benchmark 单独显式开启/dry run，完成恢复 OFF，新增常驻根成本保留在原计时区间，不混旧基线。
 
@@ -160,7 +162,7 @@ Android/iOS 两模式除正式根编译，还须显式运行 Tests/Toolchain/Mob
 
 Tests/Foundation 与 Tests/Log 保留后端零分配、报告/卸载、Fatal 精确退出与负对照、格式子集、队列/竞争、文件分区/轮转、Flush/Stop、Host 和真实物理卸载回归。受监督程序是正式测试依赖，不因计划完成而删除。LogAssertConfig 在隔离子图运行 Release/Debug × Assert ON/OFF；不修改第三方 NDEBUG。
 
-三桌面正式验收先构建对应 full 目标再运行非空 full CTest，保留 ModuleRegression 和独立 Project；在固定已提交源码、override OFF 上按 Monolithic → Modular 执行。Full/Project Git 锁期间不修改共享 tracked 源码、文档或 HEAD。Android/iOS 两模式除正式根构建，另显式运行 Tests/Toolchain/MobileLink/CrossCompileTests.cmake；它检查真实 LogSystem/FailureReport/Check 消费、Android 有类型 caller、ARM64 与动态依赖，拒绝宿主 LLVM/STL。移动不运行交叉 GTest，也不代表设备文件/线程/Fatal 验收。精确版本、命令、失败/重跑、计数及静态检查范围见[正式验收](../docs/superpowers/plans/2026-11-12-foundation-diagnostics-validation.md)。
+三桌面正式验收先构建对应 full 目标再运行非空 full CTest，Module 和 Project 各自按需运行专项。测试 Git 版本锁时，使用已提交的干净源码和 override OFF。Android/iOS 两模式除正式根构建，另显式运行 Tests/Toolchain/MobileLink/CrossCompileTests.cmake；它检查真实 LogSystem/FailureReport/Check 消费、Android 有类型 caller、ARM64 与动态依赖，拒绝宿主 LLVM/STL。移动不运行交叉 GTest，也不代表设备文件/线程/Fatal 验收。精确版本、命令、失败/重跑、计数及静态检查范围见[正式验收](../docs/superpowers/plans/2026-11-12-foundation-diagnostics-validation.md)。
 
 独立 `EmbeddedProject` 用 Base 检查项目测试开关、服务宿主和锁失效，用 Engine 准备真实 Full 并验证发现、owner 分类和反例恢复。两个阶段使用独立冷根。
 `PanguMetaProjectSwitch` 使用各自的嵌入根验证 Baseline → Alternate → Baseline 的实际运行和 no-op，并读取真实 fmt/spdlog 对象的 CRT/Debug 信息，核对 Alternate 的配置切换与 Debug 产物。
@@ -170,7 +172,7 @@ ProjectBehavior 复用启用测试目标的 Game Monolithic 消费图，直接�
 
 ## EngineHost 生命周期验收
 
-正式用例位于 `Tests/EngineHost`，覆盖 Startup、Failure、Shutdown、Scope、ServiceAccess、Concurrency 和 Modular 真实物理卸载；`Tests/Module/ScopeResourceAccessTests.cpp` 覆盖底层精确查询。MinimalHostSmoke 及其夹具位于 `Tests/EngineHost/Fixtures/MinimalHost`，随 Engine 测试固定进入 precommit/full，独立 Project 保留消费集合/部署/增量/双模式测试。Modular 的 ModuleRegression 构建最小宿主并运行旧 Module Mono 和新增 EngineHost Mono，不能仅以根 Modular 用例替代。
+正式用例位于 `Tests/EngineHost`，覆盖 Startup、Failure、Shutdown、Scope、ServiceAccess、Concurrency 和 Modular 真实物理卸载；`Tests/Module/ScopeResourceAccessTests.cpp` 覆盖底层精确查询。MinimalHostSmoke 及其夹具位于 `Tests/EngineHost/Fixtures/MinimalHost`，随 Engine 测试固定进入 precommit/full，独立 Project 保留消费集合/部署/增量/双模式测试。修改跨模式行为时，`MonolithicModuleAndEngineHost` 专项构建最小宿主并运行 Monolithic 的 Module 与 EngineHost 用例。
 
 失败阶段测试配置真实可观测业务候选，确认常驻失败不继续业务 Query；并发测试检查每次竞态 TryBorrow 的成功值或失败错误，若竞态成功则保留 Borrow 至关闭后，确认其独立阻止完成，不要求调度必然产生成功。规格补强对应 `NonBusyStopFailurePreservesStartupFailure` 与 `QueriedAccessSurvivesPhysicalUnload`，分别验证 E1/E2 分离和新具名令牌跨真实卸载。实际三桌面双模式和两移动双模式证据统一记录于[EngineHost 验收](../docs/superpowers/plans/2026-11-07-engine-host-lifecycle-validation.md)，移动仅最终链接/宿主检查，不运行交叉 GTest。
 

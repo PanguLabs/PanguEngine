@@ -1,21 +1,26 @@
 cmake_minimum_required(VERSION 4.0)
-include("${CMAKE_CURRENT_LIST_DIR}/Helpers.cmake")
+if(NOT (CMAKE_HOST_LINUX OR CMAKE_HOST_APPLE))
+    message(FATAL_ERROR "RuntimeDeployment requires a Linux or macOS host")
+endif()
+set(unit RuntimeDeployment)
+include("${CMAKE_CURRENT_LIST_DIR}/../Fixtures/StandaloneBuildTest.cmake")
+_pangu_begin_test_run("${PANGU_TEST_ROOT}")
 set(build "${PANGU_TEST_ROOT}/Build")
-_pangu_run_link_mode_command(
+_pangu_run_project_command(
     PASS
     ""
     "${CMAKE_COMMAND}"
     -G
     Ninja
     -S
-    "${CMAKE_CURRENT_LIST_DIR}/RuntimeDeployment"
+    "${CMAKE_CURRENT_LIST_DIR}/Fixture"
     -B
     "${build}"
-    ${compilerArgs}
+    ${projectCompilerArgs}
     -DCMAKE_BUILD_TYPE=Release
     "-DPANGU_SOURCE_ROOT=${PANGU_SOURCE_ROOT}"
 )
-_pangu_run_link_mode_command(
+_pangu_run_project_command(
     PASS
     ""
     "${CMAKE_COMMAND}"
@@ -27,7 +32,7 @@ _pangu_run_link_mode_command(
     App
     Unrelated
 )
-_pangu_run_link_mode_command(
+_pangu_run_project_command(
     PASS
     "no work to do"
     "${CMAKE_COMMAND}"
@@ -38,7 +43,7 @@ _pangu_run_link_mode_command(
 )
 file(READ "${build}/Unrelated.path" unrelated)
 if(CMAKE_HOST_APPLE)
-    _pangu_run_link_mode_command(
+    _pangu_run_project_command(
         PASS
         "/preferred"
         otool
@@ -46,7 +51,7 @@ if(CMAKE_HOST_APPLE)
         "${unrelated}"
     )
 else()
-    _pangu_run_link_mode_command(
+    _pangu_run_project_command(
         PASS
         "/preferred"
         "$ENV{LLVM_ROOT}/bin/llvm-readobj"
@@ -77,7 +82,7 @@ endif()
 if(CMAKE_HOST_APPLE)
     set(resource "${build}/Bin/Widget.framework/Resources/sample.txt")
     file(WRITE "${build}/sample.txt" "updated resource\n")
-    _pangu_run_link_mode_command(
+    _pangu_run_project_command(
         PASS
         ""
         "${CMAKE_COMMAND}"
@@ -91,7 +96,7 @@ if(CMAKE_HOST_APPLE)
         message(FATAL_ERROR "Framework resource update was not deployed")
     endif()
     file(REMOVE "${resource}")
-    _pangu_run_link_mode_command(
+    _pangu_run_project_command(
         PASS
         ""
         "${CMAKE_COMMAND}"
@@ -103,17 +108,17 @@ if(CMAKE_HOST_APPLE)
     if(NOT EXISTS "${resource}")
         message(FATAL_ERROR "Missing Framework resource was not restored")
     endif()
-    _pangu_run_link_mode_command(
+    _pangu_run_project_command(
         PASS
         ""
         "${CMAKE_COMMAND}"
         -S
-        "${CMAKE_CURRENT_LIST_DIR}/RuntimeDeployment"
+        "${CMAKE_CURRENT_LIST_DIR}/Fixture"
         -B
         "${build}"
         -DUSE_SHARED_WIDGET=OFF
     )
-    _pangu_run_link_mode_command(
+    _pangu_run_project_command(
         PASS
         ""
         "${CMAKE_COMMAND}"
@@ -125,17 +130,17 @@ if(CMAKE_HOST_APPLE)
     if(EXISTS "${build}/Bin/Widget.framework")
         message(FATAL_ERROR "Obsolete Framework remained in deployment")
     endif()
-    _pangu_run_link_mode_command(
+    _pangu_run_project_command(
         PASS
         ""
         "${CMAKE_COMMAND}"
         -S
-        "${CMAKE_CURRENT_LIST_DIR}/RuntimeDeployment"
+        "${CMAKE_CURRENT_LIST_DIR}/Fixture"
         -B
         "${build}"
         -DUSE_SHARED_WIDGET=ON
     )
-    _pangu_run_link_mode_command(
+    _pangu_run_project_command(
         PASS
         ""
         "${CMAKE_COMMAND}"
@@ -146,17 +151,17 @@ if(CMAKE_HOST_APPLE)
     )
     set(userFile "${build}/Bin/Widget.framework/user-file")
     file(WRITE "${userFile}" "keep")
-    _pangu_run_link_mode_command(
+    _pangu_run_project_command(
         PASS
         ""
         "${CMAKE_COMMAND}"
         -S
-        "${CMAKE_CURRENT_LIST_DIR}/RuntimeDeployment"
+        "${CMAKE_CURRENT_LIST_DIR}/Fixture"
         -B
         "${build}"
         -DUSE_SHARED_WIDGET=OFF
     )
-    _pangu_run_link_mode_command(
+    _pangu_run_project_command(
         PASS
         ""
         "${CMAKE_COMMAND}"

@@ -1,3 +1,5 @@
+cmake_minimum_required(VERSION 4.0)
+set(unit ModuleLinkModeSwitch)
 include("${CMAKE_CURRENT_LIST_DIR}/Helpers.cmake")
 _pangu_prepare_link_mode_fixture()
 if(CMAKE_HOST_WIN32)
@@ -58,7 +60,7 @@ foreach(mode IN ITEMS Modular Monolithic Modular)
             endif()
         endif()
     endif()
-    _pangu_run_link_mode_command(
+    _pangu_run_project_command(
         PASS
         "ModeConsumerSmoke"
         "${CMAKE_CTEST_COMMAND}"

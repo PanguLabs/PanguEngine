@@ -1,3 +1,5 @@
+cmake_minimum_required(VERSION 4.0)
+set(unit ModuleLinkModeMatrix)
 include("${CMAKE_CURRENT_LIST_DIR}/Helpers.cmake")
 _pangu_prepare_link_mode_fixture()
 if(CMAKE_HOST_WIN32)
@@ -22,7 +24,7 @@ foreach(mode IN ITEMS Monolithic Modular)
         "-DEXPECT_MODE=${mode}"
     )
     _pangu_build_and_run_link_mode_fixture("Parent${mode}")
-    _pangu_run_link_mode_command(
+    _pangu_run_project_command(
         PASS
         "ModeConsumerSmoke"
         "${CMAKE_CTEST_COMMAND}"
@@ -82,7 +84,7 @@ foreach(
         Android
         iOS
 )
-    _pangu_run_link_mode_command(
+    _pangu_run_project_command(
         PASS
         ""
         "${CMAKE_COMMAND}"

@@ -42,9 +42,22 @@ Host 退出前显式推进 Shutdown；若仍有工作或 Borrow，保持 Host �
 
 Android/iOS 正式 Preset 默认不构建这些可运行测试，交叉编译验证 Runtime 库的目标编译/归档，不运行宿主 ABI 采集。STATIC 夹具的链接与注册不证明外部预编译 C++ 库的兼容性；完整业务 Service/TaskScheduler/GPU 排空与设备运行不在本轮范围；桌面真实 Pin/动态卸载见下方正式覆盖。
 
+## Game 模块与宿主专项
+
+在 Windows、Linux 和 macOS 从仓库根运行所需专项。
+
+```sh
+cmake -P Tests/Module/ModularGameNativeModuleLibraryTests.cmake
+cmake -P Tests/Module/MonolithicModuleAndEngineHostTests.cmake
+```
+
+修改原生模块库加载或 Query 时，运行 `ModularGameNativeModuleLibrary`。它构建 Game Modular 的 `PanguNativeModuleLibraryTests` 及原生动态库夹具，并运行该测试程序的发现结果。修改 Module 或 EngineHost 的跨模式行为时，运行 `MonolithicModuleAndEngineHost`。它在 Game Monolithic 图运行 `area.module` 或 `area.engine-host` 下的 precommit 用例，覆盖同二进制 Query、真实归档、Scope 与终止行为。
+
+两个专项独立于 Engine Full。Monolithic Engine 图继续注册 `ScopeDestructor`。各专项的构建图、`commands.log` 和 `command-times.tsv` 位于 `<平台 BuildRoot>/Tests/<专项名>/`，嵌套构建采用 `PANGU_TEST_BUILD_JOBS` 预算。
+
 ## ModuleManager 双模式覆盖（2026-11-06）
 
-现行测试按模式明确分层：旧同二进制 Query 的元数据、注册、Scope、真实归档与终止回归保留在 Monolithic。Modular 的 `ModuleRegression` 由根 full 集合调度，在独立 Monolithic 子图构建并运行 `area.module` 与 `area.engine-host` 的 precommit 测试。`PANGU_TEST_MODULE_MATRIX_CHILD` 只禁止再次登记 `ModuleRegression`，不关闭其它有效测试。`Fixtures/ManagerFixture.h` 是测试装配函数，依次创建常驻根和 Load 业务批次；生产接口只保留 `ModuleManager`。
+`Fixtures/ManagerFixture.h` 依次创建常驻根和 Load 业务批次。生产接口使用 `ModuleManager`。
 
 新增 `ModuleManager` 场景验证域隔离、代际和常驻占用预算；`ResidentModule` 验证显式启动、前置拒绝、执行失败请求整体关闭、Busy 时原错与句柄保留，以及最终统一失效；`BatchLoad` 验证空批次与模式来源限制，Modular 还执行真实 DLL 的依赖顺序、失败无部分句柄及快照跨卸载。
 

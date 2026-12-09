@@ -111,7 +111,7 @@ CleanupOwner 表示继续清理的协调责任，调用方仍依据原操作与 
 
 ## 7. 验收与性能边界
 
-正式回归在 Tests，按 boundary/area/tier 接线，旧有效 Mono 覆盖保留且由 Modular 的 ModuleRegression 独立子图执行。真实 DLL 覆盖跨库 RTTI/STL、私有类型、失败批次、关闭故障/重入、外部 Pin/Borrow、并发接纳、卸载后凭据和 Busy 析构。Project 验证父模式、消费集合、动态部署与启动、无变化构建和模式往返，不以 OS 隐式加载冒充接纳。
+正式回归在 Tests，按 boundary/area/tier 接线。修改原生模块库加载或 Query 时运行 `ModularGameNativeModuleLibrary`，修改 Module 或 EngineHost 跨模式行为时运行 `MonolithicModuleAndEngineHost`。真实 DLL 覆盖跨库 RTTI/STL、私有类型、失败批次、关闭故障/重入、外部 Pin/Borrow、并发接纳、卸载后凭据和 Busy 析构。Project 验证父模式、消费集合、动态部署与启动、无变化构建和模式往返。运行入口见 [Module 测试](../../Tests/Module/README.md#game-模块与宿主专项)。
 
 三桌面须分别完成实际构建/运行、Query/依赖及卸载观察。Android/iOS 两模式必须正式根构建与独立 Project 的 Runtime/业务库和最小宿主最终链接；Android 为 AArch64 ELF 原生宿主 .so，iOS 为 ARM64 Mach-O executable/platform 2。仅归档、空 main 或未消费 Runtime 的 Probe 不足。移动端不执行目标 GTest，不宣称设备 RTTI/卸载、打包、签名或分发可用。
 
