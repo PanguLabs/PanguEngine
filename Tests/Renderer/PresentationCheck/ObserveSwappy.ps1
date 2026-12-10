@@ -3,16 +3,14 @@ param(
     [ValidateRange(1, 10)][int]$Runs = 3,
     [string]$AndroidSdk = $env:ANDROID_HOME,
     [string]$Serial,
-    [string]$ProjectPackage,
-    [switch]$ClearFrame
+    [string]$ProjectPackage
 )
 
 $ErrorActionPreference = 'Stop'
 $adb = Join-Path $AndroidSdk 'platform-tools/adb.exe'
 $device = if ($Serial) { @('-s', $Serial) } else { @() }
-$package = if ($ProjectPackage) { $ProjectPackage } else { 'com.pangulabs.nativeactivitycheck.gradle.agdk' }
+$package = if ($ProjectPackage) { $ProjectPackage } else { 'org.panguengine.presentationcheck' }
 $activity = "$package/android.app.NativeActivity"
-$frameTag = if ($ClearFrame) { 'PanguFirstFrame' } else { 'PanguFirstTriangle' }
 . (Join-Path $PSScriptRoot 'SurfaceFlinger.ps1')
 $swappyEmbeddedDex = 'SwappyDisplayManager.*from dex bytes'
 $swappyJavaWarning = 'SwappyDisplayManager.*(couldn.t find|UnsatisfiedLinkError)'
@@ -50,7 +48,7 @@ $results = @(for ($run = 1; $run -le $Runs; $run++) {
     if ($ProjectPackage) {
         Wait-VulkanLog 'PanguApplication:\s+window-ready generation=1$'
     } else {
-        Wait-VulkanLog "${frameTag}:\s+vulkan-present-requests=120$"
+        Wait-VulkanLog 'PanguFirstFrame:\s+vulkan-present-requests=120$'
     }
     Start-Sleep -Milliseconds 1400
 
@@ -76,7 +74,7 @@ $results = @(for ($run = 1; $run -le $Runs; $run++) {
         Wait-VulkanLog 'PanguApplication:\s+window-retired generation=1$'
         Invoke-Device shell am force-stop $package | Out-Null
     } else {
-        Wait-VulkanLog "${frameTag}:\s+vulkan-finished "
+        Wait-VulkanLog 'PanguFirstFrame:\s+vulkan-finished '
         Wait-VulkanLog 'PanguApplication:\s+host-closed$'
         if (-not (Select-String -LiteralPath $runLog -Pattern 'PanguApplication:\s+activity-destroyed$' -Quiet)) {
             throw "宿主关闭前未处理 Activity 销毁，见 $runLog"

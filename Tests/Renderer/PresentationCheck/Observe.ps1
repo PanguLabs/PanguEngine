@@ -1,20 +1,17 @@
-﻿param(
+param(
     [Parameter(Mandatory)][string]$LogPath,
     [string]$AndroidSdk = $env:ANDROID_HOME,
     [string]$Serial,
     [string]$ProjectPackage,
-    [ValidateSet('clear', 'triangle', 'indexed-mesh', 'mesh-transform')][string]$Scene,
-    [switch]$ClearFrame,
-    [switch]$IndexedMesh,
-    [switch]$MeshTransform
+    [ValidateSet('clear', 'triangle', 'indexed-mesh', 'mesh-transform')][string]$Scene
 )
 
 $ErrorActionPreference = 'Stop'
 $adb = Join-Path $AndroidSdk 'platform-tools/adb.exe'
 $device = if ($Serial) { @('-s', $Serial) } else { @() }
-$package = if ($ProjectPackage) { $ProjectPackage } else { 'com.pangulabs.nativeactivitycheck.gradle.agdk' }
+$package = if ($ProjectPackage) { $ProjectPackage } else { 'org.panguengine.presentationcheck' }
 $activity = "$package/android.app.NativeActivity"
-$frameTag = if ($IndexedMesh -or $MeshTransform) { 'PanguIndexedMesh' } elseif ($ClearFrame) { 'PanguFirstFrame' } else { 'PanguFirstTriangle' }
+if ($Scene -and !$ProjectPackage) { throw '场景验收需要 -ProjectPackage 指定 OriginGame 的包名。' }
 . (Join-Path $PSScriptRoot 'SurfaceFlinger.ps1')
 
 function Invoke-Device {
@@ -26,7 +23,7 @@ function Invoke-Device {
 function Wait-ActivityLog([string]$pattern) {
     $deadline = (Get-Date).AddSeconds(20)
     do {
-        $messages = @(Invoke-Device logcat -b main -b crash -d -v threadtime --pid=$activityPid -s 'PanguApplication:V' "${frameTag}:V" 'libc:E')
+        $messages = @(Invoke-Device logcat -b main -b crash -d -v threadtime --pid=$activityPid -s 'PanguApplication:V' 'PanguFirstFrame:V' 'libc:E')
         $messages | Set-Content -LiteralPath $LogPath -Encoding utf8
         if ($messages -match 'host-failed|vulkan-failed|Fatal signal') { throw "宿主失败，见 $LogPath" }
         if ($messages -match $pattern) { return }
@@ -45,9 +42,11 @@ function Wait-ActivityPresentation([int]$generation, $previous = $null) {
             @($presentation.Layer) + $presentation.Latency |
                 Set-Content -LiteralPath "$LogPath.surface-$generation" -Encoding utf8
             $framePath = "$LogPath.window-$generation.png"
-            if ((!$ProjectPackage -and $ClearFrame) -or (Save-GeometryScreenshot $framePath $generation)) {
-                if ($ProjectPackage -and (!$Scene -or $Scene -eq 'mesh-transform')) {
+            if (!$ProjectPackage) { return $presentation }
+            if (Save-GeometryScreenshot $framePath $generation) {
+                if (!$Scene -or $Scene -eq 'mesh-transform') {
                     $before = $script:meshCenter
+                    if (($generation -eq 1 -and $before -gt 40) -or ($generation -eq 2 -and $before -lt 60)) { continue }
                     Start-Sleep -Milliseconds 450
                     if (!(Save-GeometryScreenshot "$LogPath.motion-$generation.png" $generation) -or
                         [Math]::Abs($script:meshCenter - $before) -lt 2) { continue }
@@ -78,56 +77,42 @@ function Save-GeometryScreenshot([string]$path, [int]$generation) {
 
     # 索引网格的期望值使用 sRGB，解码时应用设备截图内嵌的 ICC 配置。
     $bitmap = [System.Drawing.Bitmap]::new($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($path),
-                                          ($IndexedMesh.IsPresent -or $MeshTransform.IsPresent -or $ProjectPackage))
+                                          $true)
     try {
-        $expected = if ($generation -eq 1) { @('6C6CDA', 'A0A095', '000000', '000000') }
-                    else { @('000000', '000000', '6CDA6C', 'A095A0') }
-        # Android 合成截图的高饱和色偏差较大，仍分别验证插值主色、混色和空白区域。
-        $tolerances = if ($generation -eq 1) { @(32, 8, 4, 4) } else { @(4, 4, 32, 8) }
-        $positions = @(@(25, 40), @(25, 60), @(75, 40), @(75, 60))
-        if ($MeshTransform) {
-            $positions = @(@(32.5, 57.5), @(82.5, 57.5))
-            $expected = if ($generation -eq 1) { @('BC0000', '000000') } else { @('000000', 'BC0000') }
-            $tolerances = if ($generation -eq 1) { @(32, 4) } else { @(4, 32) }
-        } elseif ($IndexedMesh) {
-            $positions = @(@(31.25, 31.25), @(68.75, 68.75), @(5, 50))
-            $expected = @('00BC00', 'BC0000', '000000')
-            $tolerances = @(32, 32, 4)
-        }
-        if ($ProjectPackage) {
-            switch ($Scene) {
-                'clear' {
-                    $positions = @(@(25, 40), @(75, 60))
-                    $expected = @('3F99C8', '3F99C8')
-                    $tolerances = @(24, 24)
-                }
-                'triangle' {
-                    $expected = @('6C6CDA', 'A0A095', '000000', '000000')
-                    $tolerances = @(36, 20, 4, 4)
-                }
-                'indexed-mesh' {
-                    $positions = @(@(31.25, 31.25), @(68.75, 68.75), @(5, 50))
-                    $expected = @('00BC00', 'BC0000', '000000')
-                    $tolerances = @(32, 32, 4)
-                }
-                default {
-                    # 四边形水平移动。采样两条扫描线，验证红绿插值和空白背景。
-                    $samples = @(foreach ($y in 42, 50, 58) {
-                        foreach ($x in 2..98) {
-                            $bitmap.GetPixel([int]($bitmap.Width * $x / 100), [int]($bitmap.Height * $y / 100))
-                        }
-                    })
-                    $red = @($samples | Where-Object { $_.R -gt 80 -and $_.G -lt 20 -and $_.B -lt 20 }).Count
-                    $green = @($samples | Where-Object { $_.G -gt 80 -and $_.R -lt 20 -and $_.B -lt 20 }).Count
-                    $black = @($samples | Where-Object { ($_.R + $_.G + $_.B) -lt 12 }).Count
-                    $columns = @(for ($i = 0; $i -lt $samples.Count; $i++) {
-                        if (($samples[$i].R + $samples[$i].G) -gt 80) { 2 + $i % 97 }
-                    })
-                    if (!$columns.Count) { return $false }
-                    $script:meshCenter = ($columns | Measure-Object -Average).Average
-                    "red=$red green=$green black=$black center=$script:meshCenter" | Set-Content -LiteralPath "$path.pixels"
-                    return ($red -ge 5 -and $green -ge 5 -and $black -ge 120)
-                }
+        switch ($Scene) {
+            'clear' {
+                $positions = @(@(25, 40), @(75, 60))
+                $expected = @('3F99C8', '3F99C8')
+                $tolerances = @(24, 24)
+            }
+            'triangle' {
+                $positions = @(@(25, 40), @(25, 60), @(75, 40), @(75, 60))
+                $expected = if ($generation -eq 1) { @('6C6CDA', 'A0A095', '000000', '000000') }
+                            else { @('000000', '000000', '6CDA6C', 'A095A0') }
+                $tolerances = if ($generation -eq 1) { @(36, 20, 4, 4) } else { @(4, 4, 36, 20) }
+            }
+            'indexed-mesh' {
+                $positions = @(@(31.25, 31.25), @(68.75, 68.75), @(5, 50))
+                $expected = @('00BC00', 'BC0000', '000000')
+                $tolerances = @(32, 32, 4)
+            }
+            default {
+                # 四边形水平移动。采样三条扫描线，验证红绿插值和空白背景。
+                $samples = @(foreach ($y in 42, 50, 58) {
+                    foreach ($x in 2..98) {
+                        $bitmap.GetPixel([int]($bitmap.Width * $x / 100), [int]($bitmap.Height * $y / 100))
+                    }
+                })
+                $red = @($samples | Where-Object { $_.R -gt 80 -and $_.G -lt 20 -and $_.B -lt 20 }).Count
+                $green = @($samples | Where-Object { $_.G -gt 80 -and $_.R -lt 20 -and $_.B -lt 20 }).Count
+                $black = @($samples | Where-Object { ($_.R + $_.G + $_.B) -lt 12 }).Count
+                $columns = @(for ($i = 0; $i -lt $samples.Count; $i++) {
+                    if (($samples[$i].R + $samples[$i].G) -gt 80) { 2 + $i % 97 }
+                })
+                if (!$columns.Count) { return $false }
+                $script:meshCenter = ($columns | Measure-Object -Average).Average
+                "red=$red green=$green black=$black center=$script:meshCenter" | Set-Content -LiteralPath "$path.pixels"
+                return ($red -ge 5 -and $green -ge 5 -and $black -ge 120)
             }
         }
         $colors = @(foreach ($position in $positions) {
@@ -147,11 +132,15 @@ function Save-GeometryScreenshot([string]$path, [int]$generation) {
     } finally { $bitmap.Dispose() }
 }
 
-Add-Type -AssemblyName System.Drawing
+if ($ProjectPackage) { Add-Type -AssemblyName System.Drawing }
 Invoke-Device shell pm path $package | Out-Null
 Invoke-Device shell am force-stop $package | Out-Null
+$previousTriangle = $null
 try {
-    if ($MeshTransform) { Invoke-Device shell setprop debug.pangu.mesh_pose L }
+    if ($Scene -eq 'triangle') {
+        $previousTriangle = [string](Invoke-Device shell getprop debug.pangu.origin_triangle)
+        Invoke-Device shell setprop debug.pangu.origin_triangle initial
+    }
     $sceneArgs = if ($Scene) { @('--es', 'scene', $Scene) } else { @() }
     Invoke-Device shell am start -W -n $activity @sceneArgs | Out-Null
     $activityPid = (Invoke-Device shell pidof $package | Select-Object -First 1)
@@ -163,7 +152,7 @@ try {
     Invoke-Device shell am start -W -a android.intent.action.MAIN -c android.intent.category.HOME | Out-Null
     Wait-ActivityLog 'activity-paused$'
     Wait-ActivityLog 'window-retired generation=1$'
-    if ($MeshTransform) { Invoke-Device shell setprop debug.pangu.mesh_pose R }
+    if ($Scene -eq 'triangle') { Invoke-Device shell setprop debug.pangu.origin_triangle updated }
     Invoke-Device shell am start -W -n $activity | Out-Null
     Wait-ActivityLog 'window-ready generation=2$'
     $null = Wait-ActivityPresentation 2 $firstPresentation
@@ -173,7 +162,6 @@ try {
         "已验证 $package 两代窗口的 SurfaceFlinger 呈现与场景像素。"
         return
     }
-    if ($MeshTransform) { Invoke-Device shell setprop debug.pangu.mesh_pose D }
     Wait-ActivityLog 'host-closed$'
 
     $firstWindow = Select-String -LiteralPath $LogPath -Pattern "^\S+\s+\S+\s+$activityPid\s+(\d+)\s+I\s+PanguApplication:\s+window-ready generation=1$" |
@@ -186,6 +174,11 @@ try {
     }
     "NativeActivity and Vulkan presentation verified in process $activityPid on thread $activityThread"
 } finally {
-    if ($MeshTransform) { Invoke-Device shell setprop debug.pangu.mesh_pose idle }
-    Invoke-Device shell am force-stop $package | Out-Null
+    try { Invoke-Device shell am force-stop $package | Out-Null }
+    finally {
+        if ($null -ne $previousTriangle) {
+            $quoted = "'" + $previousTriangle.Replace("'", "'\''") + "'"
+            Invoke-Device shell setprop debug.pangu.origin_triangle $quoted
+        }
+    }
 }

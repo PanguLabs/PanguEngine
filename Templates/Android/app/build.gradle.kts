@@ -18,6 +18,7 @@ abstract class StageForgeAssets : DefaultTask() {
     @get:PathSensitive(PathSensitivity.NONE)
     abstract val gpuConfig: RegularFileProperty
 
+    @get:Optional
     @get:InputDirectory
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val compiledShaders: DirectoryProperty
@@ -45,7 +46,7 @@ abstract class StageForgeAssets : DefaultTask() {
                 from(gpuData) { rename { "gpu.data" } }
                 from(gpuConfig)
             }
-            into("CompiledShaders") {
+            if (compiledShaders.isPresent) into("CompiledShaders") {
                 from(compiledShaders)
             }
             into("Assets") { from(projectAssets) }
@@ -84,25 +85,22 @@ val projectApplicationId = projectName?.let { name ->
     val segment = name.lowercase().replace('-', '_')
     "org.panguengine.${if (segment.first().isLetter()) segment else "p_$segment"}"
 }
+val nativeEntry = if (selectedProject == null) "PanguPresentationCheck" else "PanguPackagedGame"
 val apkProjectName = projectName?.let { name ->
     name.split('-', '_').joinToString("") { it.replaceFirstChar(Char::uppercaseChar) }.ifEmpty { name }
+} ?: nativeEntry
+for (oldSceneOption in listOf("panguIndexedMesh", "panguMeshTransform")) {
+    require(providers.gradleProperty(oldSceneOption).orNull != "true") {
+        "$oldSceneOption is retired. Build OriginGame with -PpanguProject and select the scene at launch."
+    }
 }
-val indexedMesh = providers.gradleProperty("panguIndexedMesh").orElse("false").get().toBooleanStrict()
-val meshTransform = providers.gradleProperty("panguMeshTransform").orElse("false").get().toBooleanStrict()
-require(!(meshTransform && indexedMesh)) { "Choose one indexed mesh fixture" }
-require(selectedProject == null || !(meshTransform || indexedMesh)) { "Project scenes are selected by the scene Intent extra" }
-val modeBuildRoot = if (selectedProject == null) engine.dir("Build/Android/Tests/NativeActivity/Gradle/$panguLinkMode")
+val gradleBuildRoot = if (selectedProject == null) engine.dir("Build/Android/Tests/PresentationCheck/Gradle/$panguLinkMode")
     else layout.projectDirectory.dir(selectedProject.resolve("Build/Android/Gradle/$panguLinkMode").absolutePath)
-val gradleBuildRoot = when {
-    meshTransform -> modeBuildRoot.dir("MeshTransform")
-    indexedMesh -> modeBuildRoot.dir("IndexedMesh")
-    else -> modeBuildRoot
-}
 // Gradle 在读取构建脚本前打开任务历史。校验它的真实位置也覆盖 IDE、gradle.properties 和直接 Gradle 调用。
 val expectedCache = gradleBuildRoot.dir("GradleCache").asFile.canonicalFile
 val defaultCache = androidTemplate.dir(".gradle").asFile.canonicalFile
 val activeCache = gradle.startParameter.projectCacheDir?.canonicalFile ?: defaultCache
-val defaultStudioFixture = selectedProject == null && panguLinkMode == "Monolithic" && !indexedMesh && !meshTransform
+val defaultStudioFixture = selectedProject == null && panguLinkMode == "Monolithic"
 require(activeCache == expectedCache || (activeCache == defaultCache && defaultStudioFixture)) {
     "This Android build requires --project-cache-dir \"$expectedCache\". The active cache is \"$activeCache\"."
 }
@@ -112,7 +110,7 @@ rootProject.layout.buildDirectory.set(gradleBuildRoot.dir("root"))
 val forge = engine.dir("Source/ThirdParty/TheForge/Repo")
 
 android {
-    namespace = "com.pangulabs.nativeactivitycheck.gradle"
+    namespace = "org.panguengine.presentationcheck"
     ndkVersion = "30.0.16248370"
     compileSdk {
         version = release(37)
@@ -120,8 +118,8 @@ android {
 
     defaultConfig {
         applicationId = projectApplicationId ?: namespace
-        manifestPlaceholders["gameLabel"] = selectedProject?.name ?: "Pangu NativeActivity Check"
-        manifestPlaceholders["nativeEntry"] = if (selectedProject == null) "PanguNativeActivityCheck" else "PanguPackagedGame"
+        manifestPlaceholders["gameLabel"] = selectedProject?.name ?: "Presentation Check"
+        manifestPlaceholders["nativeEntry"] = nativeEntry
         minSdk = 29
         targetSdk = 29
         versionCode = 1
@@ -133,10 +131,7 @@ android {
                 "-DBUILD_TESTING=ON",
                 "-DPANGU_BUILD_ENGINE_TESTS=ON",
                 "-DPANGU_BUILD_FORGE_LINK_CHECK=ON",
-                "-DPANGU_BUILD_NATIVE_ACTIVITY_TRIANGLE=ON",
-                "-DPANGU_BUILD_NATIVE_ACTIVITY_INDEXED_MESH=${if (indexedMesh) "ON" else "OFF"}",
-                "-DPANGU_BUILD_NATIVE_ACTIVITY_MESH_TRANSFORM=${if (meshTransform) "ON" else "OFF"}",
-                "-DPANGU_BUILD_TRIANGLE_SHADER_CHECK=ON",
+                "-DPANGU_BUILD_TRIANGLE_SHADER_CHECK=OFF",
             )
             if (selectedProject != null) {
                 // AGP 直接运行生成的 Ninja 命令，必须在构造其原生模型时选择同一生成器入口。
@@ -147,7 +142,7 @@ android {
                     "-DPANGU_ANDROID_PROJECT=${selectedProject.invariantSeparatorsPath}",
                     "-DPANGU_ANDROID_GRADLE_LAUNCHER=$launcher", "-DCMAKE_MAKE_PROGRAM=$launcher")
             }
-            targets += if (selectedProject == null) "PanguNativeActivityCheck" else "PanguPackagedGame"
+            targets += if (selectedProject == null) "PanguAndroidPresentationCheck" else nativeEntry
         }
     }
 
@@ -155,7 +150,6 @@ android {
     productFlavors {
         create("agdk") {
             dimension = "swappy"
-            if (selectedProject == null) applicationIdSuffix = ".agdk"
         }
     }
 
@@ -170,25 +164,21 @@ android {
 }
 
 androidComponents.onVariants { variant ->
-    if (apkProjectName != null) {
-        val buildType = checkNotNull(variant.buildType).replaceFirstChar(Char::uppercaseChar)
-        variant.outputs.forEach { output ->
-            output.outputFileName.set("$apkProjectName-$panguLinkMode-$buildType.apk")
-        }
+    val buildType = checkNotNull(variant.buildType).replaceFirstChar(Char::uppercaseChar)
+    variant.outputs.forEach { output ->
+        output.outputFileName.set("$apkProjectName-$panguLinkMode-$buildType.apk")
     }
     val nativeShaderRoot = gradleBuildRoot.dir("NativeShaders/${variant.name}")
-    checkNotNull(variant.externalNativeBuild).arguments.add(
-        "-D${if (selectedProject == null) "PANGU_NATIVE_ACTIVITY_SHADER_OUTPUT_ROOT" else "PANGU_ANDROID_ASSET_ROOT"}:PATH=${nativeShaderRoot.asFile.invariantSeparatorsPath}",
-    )
+    if (selectedProject != null) {
+        checkNotNull(variant.externalNativeBuild).arguments.add("-DPANGU_ANDROID_ASSET_ROOT:PATH=${nativeShaderRoot.asFile.invariantSeparatorsPath}")
+    }
     val stageForgeAssets = tasks.register<StageForgeAssets>(variant.computeTaskName("stage", "ForgeAssets")) {
         // 合并原生库的产物依赖该变体的 CMake 目标，后者同时生成着色器。
         dependsOn(variant.artifacts.get(SingleArtifact.MERGED_NATIVE_LIBS))
         pathStatement.set(androidTemplate.file("PathStatement.txt"))
         gpuData.set(forge.file("Common_3/OS/Android/android_gpu.data"))
         gpuConfig.set(androidTemplate.file("GPUCfg/gpu.cfg"))
-        if (selectedProject == null) {
-            compiledShaders.set(nativeShaderRoot.dir("CompiledShaders"))
-        } else {
+        if (selectedProject != null) {
             projectAssets.from(selectedProject.resolve("Assets"))
             projectConfig.from(selectedProject.resolve("Config"))
             compiledShaders.set(layout.dir(providers.fileContents(nativeShaderRoot.file("ShaderRoot.txt")).asText.map { file(it) }))

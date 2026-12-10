@@ -34,12 +34,12 @@ iOS 探针还通过真实的冷 `RendererSession` 调用 `PresentTriangle`，以
 
 Android 的 `PanguAndroidJniThreadCheck` 目标生成可执行文件 `PanguJniThreadCheck`。它使用 NDK 的 JNI 调用表验证线程已附加、需要附加及两种失败路径。在 Android ARM64 设备上运行该检查可核对原始 JNI 状态码和线程分离责任。
 
-Android 通过 `pangu_add_application(KIND GRAPHICS)` 构建 `PanguNativeActivityCheck`，经 `Pangu::Renderer` 使用 Forge 的 Vulkan 取图和呈现。
-用 `PANGU_BUILD_NATIVE_ACTIVITY_TRIANGLE=ON` 配置 Android preset 可检查三角形夹具最终链接，字节码检查由 `PANGU_BUILD_TRIANGLE_SHADER_CHECK` 控制。`agdkDebug` 打包同一绘制夹具及 Forge 资源的 ARM64 APK，支持 Monolithic 和 Modular。此 APK 链接官方 Swappy 2.1.3 AAR 的原生库，并编译对应版本的官方 Java 源码。[Android Studio 测试工程](../Renderer/NativeActivity/AndroidStudio/README.md)
+Android 通过 `pangu_add_application(KIND GRAPHICS)` 构建 `PanguAndroidPresentationCheck`，经 `Pangu::Renderer` 使用 Forge 的 Vulkan 取图和呈现。
+`agdkDebug` 使用 `FirstFrame` 打包 ARM64 清屏 APK，支持 Monolithic 和 Modular，链接 Swappy 2.1.3 并编译对应 Java 源码。清屏、三角形、索引四边形及逐帧变换的画面验收由同一 OriginGame APK 承担。[Android 真机验收](../Renderer/PresentationCheck/AndroidStudio/README.md)
 
-安装对应链接模式的 APK 后，生命周期脚本在前台呈现后把 Activity 切到后台并恢复，核对窗口撤销、同一 Activity 的窗口重建、继续呈现和宿主主动关闭。[生命周期观察脚本](../Renderer/NativeActivity/Observe.ps1)
+安装对应链接模式的 APK 后，生命周期脚本在前台呈现后把 Activity 切到后台并恢复，核对窗口撤销、同一 Activity 的窗口重建、继续呈现和宿主主动关闭。[生命周期观察脚本](../Renderer/PresentationCheck/Observe.ps1)
 
-呈现采样脚本默认采集三轮 SurfaceFlinger 实际呈现时间，并检查 Swappy Java 类加载与正常退出。[呈现采样脚本](../Renderer/NativeActivity/ObserveSwappy.ps1)
+呈现采样脚本默认采集三轮 SurfaceFlinger 实际呈现时间，并检查 Swappy Java 类加载与正常退出。[呈现采样脚本](../Renderer/PresentationCheck/ObserveSwappy.ps1)
 
 Linux 首帧使用原生 Wayland 桌面。Ubuntu 构建依赖包括 `libwayland-dev`、`libdecor-0-dev`（0.2.2+）及 Forge 头所需的 `libx11-dev`。GNOME 上使用 `libdecor-0-plugin-1-gtk` 提供标题栏、拖动边框和窗口按钮。GPU 必须能够向目标窗口呈现。选卡时查询实际 Vulkan Surface 的队列族支持，再按 Forge 规则排序。在支持 xdg-shell v6 的 libdecor 和合成器上，收到 `suspended` 后暂停提交，恢复时采用最近协商的内容尺寸。
 

@@ -23,7 +23,7 @@
 - [x] 真机运行两个变体，记录 Vulkan 呈现、Swappy Java 加载和实际帧间隔。
 - [x] 记录可复现的构建与采样命令、已验证的变体和实测结果。
 
-首次原生 Debug 包呈现了 421 次，退出时在 Adreno Vulkan 驱动的 `vkDestroyDevice` 崩溃。调试 APK 改用 Android preset 的原生 Release 配置后重新构建、安装，并用 SHA-256 确认手机上的 APK 对应最新产物。采用 [测试工程说明](../../../Tests/Renderer/NativeActivity/AndroidStudio/README.md) 的采样命令，在同一台 120 Hz Android 真机各跑三轮，六轮均呈现并正常退出。
+首次原生 Debug 包呈现了 421 次，退出时在 Adreno Vulkan 驱动的 `vkDestroyDevice` 崩溃。调试 APK 改用 Android preset 的原生 Release 配置后重新构建、安装，并用 SHA-256 确认手机上的 APK 对应最新产物。采用 [测试工程说明](../../../Tests/Renderer/PresentationCheck/AndroidStudio/README.md) 的采样命令，在同一台 120 Hz Android 真机各跑三轮，六轮均呈现并正常退出。
 
 | 变体 | Java 加载警告 | 落在 16.667 ms ±1 ms 内 | 合并 P95 |
 | --- | ---: | ---: | ---: |

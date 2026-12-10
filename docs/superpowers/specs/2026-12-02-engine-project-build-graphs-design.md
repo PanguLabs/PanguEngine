@@ -102,7 +102,7 @@ Engine 定义受控构建环境。生产者和消费者核对源码与构建根�
 - **设计建议**：保留现有脚本的按项目调用及现有项目清单，内部项目无需为了成为消费者新增顶层文件。模板与正式项目入口应共用配置和构建逻辑，使首次 CMake 配置、标准目标的引擎依赖刷新和项目自定义依赖在各适用模式下都能工作。为需要调整的旧命令提供迁移提示。
 - **设计建议**：正式消费图一律导入 Engine 产物。保留现有公开源码包发现和初始化接口的既有调用场景；旧嵌入式调用若需要本地编译 Engine，必须使用调用者独占的二进制树，与正式共享产物隔离。迁移内部适配层与测试夹具不能使正式 Project 再次编译一份引擎。
 - 更新根 presets、按项目入口、布局工具、导入导出、Android Gradle、现有 iOS 构建及部署路径、测试预设、清理与开发脚本。保留当前支持的 Target 和平台组合。移动端原先通过 `PANGU_EXTERNAL_PROJECT` 选项目的调用迁入项目入口，保持原本支持的打包流程。
-- Android 以已有成功构建记录的模板为基准，保留 Gradle/AGP、AndroidX Swappy Prefab 和 APK 打包流程。应用侧管理 staging、Prefab 解析与 APK 输出。命令行 preset 当前使用 TheForge 随附的 Swappy；对照模板实际使用的 NDK、SDK/API、架构、原生 Debug/Release、编译选项和依赖归档，逐目标确定复用范围。CLI 与 AGP 须先从各自实际配置核对 Engine 根的规范路径相同，再比较同一原生配置下新增的编译、归档动作。只有输入兼容的目标才共享产物，保留显式依赖来源，不要求命令行改用 AAR。共享引擎产物不得持久依赖应用 staging 路径。[Android 模板验收入口](../../../Tests/Renderer/NativeActivity/AndroidStudio/README.md)
+- Android 以已有成功构建记录的模板为基准，保留 Gradle/AGP、AndroidX Swappy Prefab 和 APK 打包流程。应用侧管理 staging、Prefab 解析与 APK 输出。命令行 preset 当前使用 TheForge 随附的 Swappy；对照模板实际使用的 NDK、SDK/API、架构、原生 Debug/Release、编译选项和依赖归档，逐目标确定复用范围。CLI 与 AGP 须先从各自实际配置核对 Engine 根的规范路径相同，再比较同一原生配置下新增的编译、归档动作。只有输入兼容的目标才共享产物，保留显式依赖来源，不要求命令行改用 AAR。共享引擎产物不得持久依赖应用 staging 路径。[Android 模板验收入口](../../../Tests/Renderer/PresentationCheck/AndroidStudio/README.md)
 - 迁移占用新路径的旧外部 Monolithic 树时，先备份旧目录并准备空树。脚本在启动 CMake 前检查归属；若拒绝，旧缓存和对象应逐字节保留。直接运行 `cmake -S … -B …` 时，CMake 即使配置失败也可能保存命令行 `-D` 参数；`--fresh` 更会先移除旧缓存。直接入口对可识别的旧树给出诊断，保护旧产品对象，不把旧树当作新图的输入。需要保留原缓存内容时，备份必须早于任何一次直接重配。
 - 实施阶段同步 [Build System](../../../wiki/foundation/build-system.md)、关联 ADR、入口说明与正式测试。实现者可决定导出文件名、显式目标请求的内部表示和锁的实现；路径计算与配置事实优先复用 PanguBuildTool，CMake 负责目标与依赖接线。
 

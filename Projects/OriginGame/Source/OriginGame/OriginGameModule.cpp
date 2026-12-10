@@ -20,6 +20,10 @@
 #include <system_error>
 #include <utility>
 
+#ifdef __ANDROID__
+#include <sys/system_properties.h>
+#endif
+
 namespace pg::project::OriginGame
 {
 namespace
@@ -147,6 +151,17 @@ public:
     }
 
 private:
+    [[nodiscard]] bool UseUpdatedTriangle() const noexcept
+    {
+#ifdef __ANDROID__
+        // 真机观察器在同一 Activity 的窗口恢复前切换三角形。
+        std::array<char, PROP_VALUE_MAX> phase{};
+        __system_property_get("debug.pangu.origin_triangle", phase.data());
+        return std::string_view{phase.data()} == "updated";
+#else
+        return Observing && HasSignal("second-triangle");
+#endif
+    }
     [[nodiscard]] Result<app::FrameResult> Draw(app::GraphicsContext& graphics) const noexcept
     {
         constexpr LinearColor kSky{.R = 0.05F, .G = 0.32F, .B = 0.58F, .A = 1.0F};
@@ -155,8 +170,7 @@ private:
         case Scene::kClear:
             return graphics.Present(Observing && HasSignal("second-color") ? kRed : kSky);
         case Scene::kTriangle:
-            return graphics.PresentTriangle(kBackground,
-                                            Observing && HasSignal("second-triangle") ? kUpdated : kInitial);
+            return graphics.PresentTriangle(kBackground, UseUpdatedTriangle() ? kUpdated : kInitial);
         case Scene::kIndexedMesh:
             return graphics.PresentIndexedMesh(kBackground);
         case Scene::kMeshTransform:

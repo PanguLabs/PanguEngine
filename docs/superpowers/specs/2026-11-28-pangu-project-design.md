@@ -125,7 +125,7 @@ Application 定义游戏模块与 Game 宿主共用的运行入口契约。项�
 | --- | --- |
 | 桌面开发态 | 从选中项目及用途的部署清单取得其 Project 平台输出根内的着色器目录。即使 `PanguGame` 位于 Engine 输出根、工作目录另在他处，也从该项目的 `CompiledShaders/<Forge平台>/` 读取。 |
 | 桌面可搬移部署 | 部署时把所选集合放入包内，清单以包内相对路径定位 `CompiledShaders/<Forge平台>/`。整个目录搬移后从新位置解析。 |
-| Android APK | 打包所选项目及 Gradle 变体生成的 `CompiledShaders/ANDROID_VULKAN/`，由 Forge 的 `PathStatement.txt` 挂载 APK 资源。恢复绘制时使用同一 APK 内的集合。[Android 打包约定](../../../Tests/Renderer/NativeActivity/AndroidStudio/README.md) |
+| Android APK | 打包所选项目及 Gradle 变体生成的 `CompiledShaders/ANDROID_VULKAN/`，由 Forge 的 `PathStatement.txt` 挂载 APK 资源。恢复绘制时使用同一 APK 内的集合。[Android 打包约定](../../../Tests/Renderer/PresentationCheck/AndroidStudio/README.md) |
 
 两个项目可以拥有同名、不同内容的着色器。所选项目缺少本次绘制必需的字节码时，报告项目、后端和缺失的相对路径，按渲染错误处理；即使公共宿主目录或另一个项目有同名文件，也不得用它补齐。iOS 模板中的包内布局随该模板确定。
 
@@ -133,7 +133,7 @@ Application 定义游戏模块与 Game 宿主共用的运行入口契约。项�
 
 OriginGame 默认展示逐帧变换的索引网格。清屏、三角形、静态索引网格和逐帧变换均可单独启动。桌面通过启动参数指定场景名，Android 启动 Activity 时传入相同的场景名。画面验收复用一次构建的应用及资源包，逐场景检查并报告结果。保留对最小着色器部署、无图形消费、窗口恢复等独立契约的等效覆盖后，再合并重复夹具。X1Game 和 X2Game 只需能证明独立构建、加载和归属。[现有渲染项目](../../../Tests/Renderer/Project/CMakeLists.txt) · [测试维护约定](../../../Tests/README.md)
 
-Android 使用从现有 NativeActivity Android Studio 工程提取的 PanguGame 模板。构建引擎 Android Game 目标时，全部 Native Project 按该配置完成原生编译和链接。打包是单独的项目操作，例如选定 OriginGame 后，模板仅组装该项目的 APK。模板负责 Gradle、Manifest、NativeActivity、原生目标连接及资源打包，保留现有 AGDK 与 Vulkan 接线。默认打包 Monolithic Game，NativeActivity 按 Android 约定加载 APK 内的原生库。保留 Android Modular 显式配置的包内容、窗口重建和恢复绘制验证。Gradle/CMake 缓存及 APK 按所有权、平台和配置存放。[现有 Android Studio 工程](../../../Tests/Renderer/NativeActivity/AndroidStudio/README.md)
+Android 使用从现有 NativeActivity Android Studio 工程提取的 PanguGame 模板。构建引擎 Android Game 目标时，全部 Native Project 按该配置完成原生编译和链接。打包是单独的项目操作，例如选定 OriginGame 后，模板仅组装该项目的 APK。模板负责 Gradle、Manifest、NativeActivity、原生目标连接及资源打包，保留现有 AGDK 与 Vulkan 接线。默认打包 Monolithic Game，NativeActivity 按 Android 约定加载 APK 内的原生库。保留 Android Modular 显式配置的包内容、窗口重建和恢复绘制验证。Gradle/CMake 缓存及 APK 按所有权、平台和配置存放。[现有 Android Studio 工程](../../../Tests/Renderer/PresentationCheck/AndroidStudio/README.md)
 
 iOS 同样需要用于构建 PanguGame 的平台模板，默认 Game + Monolithic，按上表在 Mac 的 APFS 上生成产物。**模板的具体形态待定**，包括宿主入口、工程生成方式、签名和设备交付流程。已有 iOS 原生编译与链接可作为基线，模板完成、应用签名及设备运行分别记录验证状态。
 

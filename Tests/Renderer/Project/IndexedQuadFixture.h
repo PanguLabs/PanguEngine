@@ -3,16 +3,11 @@
 #include <PanguApplication.h>
 
 #include <array>
-#include <expected>
-#ifdef __ANDROID__
-#include <android/log.h>
-#include <format>
-#else
 #include <cstdio>
+#include <expected>
 #include <filesystem>
 #include <print>
 #include <system_error>
-#endif
 
 namespace pg::app
 {
@@ -27,10 +22,9 @@ inline constexpr renderer::IndexedQuad kFixtureQuad{
 };
 
 template <typename Draw>
-Result<LoopControl> RunIndexedQuad(GraphicsContext& graphics, Draw draw, bool observationComplete = true) noexcept
+Result<LoopControl> RunIndexedQuad(GraphicsContext& graphics, Draw draw) noexcept
 {
     static unsigned requests{};
-#ifndef __ANDROID__
     static bool reopened{};
     static unsigned skipped{};
     std::error_code error;
@@ -43,7 +37,6 @@ Result<LoopControl> RunIndexedQuad(GraphicsContext& graphics, Draw draw, bool ob
         }
         reopened = true;
     }
-#endif
     const auto frame = draw(graphics);
     if (!frame)
     {
@@ -52,19 +45,6 @@ Result<LoopControl> RunIndexedQuad(GraphicsContext& graphics, Draw draw, bool ob
     if (*frame == FrameResult::kPresentRequested)
     {
         ++requests;
-#ifdef __ANDROID__
-        const bool finished = requests >= 420 && observationComplete;
-        if (requests == 120 || finished)
-        {
-            const auto message = requests == 120 ? std::format("vulkan-present-requests={}", requests)
-                                                 : std::format("vulkan-finished presents={}", requests);
-            __android_log_write(ANDROID_LOG_INFO, "PanguIndexedMesh", message.c_str());
-        }
-        if (finished)
-        {
-            return LoopControl::kStop;
-        }
-#else
         static bool reportedReopen{};
         if (reopened && !reportedReopen)
         {
@@ -73,19 +53,16 @@ Result<LoopControl> RunIndexedQuad(GraphicsContext& graphics, Draw draw, bool ob
         }
         std::println("indexed-mesh present-request-progress={}", requests);
         std::fflush(stdout);
-#endif
     }
-#ifndef __ANDROID__
     if (*frame != FrameResult::kPresentRequested)
     {
         ++skipped;
     }
-    if (requests >= 120 && observationComplete && std::filesystem::exists("stop", error))
+    if (requests >= 120 && std::filesystem::exists("stop", error))
     {
         std::println("indexed-mesh present-requests={} skipped={} failures=0", requests, skipped);
         return LoopControl::kStop;
     }
-#endif
     return LoopControl::kContinue;
 }
 } // namespace pg::app

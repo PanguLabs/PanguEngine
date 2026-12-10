@@ -27,7 +27,7 @@ Android 使用选定 NDK 自带 Clang 与 NDK `libc++`，采用 C++23、禁用�
 | Gradle Wrapper | 9.6.0（来自 CppDemo） |
 | 已验证 ABI 范围 | arm64-v8a、armeabi-v7a、x86、x86_64 |
 
-参考工程中的 `app/build.gradle.kts` 定义 SDK/NDK/CMake，`gradle/libs.versions.toml` 定义 AGP，`gradle/wrapper/gradle-wrapper.properties` 定义 Gradle。PanguEngine 的 [Android Studio Vulkan 真机测试工程](../../Tests/Renderer/NativeActivity/AndroidStudio/README.md) 通过 `externalNativeBuild` 使用引擎的 C++23 配置。
+参考工程中的 `app/build.gradle.kts` 定义 SDK/NDK/CMake，`gradle/libs.versions.toml` 定义 AGP，`gradle/wrapper/gradle-wrapper.properties` 定义 Gradle。PanguEngine 的 [Android Studio Vulkan 真机测试工程](../../Tests/Renderer/PresentationCheck/AndroidStudio/README.md) 通过 `externalNativeBuild` 使用引擎的 C++23 配置。
 
 ## Android 编译器政策
 

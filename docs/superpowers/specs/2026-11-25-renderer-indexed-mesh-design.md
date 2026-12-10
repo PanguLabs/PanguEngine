@@ -4,7 +4,7 @@
 
 ## 交付目标
 
-独立 Project 提供四个带颜色的二维顶点和六个共享索引，使用现有 Graph 着色器将两个三角形画成四边形。每次打开 Renderer 设备只需上传一次几何，后续帧重复绑定同一对缓冲并绘制。桌面在现有 `RendererProject` 增加 `IndexedMesh` 目标，Android 在现有 `PanguNativeActivityCheck` 中选择同一份 `IndexedMesh.cpp` 夹具。[桌面 Project](../../../Tests/Renderer/Project/CMakeLists.txt) · [Android Studio 工程](../../../Tests/Renderer/NativeActivity/AndroidStudio/README.md) · [现有颜色与着色器约定](../../../wiki/runtime/rendering.md)
+独立 Project 提供四个带颜色的二维顶点和六个共享索引，使用现有 Graph 着色器将两个三角形画成四边形。每次打开 Renderer 设备只需上传一次几何，后续帧重复绑定同一对缓冲并绘制。桌面在现有 `RendererProject` 增加 `IndexedMesh` 目标，Android 在现有 `PanguNativeActivityCheck` 中选择同一份 `IndexedMesh.cpp` 夹具。[桌面 Project](../../../Tests/Renderer/Project/CMakeLists.txt) · [Android Studio 工程](../../../Tests/Renderer/PresentationCheck/AndroidStudio/README.md) · [现有颜色与着色器约定](../../../wiki/runtime/rendering.md)
 
 ## Forge 示例的选择
 

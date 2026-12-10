@@ -9,7 +9,7 @@ import sys
 def main(command: list[str]) -> int:
     arguments = command[command.index("-jar") + 2 :]
     properties = {}
-    for key in ("panguProject", "panguLinkMode", "panguMeshTransform", "panguIndexedMesh"):
+    for key in ("panguProject", "panguLinkMode"):
         value = os.environ.get("ORG_GRADLE_PROJECT_" + key)
         if value is not None:
             properties[key] = value
@@ -40,11 +40,7 @@ def main(command: list[str]) -> int:
         root = project / "Build" / "Android" / "Gradle" / mode
     else:
         engine = Path(__file__).resolve().parents[3]
-        root = engine / "Build" / "Android" / "Tests" / "NativeActivity" / "Gradle" / mode
-        if properties.get("panguMeshTransform") == "true":
-            root /= "MeshTransform"
-        elif properties.get("panguIndexedMesh") == "true":
-            root /= "IndexedMesh"
+        root = engine / "Build" / "Android" / "Tests" / "PresentationCheck" / "Gradle" / mode
     if not any(arg == "--project-cache-dir" or arg.startswith("--project-cache-dir=") for arg in arguments):
         command.extend(("--project-cache-dir", str(root / "GradleCache")))
     return subprocess.run(command, check=False).returncode

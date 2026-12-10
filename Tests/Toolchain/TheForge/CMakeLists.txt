@@ -4,25 +4,14 @@ set(toolchainRuntimeDirectory "${PANGU_TEST_ARTIFACT_ROOT}/Toolchain")
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
     set(rendererLinkCheck PanguMetalRendererLinkCheck)
 endif()
-if(ANDROID)
-    option(PANGU_BUILD_NATIVE_ACTIVITY_MESH_TRANSFORM "Build the transformed indexed quad fixture" OFF)
-endif()
 if(PANGU_BUILD_TRIANGLE_SHADER_CHECK)
     set(shaderDeployment)
-    if(ANDROID AND PANGU_NATIVE_ACTIVITY_SHADER_OUTPUT_ROOT)
-        set(shaderDeployment
-            DEPLOY_DIRECTORY
-            "${PANGU_NATIVE_ACTIVITY_SHADER_OUTPUT_ROOT}/CompiledShaders"
-        )
-    elseif(CMAKE_SYSTEM_NAME STREQUAL "iOS" AND PANGU_BUILD_FORGE_LINK_CHECK)
+    if(CMAKE_SYSTEM_NAME STREQUAL "iOS" AND PANGU_BUILD_FORGE_LINK_CHECK)
         # iOS 的 NSBundle.resourceURL 指向 .app 根目录。
         set(shaderDeployment
             DEPLOY_DIRECTORY
             "${toolchainRuntimeDirectory}/${rendererLinkCheck}.app/CompiledShaders"
         )
-    endif()
-    if(PANGU_BUILD_NATIVE_ACTIVITY_MESH_TRANSFORM)
-        list(APPEND shaderDeployment MESH_TRANSFORM_SHADERS)
     endif()
     pangu_add_triangle_shaders(TARGET PanguTriangleShaders BUILD_ROOT "${CMAKE_BINARY_DIR}" ${shaderDeployment})
 endif()
@@ -68,12 +57,10 @@ set_target_properties(
 target_link_libraries(PanguForgeLinkCheck PRIVATE ThirdParty::TheForge)
 if(ANDROID OR CMAKE_SYSTEM_NAME STREQUAL "iOS")
     if(ANDROID)
-        option(PANGU_BUILD_NATIVE_ACTIVITY_TRIANGLE "Build the NativeActivity triangle fixture" OFF)
-        option(PANGU_BUILD_NATIVE_ACTIVITY_INDEXED_MESH "Build the NativeActivity indexed quad fixture" OFF)
         set(rendererLinkCheck PanguVulkanRendererLinkCheck)
         add_executable(
             PanguAndroidJniThreadCheck
-            "${PROJECT_SOURCE_DIR}/Tests/Renderer/NativeActivity/JniThreadCheck.cpp"
+            "${PROJECT_SOURCE_DIR}/Tests/Renderer/PresentationCheck/JniThreadCheck.cpp"
         )
         target_include_directories(
             PanguAndroidJniThreadCheck
@@ -95,28 +82,14 @@ if(ANDROID OR CMAKE_SYSTEM_NAME STREQUAL "iOS")
                     "${toolchainRuntimeDirectory}"
         )
         add_dependencies(PanguForgeLinkCheck PanguAndroidJniThreadCheck)
-        set(nativeActivityFixture FirstFrame)
-        set(nativeActivityDrawOption)
-        if(PANGU_BUILD_NATIVE_ACTIVITY_MESH_TRANSFORM)
-            set(nativeActivityFixture MeshTransform)
-            set(nativeActivityDrawOption INDEXED_MESH)
-        elseif(PANGU_BUILD_NATIVE_ACTIVITY_INDEXED_MESH)
-            set(nativeActivityFixture IndexedMesh)
-            set(nativeActivityDrawOption INDEXED_MESH)
-        elseif(PANGU_BUILD_NATIVE_ACTIVITY_TRIANGLE)
-            set(nativeActivityFixture FirstTriangle)
-        endif()
         pangu_add_application(
-            TARGET PanguNativeActivityCheck
+            TARGET PanguAndroidPresentationCheck
             KIND GRAPHICS
-            ${nativeActivityDrawOption}
             SOURCES
-                "${PROJECT_SOURCE_DIR}/Tests/Renderer/Project/${nativeActivityFixture}.cpp"
+                "${PROJECT_SOURCE_DIR}/Tests/Renderer/Project/FirstFrame.cpp"
         )
-        if(TARGET PanguTriangleShaders AND PANGU_NATIVE_ACTIVITY_SHADER_OUTPUT_ROOT)
-            add_dependencies(PanguNativeActivityCheck PanguTriangleShaders)
-        endif()
-        add_dependencies(PanguForgeLinkCheck PanguNativeActivityCheck)
+        set_target_properties(PanguAndroidPresentationCheck PROPERTIES OUTPUT_NAME PanguPresentationCheck)
+        add_dependencies(PanguForgeLinkCheck PanguAndroidPresentationCheck)
     endif()
     # 移动平台先验证实际 Renderer 的最终链接，独立于应用入口。
     pangu_require_graphics_renderer()
