@@ -8,6 +8,8 @@
 
 构建系统集成测试按 PluginIntegration、ProjectContracts、TestInfrastructure 等职责组织。ProjectContracts 提供显式运行的桌面项目契约。构建系统共享夹具位于 BuildSystem/Fixtures，移动最终链接脚本位于 BuildSystem/MobileLink。[构建系统集成测试](BuildSystem/README.md)
 
+Linux Wayland 窗口取色、Android 真机画面与生命周期验收见 [Renderer 平台呈现验收](Renderer/README.md)。
+
 Meta 首版的强类型访问、描述 Pin、真实卸载及 ARM64 移动最终链接入口见 [Meta 测试](Meta/README.md)，三桌面双模式与移动双模式证据见[Meta 正式验收](../docs/superpowers/plans/2026-11-09-pangumeta-tool-validation.md)。根 Full 包含 `BuildTools.PanguMetaTool` 的九个互斥组（Clang/IR/Request/Context/Ownership/Attr/CodeGen/Publish/Cli），其内层用例不与根调度数量累加。移动仅编译、最终链接和宿主产物检查。
 
 ## 保留范围与测试准入

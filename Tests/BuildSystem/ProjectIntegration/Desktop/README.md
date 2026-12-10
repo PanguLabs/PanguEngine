@@ -16,7 +16,7 @@ cmake -P Tests/BuildSystem/ProjectIntegration/Desktop/ProjectBehaviorTests.cmake
 - **ProjectDeployment** 从正式 `DeployGame` 生成 A/B 包，核对旧模块清退、用户文件保留、资源和未改动文件的字节及时间。搬移包后隐藏开发构建，核对自定义 Shader 像素和实际加载路径。Modular 缺失业务模块及 Monolithic 身份错误均应拒绝启动。Windows 在 Modular 包内追加一次 resize 与像素采样。
 - **ProjectBehavior** 复用 Game Modular 图验证模块部署，复用启用测试目标的 Game Monolithic 图直接执行 MyGameProbe 和两个指定的 GoogleTest 用例。脚本用本轮 XML 验证用例确实执行。该入口还验证 Editor Modular、缺模块恢复和 ECS 双模式。
 
-Windows 需要可用的图形设备和桌面会话。Linux 使用 [Wayland 桌面验收环境](../../../Toolchain/README.md)。macOS 在 Metal 不可用或缺少录屏权限时沿用观察器的降级判据。正式版本锁、插件与所有权注册由 [ProjectContracts](../../README.md#桌面-project-契约) 验证。
+Windows 需要可用的图形设备和桌面会话。Linux 使用 [Wayland 桌面验收环境](../../../Renderer/README.md#linux-wayland-桌面验收)。macOS 在 Metal 不可用或缺少录屏权限时沿用观察器的降级判据。正式版本锁、插件与所有权注册由 [ProjectContracts](../../README.md#桌面-project-契约) 验证。
 
 Windows 的产物根为 `Build/Windows/Tests/ProjectIntegration/`，Linux 和 macOS 分别为 `~/PanguEngineBuild/Linux/Tests/ProjectIntegration/` 和 `~/PanguEngineBuild/macOS/Tests/ProjectIntegration/`。各专项独立准备自己的夹具、日志、消费图和包。重跑会重置本专项的生成物。外部夹具的 `Engine.commit` 固定到本轮隔离 Engine 的真实 Git 提交。
 

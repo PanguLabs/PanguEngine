@@ -121,7 +121,7 @@ Windows Debug 的 `PanguRendererTests.Host.RendererOwnedByExactHost` 曾报 `0xc
 
 两个模式均由版本化的桌面观察器在嵌套 Sway 中采到 720×480 窗口的 `#3F99C8`，调整到 560×360 后采到 `#FF0000`。测试运行期间隔离了独立 Project 的构建目录。另在独立的 Mutter 46 会话补测 xdg-shell v6 挂起与恢复。Monolithic 最小化时呈现计数稳定在 77，恢复后增长至 138。Modular 对应计数为 23 和 84。两者均收到合成器关闭事件并正常退出。
 
-按 [Linux 构建说明](../../Tests/Toolchain/README.md) 准备 Wayland 环境，从 `/home/moozen/WindowsGit/PanguEngine` 串行执行：
+按 [Linux Wayland 桌面验收](../../../Tests/Renderer/README.md#linux-wayland-桌面验收) 准备 Wayland 环境，从 `/home/moozen/WindowsGit/PanguEngine` 串行执行：
 
 ```sh
 export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.autocrlf GIT_CONFIG_VALUE_0=true

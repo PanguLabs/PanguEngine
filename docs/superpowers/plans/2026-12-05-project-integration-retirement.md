@@ -239,7 +239,7 @@ Ninja 日志解析抽到共享 `NinjaActions.py`。Windows BuildReuse 使用原�
 | 宿主 | Full 与补验 |
 | --- | --- |
 | Windows | Full 329/329 通过 |
-| Ubuntu | 首轮 Full 324/325。唯一失败为 `Renderer.DesktopFrame` 的 `grim` 取色 5 秒超时。依[工具链说明](../../../Tests/Toolchain/README.md#索引网格变换的-linux-桌面验收)使用独立 Mutter 虚拟显示和 Vulkan 嵌套合成器，定向 CTest 1/1。采到 720×480 `#3F99C8` 与 560×360 `#FF0000`，125 次呈现后由合成器关闭并以 0 退出。 |
+| Ubuntu | 首轮 Full 324/325。唯一失败为 `Renderer.DesktopFrame` 的 `grim` 取色 5 秒超时。依[Linux 桌面验收说明](../../../Tests/Renderer/README.md#索引网格变换的-linux-桌面验收)使用独立 Mutter 虚拟显示和 Vulkan 嵌套合成器，定向 CTest 1/1。采到 720×480 `#3F99C8` 与 560×360 `#FF0000`，125 次呈现后由合成器关闭并以 0 退出。 |
 | macOS | Full 325 项通过，1 项跳过。`Renderer.DesktopFrame` 记录 Metal 不可用时的 Open 失败及正常退出，CTest 按预设规则跳过真实呈现。 |
 
 本次实测合并一张 Windows 冷 Editor 生产图和一张外部 X2Game 冷 Monolithic 生产图。通用 Incremental 使用 BuildReuse 已验证的模式往返，省去重复的 ModeSwitch 准备图。各宿主的历史计时与冷根状态无法直接配对，节省量以复用的构建图记录。

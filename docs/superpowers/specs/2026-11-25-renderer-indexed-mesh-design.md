@@ -32,4 +32,4 @@ Project 保存四个顶点和 `{0, 1, 2, 0, 2, 3}` 六个 16 位索引的静态�
 
 - Windows D3D12 先行，再用 Linux Wayland Vulkan 运行同一独立 Project。分别在两片三角形的内部和背景取色，验证普通 resize 后的画面。用显式重开验证设备初始化路径可再次生成并绘制四边形。
 - 用针对性的调用记录或图形捕获核实上传和绘制次数。一个设备周期内，多帧及 resize 共用同一对缓冲；完整重开后在新设备上重新上传。画面采样只证明绘制结果。
-- Android 使用现有 NativeActivity APK，核对窗口撤销、恢复后的四边形、实际呈现和正常销毁。沿用已有两种链接模式与正式平台测试入口。macOS、iOS 沿用已有 Metal 编译和最终链接检查，设备画面按现场条件记录。[Renderer 工具链验收](../../../Tests/Toolchain/README.md) · [测试维护规范](../../../Tests/README.md)
+- Android 使用现有 NativeActivity APK，核对窗口撤销、恢复后的四边形、实际呈现和正常销毁。沿用已有两种链接模式与正式平台测试入口。macOS、iOS 沿用已有 Metal 编译和最终链接检查，设备画面按现场条件记录。[Renderer 平台呈现验收](../../../Tests/Renderer/README.md) · [工具链编译与链接验收](../../../Tests/Toolchain/README.md) · [测试维护规范](../../../Tests/README.md)

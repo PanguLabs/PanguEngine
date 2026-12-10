@@ -91,6 +91,6 @@
 
 **静态检查。** C++ 使用仓库 clang-format，CMake 使用 gersemi，Git 空白检查通过。按 Windows、Android、Linux 和 macOS 的目标编译数据库运行定向 clang-tidy。Linux 仍提示既有 Pipeline 初始化列表的条件尾逗号，macOS 仍提示既有类型转换可用 auto；Forge 的 Metal SRT 宏在 Apple 编译时产生上游返回值 const 限定警告。
 
-**Linux 显示环境。** 默认 GNOME 桌面会话中的嵌套窗口偶发截图超时，既有索引二进制也可复现。GDB 观察到 NVIDIA 的 Wayland present 正等待显示事件。正式复验在同一 Ubuntu 主机启动隔离的 Mutter 虚拟输出，原有 Sway 观察器继续按 PID 查窗口、按尺寸取色并请求关闭，GPU 及测试容差沿用原配置。验证边界为实际合成画面。复现命令见 [Linux 桌面验收说明](../../../Tests/Toolchain/README.md#索引网格变换的-linux-桌面验收)。
+**Linux 显示环境。** 默认 GNOME 桌面会话中的嵌套窗口偶发截图超时，既有索引二进制也可复现。GDB 观察到 NVIDIA 的 Wayland present 正等待显示事件。正式复验在同一 Ubuntu 主机启动隔离的 Mutter 虚拟输出，原有 Sway 观察器继续按 PID 查窗口、按尺寸取色并请求关闭，GPU 及测试容差沿用原配置。验证边界为实际合成画面。复现命令见 [Linux 桌面验收说明](../../../Tests/Renderer/README.md#索引网格变换的-linux-桌面验收)。
 
 **Windows 全量回归。** 从 `a5655f3` 启动 `windows-full`，首轮通过 338/343。分类测试检出新着色器 CTest 未预留嵌套构建预算，已在 `19fda5f` 增加 `PROCESSORS`。其余四项分别遇到冷启动发现超时、析构用例退出异常或共享源码 Git 锁拒绝。重新配置后串行执行五个失败项和着色器测试，6/6 通过，343 项均取得通过结果。最后的桌面夹具声明整理 `890e2fd` 已单独复验实际窗口和消费目标 clang-tidy。Windows 日志在 `Build/Windows/Tests/Results/RendererMeshTransform/`。
