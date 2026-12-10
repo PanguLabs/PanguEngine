@@ -3,6 +3,7 @@
 #include "PluginDiscovery.h"
 #include "PluginJson.h"
 #include "ProjectManifest.h"
+#include <PanguPlatform.h>
 
 #include <cstddef>
 #include <filesystem>
@@ -12,6 +13,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace
@@ -96,6 +98,31 @@ std::optional<LayoutOptions> ReadLayoutOptions(const std::vector<std::filesystem
     return options;
 }
 
+[[nodiscard]] std::optional<pg::Platform> ParseTargetPlatform(std::string_view name)
+{
+    if (name == "Windows")
+    {
+        return pg::Platform::kWindows;
+    }
+    if (name == "Linux")
+    {
+        return pg::Platform::kLinux;
+    }
+    if (name == "Darwin")
+    {
+        return pg::Platform::kMacOS;
+    }
+    if (name == "Android")
+    {
+        return pg::Platform::kAndroid;
+    }
+    if (name == "iOS")
+    {
+        return pg::Platform::kIOS;
+    }
+    return std::nullopt;
+}
+
 int RunLayout(const std::vector<std::filesystem::path>& arguments)
 {
     using pg::build::plugin::PathToUtf8;
@@ -107,6 +134,17 @@ int RunLayout(const std::vector<std::filesystem::path>& arguments)
         return 2;
     }
     const auto& options = *parsed;
+    std::optional<pg::Platform> targetPlatform;
+    if (const auto platform = options.find("--platform"); platform != options.end())
+    {
+        const auto name = PathToUtf8(platform->second);
+        targetPlatform = ParseTargetPlatform(name);
+        if (!targetPlatform)
+        {
+            std::cerr << "Invalid --platform '" << name << "'. Expected Windows, Linux, Darwin, Android, iOS\n";
+            return 2;
+        }
+    }
     const auto result = pg::build::layout::Resolve({
         .EngineSource = options.at("--engine-source"),
         .EngineBuild = options.at("--engine-build"),
@@ -115,8 +153,7 @@ int RunLayout(const std::vector<std::filesystem::path>& arguments)
         .Mode = PathToUtf8(options.at("--mode")),
         .Config = PathToUtf8(options.at("--config")),
         .Kind = options.contains("--kind") ? PathToUtf8(options.at("--kind")) : "",
-        .Mobile = options.contains("--platform") &&
-                  (options.at("--platform") == "Android" || options.at("--platform") == "iOS"),
+        .TargetPlatform = targetPlatform,
     });
     if (!result)
     {

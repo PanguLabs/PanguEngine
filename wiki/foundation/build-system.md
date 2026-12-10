@@ -95,6 +95,10 @@ Engine 顶层只生产 Runtime、所选引擎插件和辅助库、宿主工具�
 
 正式配置在宿主平台根的 `BuildTools/PanguBuildTool/` 中准备 Release 工具，多个消费图串行更新同一工具缓存。Ninja 启动器的发布目录和对应的 Ninja 路径记录归各消费图所有。使用替代工具源码的夹具和测试图保留独立缓存。[宿主工具目录](../../BuildTools/README.md)
 
+`cmake/PanguPlatform.cmake` 用 `CMAKE_SYSTEM_NAME` 识别五个构建目标，将 `Darwin` 记为 `PANGU_TARGET_PLATFORM=macOS`。局部平台条件可使用 `APPLE`、`WIN32` 等，宿主工具使用 `CMAKE_HOST_*` 判断运行环境。
+
+`PanguBuildTool layout --platform` 接收原始系统名，严格区分 `Windows`、`Linux`、`Darwin`、`Android`、`iOS` 的大小写。显式传入无效值会报告有效拼写并返回参数错误。省略参数沿用非移动布局规则。布局请求使用 `std::optional<pg::Platform>` 保存目标，Android 和 iOS 默认选 Game，显式 Editor 会被拒绝。Monolithic 配置始终只支持 Game。
+
 Windows Game Monolithic 将业务模块归档到 `Lib/<模块名>.lib`，再链接成 `Bin/<项目名>.exe`。链接器通过 `/NOIMPLIB` 跳过宿主导入库的生成，EXE 仍导出 DirectX Agility SDK 所需的符号。
 
 首次配置用项目的正式顶层，或用 `cmake/ProjectConsumer` 配合 `PANGU_PROJECT_MANIFEST` 指定绝对清单路径。项目 cache 保存所选 `PANGU_ENGINE_SOURCE_DIR`。普通 `cmake --build` 通过启动器复核外部项目的 `Engine.commit`，读取消费图的当前依赖，按 Engine → Project 的顺序协调配置、构建及部署。兼容环境下匹配的引擎产物沿用 Ninja 的实际增量判断。纯项目 clean 处理项目当前配置的产物。

@@ -1,4 +1,5 @@
 #include "ForgeBackend.h"
+#include <PanguPlatform.h>
 
 #include "../FrameBackend.h"
 #include "../NativeSurface.h"
@@ -25,20 +26,19 @@
 #include <variant>
 #include <vector>
 
-#ifdef _WIN32
+#if PG_PLATFORM_WINDOWS
 #include <iterator>
 #endif
 
-#ifdef __APPLE__
+#if PG_PLATFORM_APPLE
 #import <Foundation/Foundation.h>
 #import <QuartzCore/CAMetalLayer.h>
-#include <TargetConditionals.h>
-#if TARGET_OS_IPHONE
+#if PG_PLATFORM_IOS
 #import <UIKit/UIView.h>
 #else
 #import <AppKit/NSView.h>
 #endif
-#elif !defined(__ANDROID__) && !defined(_WIN32)
+#elif PG_PLATFORM_LINUX
 #include <filesystem>
 #include <ranges>
 #include <span>
@@ -53,13 +53,13 @@
 #include <Common_3/Utilities/Interfaces/IFileSystem.h>
 #include <Common_3/Utilities/Interfaces/ILog.h> // IWYU pragma: keep
 
-#if defined(__linux__) && !defined(__ANDROID__)
+#if PG_PLATFORM_LINUX
 #include "SurfacePresentQueue.h"
 #include <Common_3/Graphics/ThirdParty/OpenSource/VulkanSDK/include/vulkan/vulkan_core.h>
 #include <Common_3/Graphics/ThirdParty/OpenSource/VulkanSDK/include/vulkan/vulkan_wayland.h>
 #endif
 
-#ifdef _WIN32
+#if PG_PLATFORM_WINDOWS
 // Forge 图形头已按目标架构载入 windows.h。
 #include <libloaderapi.h>
 #include <minwindef.h>
@@ -72,7 +72,7 @@
 #include <Common_3/Utilities/Interfaces/IMemory.h>
 #include <MeshTransform.srt.h>
 
-#ifdef __ANDROID__
+#if PG_PLATFORM_ANDROID
 extern "C" WindowDesc gWindow;
 #endif
 
@@ -175,7 +175,7 @@ constexpr std::uint32_t kTriangleVertexStride = sizeof(GpuTriangleVertex);
     };
 }
 
-#ifndef __ANDROID__
+#if !PG_PLATFORM_ANDROID
 #ifdef DIRECT3D12
 constexpr std::string_view kLongestShaderFile = kGraphicsRootFile;
 #else
@@ -194,7 +194,7 @@ static_assert(kLongestShaderFile.size() >= std::string_view{kVertexShaderFile}.s
 
 [[nodiscard]] bool ForgeResourceDirectory(std::array<char, FS_MAX_PATH>& path) noexcept
 {
-#ifdef _WIN32
+#if PG_PLATFORM_WINDOWS
     std::array<wchar_t, FS_MAX_PATH> image{};
     const auto length = GetModuleFileNameW(nullptr, image.data(), static_cast<DWORD>(image.size()));
     if (length == 0 || length == image.size())
@@ -210,8 +210,8 @@ static_assert(kLongestShaderFile.size() >= std::string_view{kVertexShaderFile}.s
     const auto bytes = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, image.data(), -1, path.data(),
                                            static_cast<int>(path.size()), nullptr, nullptr);
     return bytes > 0 && ForgeResourcePathFits(static_cast<std::size_t>(bytes - 1));
-#elifdef __APPLE__
-#if TARGET_OS_IPHONE
+#elif PG_PLATFORM_APPLE
+#if PG_PLATFORM_IOS
     NSURL* const directory = NSBundle.mainBundle.resourceURL;
 #else
     NSURL* const directory = NSBundle.mainBundle.executableURL.URLByDeletingLastPathComponent;
@@ -242,26 +242,26 @@ static_assert(kLongestShaderFile.size() >= std::string_view{kVertexShaderFile}.s
 [[nodiscard]] WindowHandle ForgeWindow(const NativeSurface& surface, PixelSize size) noexcept
 {
     WindowHandle window{};
-#ifndef __APPLE__
+#if !PG_PLATFORM_APPLE
     (void)size;
 #endif
-#ifdef _WIN32
+#if PG_PLATFORM_WINDOWS
     if (const auto* handle = std::get_if<Win32Surface>(&surface.Handle());
         handle != nullptr && IsWindow(handle->Window) != FALSE)
     {
         window.type = WINDOW_HANDLE_TYPE_WIN32;
         window.window = handle->Window;
     }
-#elifdef __ANDROID__
+#elif PG_PLATFORM_ANDROID
     if (const auto* handle = std::get_if<AndroidSurface>(&surface.Handle()); handle != nullptr)
     {
         window.type = WINDOW_HANDLE_TYPE_ANDROID;
         window.window = handle->Window;
     }
-#elifdef __APPLE__
+#elif PG_PLATFORM_APPLE
     if (const auto* handle = std::get_if<MetalSurface>(&surface.Handle()); handle != nullptr)
     {
-#if TARGET_OS_IPHONE
+#if PG_PLATFORM_IOS
         UIView* const view = (__bridge UIView*)handle->View;
 #else
         NSView* const view = (__bridge NSView*)handle->View;
@@ -288,7 +288,7 @@ static_assert(kLongestShaderFile.size() >= std::string_view{kVertexShaderFile}.s
     return window;
 }
 
-#if defined(__linux__) && !defined(__ANDROID__)
+#if PG_PLATFORM_LINUX
 [[nodiscard]] bool CanPresentToWayland(VkInstance instance, VkPhysicalDevice gpu, const WaylandSurface& window) noexcept
 {
     if (window.Display == nullptr || window.Surface == nullptr || vkCreateWaylandSurfaceKHR == nullptr ||
@@ -374,7 +374,7 @@ private:
     void CloseTriangleResources() noexcept;
 
     RuntimeState Runtime = RuntimeState::kClosed;
-#if defined(DIRECT3D12) || defined(METAL) || (defined(VULKAN) && !defined(__ANDROID__))
+#if defined(DIRECT3D12) || defined(METAL) || (defined(VULKAN) && !PG_PLATFORM_ANDROID)
     RendererContext* Context{};
 #endif
     Renderer* Device{};
@@ -407,7 +407,7 @@ private:
 
 Status ForgeBackend::OpenRuntime(RendererOpenDesc desc) noexcept
 {
-#ifdef __ANDROID__
+#if PG_PLATFORM_ANDROID
     if (desc.Activity == nullptr)
     {
         return Failure(RendererStage::kOpen, RendererError::kInvalidState);
@@ -433,7 +433,7 @@ Status ForgeBackend::OpenRuntime(RendererOpenDesc desc) noexcept
 
     ProjectName = std::move(desc.ProjectName);
     ShaderFiles = std::move(desc.ShaderFiles);
-#ifndef __ANDROID__
+#if !PG_PLATFORM_ANDROID
     std::array<char, FS_MAX_PATH> directory{};
     if (!ForgeResourceDirectory(directory))
     {
@@ -480,7 +480,7 @@ Status ForgeBackend::OpenRuntime(RendererOpenDesc desc) noexcept
     fsCloseStream(&stream);
     initGPUConfiguration(nullptr);
     Runtime = RuntimeState::kGpuConfig;
-#ifdef __ANDROID__
+#if PG_PLATFORM_ANDROID
     gWindow.handle.activity = desc.Activity;
 #endif
     return {};
@@ -493,7 +493,7 @@ Status ForgeBackend::Open(RendererOpenDesc desc) noexcept
         return started;
     }
 
-#if defined(DIRECT3D12) || defined(METAL) || (defined(VULKAN) && !defined(__ANDROID__))
+#if defined(DIRECT3D12) || defined(METAL) || (defined(VULKAN) && !PG_PLATFORM_ANDROID)
     // v1.63 的 initRenderer 假设具备可用 Context，先通过公开接口检查。
     const RendererContextDesc context{}; // NOLINT(bugprone-invalid-enum-default-initialization)
     initRendererContext(kAppName, &context, &Context);
@@ -580,7 +580,7 @@ Status ForgeBackend::OpenCommands() noexcept
 Status ForgeBackend::Attach(NativeSurface surface, PixelSize size) noexcept
 {
     const auto window = ForgeWindow(surface, size);
-#if defined(__linux__) && !defined(__ANDROID__)
+#if PG_PLATFORM_LINUX
     if (window.type != WINDOW_HANDLE_TYPE_WAYLAND)
 #else
     if (window.window == decltype(window.window){})
@@ -589,7 +589,7 @@ Status ForgeBackend::Attach(NativeSurface surface, PixelSize size) noexcept
         return Failure(RendererStage::kAttach, RendererError::kInvalidSurface);
     }
 
-#if defined(__linux__) && !defined(__ANDROID__)
+#if PG_PLATFORM_LINUX
     // Attach 可以接收与 Open 不同的窗口；进入 Forge 的交换链路径前检查实际 Surface。
     if (!CanPresentToWayland(Context->mVk.pInstance, Device->pGpu->mVk.pGpu,
                              std::get<WaylandSurface>(surface.Handle())))
@@ -1199,7 +1199,7 @@ void ForgeBackend::Close() noexcept
     {
         exitRenderer(std::exchange(Device, nullptr));
     }
-#if defined(DIRECT3D12) || defined(METAL) || (defined(VULKAN) && !defined(__ANDROID__))
+#if defined(DIRECT3D12) || defined(METAL) || (defined(VULKAN) && !PG_PLATFORM_ANDROID)
     if (Context != nullptr)
     {
 #ifdef METAL
@@ -1230,7 +1230,7 @@ void ForgeBackend::Close() noexcept
     {
         exitMemAlloc();
     }
-#ifdef __ANDROID__
+#if PG_PLATFORM_ANDROID
     gWindow.handle.activity = nullptr;
 #endif
     Runtime = RuntimeState::kClosed;

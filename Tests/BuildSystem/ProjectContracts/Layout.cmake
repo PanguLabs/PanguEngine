@@ -542,6 +542,8 @@ foreach(
         "Windows/Modular/Editor"
         "Linux/Modular/Editor"
         "Darwin/Modular/Editor"
+        "Android/Modular/Game"
+        "iOS/Modular/Game"
         "Android/Monolithic/Game"
         "iOS/Monolithic/Game"
         "Linux/Monolithic/Game"
@@ -567,6 +569,18 @@ foreach(
     string(JSON kind GET "${commandStdout}" kind)
     if(NOT kind STREQUAL expected)
         message(FATAL_ERROR "Wrong default kind for ${case}: ${kind}")
+    endif()
+endforeach()
+_pangu_run_project_command(PASS "" ${layout} --mode Modular)
+string(JSON kind GET "${commandStdout}" kind)
+if(NOT kind STREQUAL "Editor")
+    message(FATAL_ERROR "Omitting --platform must select Editor for Modular")
+endif()
+foreach(invalid IN ITEMS "Andriod" "android" "")
+    # 直接保留空实参，避免测试辅助函数展开 CMake 列表时丢失。
+    execute_process(COMMAND ${layout} --mode Modular --platform "${invalid}" RESULT_VARIABLE status ERROR_VARIABLE error)
+    if(NOT status EQUAL 2 OR NOT error MATCHES "Windows, Linux, Darwin, Android, iOS")
+        message(FATAL_ERROR "Expected an invalid --platform diagnostic for '${invalid}': ${status}, ${error}")
     endif()
 endforeach()
 foreach(mode IN ITEMS Modular Monolithic)

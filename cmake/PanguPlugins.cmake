@@ -74,12 +74,14 @@ function(pangu_discover_plugins)
     endif()
     # 只追踪当前工具的固定源码输入；不遍历插件的源码文件。
     _pangu_build_tool_source_dir(toolRoot)
+    file(REAL_PATH "${toolRoot}/../../Source/Runtime/Foundation/Public/PanguPlatform.h" platformHeader)
     set(thirdParty "${toolRoot}/../../Source/ThirdParty/TomlPlusPlus")
     file(REAL_PATH "${thirdParty}" thirdParty)
     set(toolInputs
         "${toolRoot}/CMakeLists.txt"
         "${toolRoot}/Private/Main.cpp"
         "${toolRoot}/Private/BuildLayout.h"
+        "${platformHeader}"
         "${toolRoot}/Private/BuildLayout.cpp"
         "${toolRoot}/Private/PathEncoding.h"
         "${toolRoot}/Private/PluginDiscovery.cpp"

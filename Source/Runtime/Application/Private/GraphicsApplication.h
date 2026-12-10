@@ -2,6 +2,7 @@
 
 #include "NativeSurface.h"
 #include "PlatformGame.h"
+#include <PanguPlatform.h>
 
 #include <GameEntry.h>
 #include <RendererTypes.h>
@@ -103,7 +104,7 @@ private:
 
 [[nodiscard]] PG_APPLICATION_API Status RunGraphicsApplication(GraphicsApplicationPlatform& platform,
                                                                GameEntry& entry) noexcept;
-#ifdef __ANDROID__
+#if PG_PLATFORM_ANDROID
 [[nodiscard]] PG_APPLICATION_API Status RunActivityEntry(const engine::EngineHost& host, module::ModuleId owner,
                                                          std::string_view project, std::string_view scene,
                                                          GraphicsApplicationPlatform& platform,

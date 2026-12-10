@@ -4,6 +4,7 @@
 #include <LogRecord.h>
 #include <LogTypes.h>
 #include <ModuleIdentity.h>
+#include <PanguPlatform.h>
 #include <Result.h>
 
 #include <fmt/base.h>
@@ -135,7 +136,7 @@ namespace
     {
         return false;
     }
-#ifdef _WIN32
+#if PG_PLATFORM_WINDOWS
     const auto separator = [](auto value) { return value == L'\\' || value == L'/'; };
     // 与 Win32 文件路径接缝一致：支持盘符根与 UNC；拒绝 drive-relative 和单根相对路径。
     if (path.size() < 3)

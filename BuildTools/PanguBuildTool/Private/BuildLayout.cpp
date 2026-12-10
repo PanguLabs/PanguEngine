@@ -1,5 +1,6 @@
 #include "BuildLayout.h"
 #include "PathEncoding.h"
+#include <PanguPlatform.h>
 
 #include <array>
 #include <expected>
@@ -7,6 +8,7 @@
 #include <fstream>
 #include <ios>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -16,8 +18,10 @@ namespace pg::build::layout
 {
 namespace
 {
-[[nodiscard]] std::expected<std::string_view, std::string>
-ValidateConfiguration(std::string_view kind, std::string_view mode, std::string_view config, bool mobile)
+[[nodiscard]] std::expected<std::string_view, std::string> ValidateConfiguration(std::string_view kind,
+                                                                                 std::string_view mode,
+                                                                                 std::string_view config,
+                                                                                 std::optional<Platform> targetPlatform)
 {
     if (mode != "Monolithic" && mode != "Modular")
     {
@@ -28,6 +32,7 @@ ValidateConfiguration(std::string_view kind, std::string_view mode, std::string_
     {
         return std::unexpected("Build layout requires a valid single configuration");
     }
+    const bool mobile = targetPlatform == Platform::kAndroid || targetPlatform == Platform::kIOS;
     if (kind.empty())
     {
         kind = mobile || mode == "Monolithic" ? "Game" : "Editor";
@@ -131,7 +136,7 @@ std::expected<void, std::string> WriteIfChanged(const std::filesystem::path& pat
 
 std::expected<Layout, std::string> Resolve(const Request& request)
 {
-    const auto kind = ValidateConfiguration(request.Kind, request.Mode, request.Config, request.Mobile);
+    const auto kind = ValidateConfiguration(request.Kind, request.Mode, request.Config, request.TargetPlatform);
     if (!kind)
     {
         return std::unexpected(kind.error());
@@ -183,7 +188,7 @@ std::expected<std::filesystem::path, std::string> ResolveConfigRoot(const std::f
                                                                     std::string_view kind, std::string_view mode,
                                                                     std::string_view config)
 {
-    const auto validatedKind = ValidateConfiguration(kind, mode, config, false);
+    const auto validatedKind = ValidateConfiguration(kind, mode, config, std::nullopt);
     if (!validatedKind)
     {
         return std::unexpected(validatedKind.error());

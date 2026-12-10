@@ -1,6 +1,7 @@
 #include "ProjectLaunch.h"
 #include "ProjectHost.h"
 #include "ProjectSelection.h"
+#include <PanguPlatform.h>
 
 #ifdef PG_PROJECT_GRAPHICS_HOST
 #include "PlatformGame.h"
@@ -46,12 +47,12 @@
 #endif
 
 #ifdef PG_PROJECT_GRAPHICS_HOST
-#ifdef _WIN32
+#if PG_PLATFORM_WINDOWS
 #include <windows.h> // IWYU pragma: keep
 
 #include <libloaderapi.h>
 #include <minwindef.h>
-#elifdef __APPLE__
+#elif PG_PLATFORM_APPLE
 #include <cstdint>
 #include <mach-o/dyld.h>
 #endif
@@ -112,7 +113,7 @@ bool FindDevelopmentManifest(const fs::path& manifest, fs::path& path, std::stri
         std::cerr << "Invalid project: " << Utf8(manifest) << '\n';
         return false;
     }
-#if defined(_WIN32) || defined(__ANDROID__)
+#if PG_PLATFORM_WINDOWS || PG_PLATFORM_ANDROID
     const auto projectBuildRoot = manifest.parent_path() / "Build" / PG_PROJECT_PLATFORM;
 #else
     const auto* home = std::getenv("HOME");
@@ -131,7 +132,7 @@ bool FindDevelopmentManifest(const fs::path& manifest, fs::path& path, std::stri
 #ifdef PG_PROJECT_GRAPHICS_HOST
 fs::path PackageManifest()
 {
-#ifdef _WIN32
+#if PG_PLATFORM_WINDOWS
     constexpr std::size_t kMaximumWindowsPath = 32768;
     std::wstring image(kMaximumWindowsPath, L'\0');
     const auto length = GetModuleFileNameW(nullptr, image.data(), static_cast<DWORD>(image.size()));
@@ -143,7 +144,7 @@ fs::path PackageManifest()
     return fs::path{image}.parent_path() / "Project.run.json";
 #else
     std::error_code error;
-#ifdef __APPLE__
+#if PG_PLATFORM_APPLE
     std::uint32_t size{};
     _NSGetExecutablePath(nullptr, &size);
     std::string image(size, '\0');

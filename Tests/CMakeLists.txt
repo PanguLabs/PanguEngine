@@ -41,6 +41,15 @@ pangu_register_test(
     REQUIRES
         subprocess
 )
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+pangu_register_test(
+    NAME PlatformMacroUsage
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/Toolchain/PlatformMacroUsage.py"
+    BOUNDARY system
+    AREA toolchain
+    TIER precommit
+    TYPES contract
+)
 add_subdirectory(Foundation)
 add_subdirectory(Log)
 add_subdirectory(Meta/Fixtures)

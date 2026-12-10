@@ -31,7 +31,7 @@ if(NOT ANDROID)
     endblock()
 endif()
 
-if(ANDROID)
+if(CMAKE_SYSTEM_NAME STREQUAL "Android")
     set(PANGU_TARGET_PLATFORM "Android")
 elseif(CMAKE_SYSTEM_NAME STREQUAL "iOS")
     set(PANGU_TARGET_PLATFORM "iOS")

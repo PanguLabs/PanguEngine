@@ -1,6 +1,7 @@
 #include "NativeLogThread.h"
 #include "NativeLogIo.h"
 #include <LogTypes.h>
+#include <PanguPlatform.h>
 #include <Result.h>
 
 #include <cerrno>
@@ -9,7 +10,7 @@
 #include <expected>
 #include <pthread.h>
 
-#ifdef __APPLE__
+#if PG_PLATFORM_APPLE
 #include <Error.h>
 #include <atomic>
 #include <cstdint>
@@ -21,7 +22,7 @@
 
 namespace pg::log::detail
 {
-#ifdef __APPLE__
+#if PG_PLATFORM_APPLE
 namespace
 {
 // kern_return.h 是公开入口，不为 typedef 的平台实现细节包含 machine 私有头。
@@ -39,7 +40,7 @@ void* NativeLogThread::Run(void* context) noexcept
     // Apple 分支要发布拥有的 Mach right；其他 POSIX 目标保持同一入口实现。
     // NOLINTNEXTLINE(misc-const-correctness)
     auto& thread = *static_cast<NativeLogThread*>(context);
-#ifdef __APPLE__
+#if PG_PLATFORM_APPLE
     thread.CompletionPort.store(mach_thread_self(), std::memory_order_release);
 #endif
     thread.Entry(thread.Context);
@@ -80,7 +81,7 @@ Status NativeLogThread::Start(void (*entry)(void*) noexcept, void* context, std:
 }
 bool NativeLogThread::IsCurrent() const noexcept
 {
-#ifdef __APPLE__
+#if PG_PLATFORM_APPLE
     if (Joined)
     {
         return false;
@@ -100,7 +101,7 @@ Status NativeLogThread::TryJoin(std::chrono::steady_clock::time_point deadline) 
     }
     for (;;)
     {
-#ifdef __APPLE__
+#if PG_PLATFORM_APPLE
         const auto port = CompletionPort.load(std::memory_order_acquire);
         mach_port_type_t type{};
         const auto queried = port == MACH_PORT_NULL ? KERN_SUCCESS : mach_port_type(mach_task_self(), port, &type);
@@ -130,7 +131,7 @@ Status NativeLogThread::TryJoin(std::chrono::steady_clock::time_point deadline) 
             Started = false;
             return {};
         }
-#elifdef __ANDROID__
+#elif PG_PLATFORM_ANDROID
         // bionic 没有 tryjoin；joinable 句柄保留至回收，内核清零 tid 后 join 不再等待退出。
         // Android 10 与当前 AOSP 的 gettid/join 依据见正式诊断验收；不使用业务完成标志。
         if (pthread_gettid_np(Handle) == 0)

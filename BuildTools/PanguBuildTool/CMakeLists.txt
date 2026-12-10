@@ -70,6 +70,7 @@ target_link_libraries(PanguPluginDiscovery PUBLIC PanguPluginManifest)
 target_compile_options(PanguPluginDiscovery PRIVATE -fno-exceptions)
 
 add_executable(PanguBuildTool Private/Main.cpp)
+target_include_directories(PanguBuildTool PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Source/Runtime/Foundation/Public")
 target_sources(
     PanguBuildTool
     PRIVATE

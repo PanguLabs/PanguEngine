@@ -21,6 +21,8 @@ file(
     DESTINATION "${mirror}/cmake"
 )
 file(COPY "${PANGU_ENGINE_SOURCE_DIR}/BuildTools/PanguBuildTool" DESTINATION "${mirror}/BuildTools")
+set(platformHeader "Source/Runtime/Foundation/Public/PanguPlatform.h")
+file(COPY "${PANGU_ENGINE_SOURCE_DIR}/${platformHeader}" DESTINATION "${mirror}/Source/Runtime/Foundation/Public")
 foreach(dependency IN ITEMS TomlPlusPlus NlohmannJson)
     if(dependency STREQUAL "TomlPlusPlus")
         set(includeDir include)
@@ -120,31 +122,33 @@ if(CMAKE_HOST_WIN32)
     set(executableSuffix .exe)
 endif()
 set(tool "${binary}/BuildTools/PanguBuildTool/PanguBuildTool${executableSuffix}")
-file(
-    TIMESTAMP "${tool}"
-    before
-    "%s"
-)
-execute_process(
-    COMMAND
-        "${CMAKE_COMMAND}" -E sleep 1
-)
-file(APPEND "${mirror}/BuildTools/PanguBuildTool/Private/PluginJson.cpp" "\n// 工具源码失效不应重编 Runtime\n")
-_pangu_build_project_fixture(MyGameProbe)
-_pangu_require_test_text("${commandOutput}" "Re-running CMake")
-_pangu_reject_test_text("${commandStdout}" "PanguFoundation.dir")
-_pangu_reject_test_text("${commandStdout}" "Physics.cpp")
-_pangu_reject_test_text("${commandStdout}" "Gameplay.cpp")
-file(
-    TIMESTAMP "${tool}"
-    after
-    "%s"
-)
-if(NOT after GREATER before)
-    message(FATAL_ERROR "Changed tool was not rebuilt")
-endif()
-_pangu_build_project_fixture(MyGameProbe)
-_pangu_require_test_text("${commandOutput}" "no work to do")
+foreach(toolInput IN ITEMS BuildTools/PanguBuildTool/Private/PluginJson.cpp "${platformHeader}")
+    file(
+        TIMESTAMP "${tool}"
+        before
+        "%s"
+    )
+    execute_process(
+        COMMAND
+            "${CMAKE_COMMAND}" -E sleep 1
+    )
+    file(APPEND "${mirror}/${toolInput}" "\n// 工具输入变化只应重编宿主工具\n")
+    _pangu_build_project_fixture(MyGameProbe)
+    _pangu_require_test_text("${commandOutput}" "Re-running CMake")
+    _pangu_reject_test_text("${commandStdout}" "PanguFoundation.dir")
+    _pangu_reject_test_text("${commandStdout}" "Physics.cpp")
+    _pangu_reject_test_text("${commandStdout}" "Gameplay.cpp")
+    file(
+        TIMESTAMP "${tool}"
+        after
+        "%s"
+    )
+    if(NOT after GREATER before)
+        message(FATAL_ERROR "Changed tool input did not rebuild the tool: ${toolInput}")
+    endif()
+    _pangu_build_project_fixture(MyGameProbe)
+    _pangu_require_test_text("${commandOutput}" "no work to do")
+endforeach()
 if(CMAKE_HOST_WIN32)
     # 复用已准备的工具镜像，承接原 BuildToolSourceChange 的失败阻断与修复恢复回归。
     set(toolSource "${mirror}/BuildTools/PanguBuildTool/Private/PluginJson.cpp")

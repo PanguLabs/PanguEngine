@@ -1,5 +1,6 @@
 #include "GraphicsApplication.h"
 #include <GameEntry.h>
+#include <PanguPlatform.h>
 
 #include <EngineHost.h>
 #include <HostServiceAccess.h>
@@ -67,7 +68,7 @@ Status RunGame(const engine::EngineHost& host, module::ModuleId owner, std::stri
                          [&](GameEntry& entry) { return loop(host, entry, std::move(desc)); });
 }
 
-#ifdef __ANDROID__
+#if PG_PLATFORM_ANDROID
 Status detail::RunActivityEntry(const engine::EngineHost& host, module::ModuleId owner, std::string_view project,
                                 std::string_view scene, GraphicsApplicationPlatform& platform,
                                 renderer::RendererOpenDesc desc) noexcept

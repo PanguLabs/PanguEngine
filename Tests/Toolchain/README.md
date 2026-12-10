@@ -39,3 +39,7 @@ Android Windows 宿主根为 `D:/Git/PanguEngine`，iOS 在 `ssh -o BatchMode=ye
 移动端最终链接专项同时准备 ECS 业务夹具。Android 构建 SHARED `MyGameEcsHost` 和导入 `PanguEcsHostCheck` 的可执行 `MyGameEcsHostCaller`，检查 ELF AArch64 和 Android ELF note。iOS 构建同源 `MyGameEcsHost` 可执行文件，检查 arm64 与 iPhoneOS Load Command。Modular 核对实际 ECS/flecs 动态依赖和各业务库唯一的 Module Query，Monolithic 核对最终镜像中的业务 Query 与静态 flecs。交叉目标不构建 GoogleTest，宿主 Meta 工具与目标链接隔离。验收后恢复移动 Monolithic、`BUILD_TESTING=OFF`、`PANGU_BUILD_BENCHMARKS=OFF`。[ECS 测试入口](../ECS/README.md) · [ECS 最终验收](../../docs/superpowers/plans/2026-11-18-ecs-world.md#ecs-交付验收)
 
 Android 真机呈现、Activity 生命周期与 Linux Wayland 窗口取色的操作步骤见 [Renderer 平台呈现验收](../Renderer/README.md)。
+
+平台编译契约由 PanguToolchainProbe 的 PlatformContract.cpp 检查。每个目标使用 CMake 选定的平台验证 Foundation 宏和当前平台枚举。
+
+桌面 precommit 包含 `PlatformMacroUsage`。从仓库根运行 `python Tests/Toolchain/PlatformMacroUsage.py` 也可检查第一方源码与模板是否按值判断平台宏。

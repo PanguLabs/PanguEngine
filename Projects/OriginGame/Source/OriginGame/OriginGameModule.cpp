@@ -1,4 +1,5 @@
 #include "OriginGameModule.h"
+#include <PanguPlatform.h>
 
 #include <ApplicationModule.h>
 #include <Error.h>
@@ -20,7 +21,7 @@
 #include <system_error>
 #include <utility>
 
-#ifdef __ANDROID__
+#if PG_PLATFORM_ANDROID
 #include <sys/system_properties.h>
 #endif
 
@@ -153,7 +154,7 @@ public:
 private:
     [[nodiscard]] bool UseUpdatedTriangle() const noexcept
     {
-#ifdef __ANDROID__
+#if PG_PLATFORM_ANDROID
         // 真机观察器在同一 Activity 的窗口恢复前切换三角形。
         std::array<char, PROP_VALUE_MAX> phase{};
         __system_property_get("debug.pangu.origin_triangle", phase.data());

@@ -2,6 +2,7 @@
 
 #include <LogTypes.h>
 #include <PanguLogExport.h>
+#include <PanguPlatform.h>
 #include <Result.h>
 
 #include <atomic>
@@ -9,7 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 
-#ifndef _WIN32
+#if !PG_PLATFORM_WINDOWS
 #include <pthread.h>
 #endif
 
@@ -33,14 +34,14 @@ public:
     [[nodiscard]] bool IsCurrent() const noexcept;
 
 private:
-#ifdef _WIN32
+#if PG_PLATFORM_WINDOWS
     static unsigned int __stdcall Run(void* context) noexcept;
     void* Handle{};
     unsigned int Id{};
 #else
     static void* Run(void* context) noexcept;
     pthread_t Handle{};
-#ifdef __APPLE__
+#if PG_PLATFORM_APPLE
     // mach_thread_self 的独立 send right，跨越 pthread 用户代码和 TLS 清理而存活。
     std::atomic<std::uint32_t> CompletionPort;
     bool Joined{};

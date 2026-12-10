@@ -1,7 +1,9 @@
 #pragma once
 
+#include <PanguPlatform.h>
 #include <expected>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -16,7 +18,7 @@ struct Request
     std::string Mode;
     std::string Config;
     std::string Kind;
-    bool Mobile{};
+    std::optional<pg::Platform> TargetPlatform;
 };
 
 struct Layout

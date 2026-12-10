@@ -244,12 +244,14 @@ function(pangu_initialize_build_layout)
     endif()
     pangu_prepare_build_tool(tool)
     get_property(toolRoot GLOBAL PROPERTY PANGU_BUILD_TOOL_SOURCE)
+    file(REAL_PATH "${toolRoot}/../../Source/Runtime/Foundation/Public/PanguPlatform.h" platformHeader)
     set_property(
         DIRECTORY
         APPEND
         PROPERTY
             CMAKE_CONFIGURE_DEPENDS
                 "${toolRoot}/Private/BuildLayout.h"
+                "${platformHeader}"
                 "${toolRoot}/Private/BuildLayout.cpp"
                 "${toolRoot}/Private/Main.cpp"
                 "${toolRoot}/CMakeLists.txt"

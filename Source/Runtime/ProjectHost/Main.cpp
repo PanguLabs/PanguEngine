@@ -1,11 +1,12 @@
 #include "ProjectLaunch.h"
+#include <PanguPlatform.h>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <span>
 #include <string_view>
 
-#ifdef _WIN32
+#if PG_PLATFORM_WINDOWS
 // Windows 宽字符入口由 CRT 按固定名称查找。
 // NOLINTNEXTLINE(misc-use-internal-linkage, readability-identifier-naming)
 int wmain(int argc, wchar_t** argv)

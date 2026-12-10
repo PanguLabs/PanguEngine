@@ -3,6 +3,7 @@
 #include "LogTypes.h"
 #include "NativeLogIo.h"
 #include "Result.h"
+#include <PanguPlatform.h>
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -17,7 +18,7 @@
 #include <tuple>
 #include <unistd.h>
 #include <utility> // IWYU pragma: keep
-#ifdef __APPLE__
+#if PG_PLATFORM_APPLE
 #include <sys/attr.h>
 #include <sys/fcntl.h>
 #include <sys/unistd.h>
@@ -116,14 +117,14 @@ Result<DirectoryScan> ScanPartition(FilePartition& partition, std::string_view a
     std::array<char, 8192> buffer{};
     std::size_t entries{};
     std::optional<Error> failure;
-#ifdef __APPLE__
+#if PG_PLATFORM_APPLE
     struct attrlist attributes{};
     attributes.bitmapcount = ATTR_BIT_MAP_COUNT;
     attributes.commonattr = ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_NAME;
 #endif
     while (!failure)
     {
-#ifdef __APPLE__
+#if PG_PLATFORM_APPLE
         const auto count = getattrlistbulk(cursor, &attributes, buffer.data(), buffer.size(), 0);
 #else
         // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg) 原生文件 API 的固定参数接缝。
@@ -142,7 +143,7 @@ Result<DirectoryScan> ScanPartition(FilePartition& partition, std::string_view a
             break;
         }
         std::size_t offset{};
-#ifdef __APPLE__
+#if PG_PLATFORM_APPLE
         for (int entry = 0; entry < count; ++entry)
 #else
         while (std::cmp_less(offset, count))
@@ -153,7 +154,7 @@ Result<DirectoryScan> ScanPartition(FilePartition& partition, std::string_view a
                 failure = MakeLogError(LogError::kBudgetExceeded);
                 break;
             }
-#ifdef __APPLE__
+#if PG_PLATFORM_APPLE
             constexpr auto kReferenceOffset = sizeof(std::uint32_t) + sizeof(attribute_set_t);
             if (offset > buffer.size() || buffer.size() - offset < kReferenceOffset + sizeof(attrreference_t))
             {

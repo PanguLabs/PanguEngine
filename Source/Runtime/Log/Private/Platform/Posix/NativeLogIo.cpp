@@ -2,6 +2,7 @@
 #include "Error.h"
 #include "LogTypes.h"
 #include "Result.h"
+#include <PanguPlatform.h>
 #include <cerrno>
 #include <cstdint>
 #include <expected>
@@ -13,7 +14,7 @@
 #include <signal.h>
 #include <string_view>
 #include <unistd.h>
-#ifdef __APPLE__
+#if PG_PLATFORM_APPLE
 #include <sys/fcntl.h>
 #include <sys/signal.h>
 #endif
