@@ -17,6 +17,7 @@
 ## 项目及仓库
 
 - PanguEngine 是基于 **C++23** 的自研跨平台游戏引擎。
+- [OriginGame](Projects/OriginGame/) 是 PanguEngine 的原始 Project。开发引擎新功能后，可将其集成到 OriginGame，按[构建脚本说明](Scripts/README.md)构建项目，再在目标平台运行 OriginGame，查看新功能的实际效果。
 - 目标支持 **Windows、Linux、macOS、Android、iOS**，统一采用 **C++23 + Clang**；各平台的编译器和标准库选择以 [`wiki/foundation/toolchain.md`](wiki/foundation/toolchain.md) 为准，已验证程度以 [`wiki/foundation/platform.md`](wiki/foundation/platform.md) 为准。
 - **Windows 是主要开发环境**。Linux 使用 Ubuntu 真机，通过 `ssh moozen-ubuntu` 访问。macOS 通过 `ssh moozen-macos` 访问。两台主机的自动化 SSH 命令均可加 `-o BatchMode=yes`。
 - 项目本地源码位于 homelab 的 **`D:\Git\PanguEngine`**。
