@@ -164,28 +164,22 @@ foreach(index RANGE 0 ${last})
             endif()
         endif()
     endforeach()
-    if(
-        name
-            MATCHES
-            "^(PluginIntegration|BuildTools|TestInfrastructure)[.]"
-        AND NOT processors
-            EQUAL
-            PANGU_TEST_BUILD_JOBS
-    )
-        message(
-            FATAL_ERROR
-            "${name} PROCESSORS=${processors} differs from nested-build budget ${PANGU_TEST_BUILD_JOBS}"
-        )
-    endif()
-    if(
-        name
-            MATCHES
-            "^(PluginIntegration|BuildTools|TestInfrastructure)[.]"
-        AND NOT "CMAKE_BUILD_PARALLEL_LEVEL=${PANGU_TEST_BUILD_JOBS}"
-            IN_LIST
-            arguments
-    )
-        message(FATAL_ERROR "${name} does not propagate the nested-build environment budget")
+    if(name STREQUAL "TestInfrastructure.BenchmarkOutput")
+        foreach(label IN ITEMS run.fast run.precommit run.full type.regression requires.subprocess)
+            if(NOT label IN_LIST labels)
+                message(FATAL_ERROR "${name} is missing ${label}")
+            endif()
+        endforeach()
+        if(NOT processors EQUAL 1 OR "requires.nested-build" IN_LIST labels)
+            message(FATAL_ERROR "${name} requires one processor for script subprocesses")
+        endif()
+    elseif(name MATCHES "^(PluginIntegration|BuildTools|TestInfrastructure)[.]")
+        if(NOT processors EQUAL PANGU_TEST_BUILD_JOBS)
+            message(FATAL_ERROR "${name} PROCESSORS=${processors} differs from nested-build budget ${PANGU_TEST_BUILD_JOBS}")
+        endif()
+        if(NOT "CMAKE_BUILD_PARALLEL_LEVEL=${PANGU_TEST_BUILD_JOBS}" IN_LIST arguments)
+            message(FATAL_ERROR "${name} does not propagate the nested-build environment budget")
+        endif()
     endif()
     if(
         "requires.nested-build"
@@ -238,6 +232,7 @@ foreach(
         PluginIntegration.DiscoveryFileLinks
         PluginIntegration.DiscoveryDirectoryLinks
         TestInfrastructure.Registration
+        TestInfrastructure.BenchmarkOutput
         TestInfrastructure.DependencyIsolation
         TestInfrastructure.BuildToolsTestIntegration
         TestInfrastructure.BuildToolsFailurePropagation

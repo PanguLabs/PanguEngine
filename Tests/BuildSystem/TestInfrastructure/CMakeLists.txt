@@ -1,5 +1,15 @@
 cmake_minimum_required(VERSION 4.0)
 
+pangu_register_test(
+    NAME TestInfrastructure.BenchmarkOutput
+    COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/BenchmarkOutputTests.cmake"
+    BOUNDARY unit
+    AREA testing
+    TIER fast
+    TYPES regression
+    REQUIRES subprocess
+)
+
 foreach(
     name
     IN

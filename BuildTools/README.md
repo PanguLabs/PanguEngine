@@ -11,7 +11,7 @@ Meta 生产缓存为 `<HostBuildRoot>/BuildTools/PanguMetaTool`，测试缓存�
 工具由独立的宿主 Clang/C++23 CMake BuildRoot 构建，不继承 Android/iOS 目标 Toolchain 或 `PanguBuildOptions`；普通 Ninja 的编译和链接由 CMake 原生依赖管理。原 AbiProfile、Compiler Launcher、逐 TU 收据和 Pangu 自制构建内核已退役，参见 [ADR-0013](../wiki/decisions/0013-native-build-abi-boundary.md)、[ADR-0014](../wiki/decisions/0014-source-plugins-project-build.md)。
 
 三类工具测试源码集中在 `Tests/BuildTools/PanguBuildTool/`。根工程通过
-`cmake/PanguBuildToolsTesting.cmake` 的 `pangu_add_build_tools_tests()` 显式登记工具工程、
+`Tests/BuildTools/PanguBuildToolsTesting.cmake` 的 `pangu_add_build_tools_tests()` 显式登记工具工程、
 测试组、原生构建目标及 CTest 正则；共用机制不内置具体工具。根配置仅登记测试准备目标，
 `PanguBuildToolTestsFast/Precommit/Full` 在构建验收阶段配置独立宿主测试工程，并依次准备累计集合。
 它们由 `PanguTestsFast/Precommit/Full` 依赖，不属于普通 `ALL`。
@@ -38,8 +38,14 @@ GoogleTest XML 写入 `Tests/<完整用例名>/result.xml`。
 
 也可直接配置独立工具工程，显式设置宿主 Clang、原生 Toolchain、`BUILD_TESTING=ON`
 及专用 binary directory；仅此开关开启时才访问根测试源码和固定 GoogleTest 依赖。
-普通 bootstrap 继续使用 `<BuildRoot>/BuildTools/PanguBuildTool` 与 `BUILD_TESTING=OFF`，
-不会访问根 `Tests/`。测试专用 `<BuildRoot>/Tests/PanguBuildTool` 使用独立缓存和产物。
+正式配置通过宿主 Clang 以 Release、`BUILD_TESTING=OFF` 构建工具。Windows 默认使用
+`Build/Windows/BuildTools/PanguBuildTool/PanguBuildTool.exe`，Linux 和 macOS 分别使用
+`~/PanguEngineBuild/{Linux,macOS}/BuildTools/PanguBuildTool/PanguBuildTool`。
+同一 checkout 的 Game、Editor 和交叉编译配置复用该宿主缓存，配置与编译共用目录锁。
+若宿主默认缓存已由另一份源码占用，当前 checkout 在 `BuildTools/Checkouts/` 下使用独立缓存。
+每个消费图继续发布自己的 Ninja 启动器；已有图可在下一次配置时切换到共享工具。
+位于 `Tests/` 下的构建图及显式指定工具源码的夹具继续在图内构建。工具自测另用
+`<宿主平台根>/Tests/PanguBuildTool`，开启 `BUILD_TESTING`。
 测试程序保持工具自身无异常策略并保留 RTTI。CTest 为每例设置独立工作目录；直接批量运行
 `PanguPluginManifestTests` / `PanguPluginDiscoveryTests` 时，用 `cmake -E chdir <显式工作目录> <程序路径>`
 提供 BuildRoot 内已创建的工作目录。目录重解析逃逸在 Windows 使用真实 Junction，

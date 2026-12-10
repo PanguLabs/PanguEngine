@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 4.0)
 include("${CMAKE_CURRENT_LIST_DIR}/TestInfrastructureHelpers.cmake")
 
-if(NOT EXISTS "${PANGU_ENGINE_ROOT}/cmake/PanguBuildToolsTesting.cmake")
+if(NOT EXISTS "${PANGU_ENGINE_ROOT}/Tests/BuildTools/PanguBuildToolsTesting.cmake")
     message(FATAL_ERROR "BuildTools shared testing wiring is missing")
 endif()
 cmake_path(GET PANGU_TEST_ROOT PARENT_PATH testRoot)
@@ -68,7 +68,7 @@ file(
 cmake_minimum_required(VERSION 4.0)
 project(BuildToolsFixture LANGUAGES CXX)
 include(CTest)
-include("${PANGU_ENGINE_ROOT}/cmake/PanguBuildToolsTesting.cmake")
+include("${PANGU_ENGINE_ROOT}/Tests/BuildTools/PanguBuildToolsTesting.cmake")
 pangu_test_context(OWNER engine ENABLED ON)
 foreach(tool IN ITEMS FixtureAlpha FixtureBeta)
     set(source "${CMAKE_CURRENT_SOURCE_DIR}/${tool} 副本😀")

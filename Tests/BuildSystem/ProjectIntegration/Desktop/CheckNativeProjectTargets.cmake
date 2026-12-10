@@ -32,7 +32,7 @@ endforeach()
 _pangu_write_test_module("${projectRoot}" OFF)
 file(APPEND "${projectRoot}/Project.toml" "editor='OFF'\n")
 
-include("${projectIntegrationTests}/../NativeEngineFixture.cmake")
+include("${projectIntegrationTests}/NativeEngineFixture.cmake")
 include("${projectIntegrationTests}/CheckProjectConsumerGraph.cmake")
 include("${projectIntegrationTests}/IntegrationProjectFixture.cmake")
 _pangu_prepare_native_engine_fixture("${PANGU_ENGINE_SOURCE_DIR}" "${fixture}" nativeToolArgs Shaders)

@@ -5,7 +5,7 @@ if(NOT DEFINED desktopTestName)
 endif()
 include("${CMAKE_CURRENT_LIST_DIR}/DesktopTestSetup.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/CheckDeploymentFiles.cmake")
-include("${projectIntegrationTests}/../NativeEngineFixture.cmake")
+include("${projectIntegrationTests}/NativeEngineFixture.cmake")
 include("${projectIntegrationTests}/IntegrationProjectFixture.cmake")
 
 set(engine "${PANGU_TEST_ROOT}/FixtureEngine")

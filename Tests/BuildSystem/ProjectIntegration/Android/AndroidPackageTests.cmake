@@ -8,7 +8,7 @@ file(REAL_PATH "${CMAKE_CURRENT_LIST_DIR}/../../../.." PANGU_ENGINE_SOURCE_DIR)
 set(PANGU_TEST_ROOT "${PANGU_ENGINE_SOURCE_DIR}/Build/Android/Tests/ProjectIntegration/AndroidPackage")
 set(projectTestHelpers "${PANGU_ENGINE_SOURCE_DIR}/Tests/BuildSystem/Fixtures")
 include("${projectTestHelpers}/ProjectTestHelpers.cmake")
-include("${projectTestHelpers}/../NativeEngineFixture.cmake")
+include("${projectTestHelpers}/NativeEngineFixture.cmake")
 include("${projectTestHelpers}/IntegrationProjectFixture.cmake")
 
 _pangu_begin_test_run("${PANGU_TEST_ROOT}")

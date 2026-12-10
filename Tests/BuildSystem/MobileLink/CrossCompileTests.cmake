@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 4.0)
 set(projectFixtures "${PANGU_ENGINE_SOURCE_DIR}/Tests/BuildSystem/Fixtures")
 include("${projectFixtures}/ProjectTestHelpers.cmake")
-include("${projectFixtures}/../NativeEngineFixture.cmake")
+include("${projectFixtures}/NativeEngineFixture.cmake")
 _pangu_begin_test_run("${PANGU_TEST_ROOT}")
 if(NOT PANGU_TARGET_PRESET MATCHES "^(android-arm64|ios-arm64)$")
     message(FATAL_ERROR "CrossCompileTests requires PANGU_TARGET_PRESET=android-arm64 or ios-arm64")

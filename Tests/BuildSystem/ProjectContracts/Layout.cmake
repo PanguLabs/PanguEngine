@@ -637,7 +637,7 @@ endif()
 set(native "${PANGU_TEST_ROOT}/Engine/Game/Modular/Release/Native")
 # 独立的 Native 图不得声明真实 Projects 的输出所有权。
 set(nativeSource "${PANGU_TEST_ROOT}/NativeSource")
-include("${CMAKE_CURRENT_LIST_DIR}/../NativeEngineFixture.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/../Fixtures/NativeEngineFixture.cmake")
 _pangu_prepare_native_engine_fixture("${PANGU_ENGINE_SOURCE_DIR}" "${nativeSource}" nativeToolArgs)
 set(nativeConfigure
     "${CMAKE_COMMAND}"

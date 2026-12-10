@@ -53,7 +53,7 @@ add_subdirectory(BuildSystem/PluginIntegration)
 add_subdirectory(BuildSystem/TestInfrastructure)
 add_subdirectory(BuildSystem/PanguMeta)
 
-include("${PROJECT_SOURCE_DIR}/cmake/PanguBuildToolsTesting.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/BuildTools/PanguBuildToolsTesting.cmake")
 pangu_add_build_tools_tests(
     TOOL_NAME PanguBuildTool
     SOURCE_DIR "${PROJECT_SOURCE_DIR}/BuildTools/PanguBuildTool"

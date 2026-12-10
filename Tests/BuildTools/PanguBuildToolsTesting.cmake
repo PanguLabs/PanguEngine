@@ -1,5 +1,5 @@
 include_guard(GLOBAL)
-include("${CMAKE_CURRENT_LIST_DIR}/PanguTesting.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/PanguTesting.cmake")
 function(_pangu_finalize_build_tools_tests tool)
     string(HEX "${tool}" toolKey)
     string(TOUPPER "${toolKey}" toolKey)
@@ -26,7 +26,7 @@ function(_pangu_finalize_build_tools_tests tool)
     elseif(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
         list(
             APPEND toolchainArgs
-            "-DCMAKE_TOOLCHAIN_FILE:FILEPATH=${CMAKE_CURRENT_FUNCTION_LIST_DIR}/Platform/Linux/Toolchain.cmake"
+            "-DCMAKE_TOOLCHAIN_FILE:FILEPATH=${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../cmake/Platform/Linux/Toolchain.cmake"
         )
         if(DEFINED PANGU_LIBCXX_ROOT)
             list(APPEND toolchainArgs "-DPANGU_LIBCXX_ROOT:PATH=${PANGU_LIBCXX_ROOT}")
@@ -34,7 +34,7 @@ function(_pangu_finalize_build_tools_tests tool)
     elseif(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
         list(
             APPEND toolchainArgs
-            "-DCMAKE_TOOLCHAIN_FILE:FILEPATH=${CMAKE_CURRENT_FUNCTION_LIST_DIR}/Platform/macOS/Toolchain.cmake"
+            "-DCMAKE_TOOLCHAIN_FILE:FILEPATH=${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../cmake/Platform/macOS/Toolchain.cmake"
         )
     endif()
     add_custom_command(
@@ -64,7 +64,7 @@ function(_pangu_finalize_build_tools_tests tool)
 endfunction()
 
 function(pangu_add_build_tools_tests)
-    include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/PanguTestBuildJobs.cmake")
+    include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../cmake/PanguTestBuildJobs.cmake")
     cmake_parse_arguments(
         PARSE_ARGV 0
         arg
@@ -166,7 +166,7 @@ function(pangu_add_build_tools_tests)
             "-DPANGU_BUILD_TOOLS_TEST_RESULT_DIR=${PANGU_TEST_ARTIFACT_ROOT}/${testName}"
             "-DPANGU_BUILD_TOOLS_TEST_JOBS=${PANGU_TEST_BUILD_JOBS}"
             -P
-            "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/Testing/RunBuildToolsTests.cmake"
+            "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/RunBuildToolsTests.cmake"
         BOUNDARY "${arg_BOUNDARY}"
         AREA build
         TIER "${arg_TIER}"

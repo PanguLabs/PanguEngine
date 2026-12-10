@@ -93,6 +93,8 @@ Engine 与 Project 的正式配置根为平台根下的 `<Game|Editor>/<Modular|
 
 Engine 顶层只生产 Runtime、所选引擎插件和辅助库、宿主工具及适用的通用宿主。每个内置或外部 Project 有独立消费图，通过构建树导出取得真实目标、生成头、静态链接闭包和运行文件。Modular 项目共用宿主和动态库，Monolithic 项目生成各自的静态 Catalog 和可执行产物。项目侧管理业务代码、插件、资源、运行清单和部署目录。[项目构建图决策](../decisions/0021-engine-project-build-graphs.md)
 
+正式配置在宿主平台根的 `BuildTools/PanguBuildTool/` 中准备 Release 工具，多个消费图串行更新同一工具缓存。Ninja 启动器的发布目录和对应的 Ninja 路径记录归各消费图所有。使用替代工具源码的夹具和测试图保留独立缓存。[宿主工具目录](../../BuildTools/README.md)
+
 Windows Game Monolithic 将业务模块归档到 `Lib/<模块名>.lib`，再链接成 `Bin/<项目名>.exe`。链接器通过 `/NOIMPLIB` 跳过宿主导入库的生成，EXE 仍导出 DirectX Agility SDK 所需的符号。
 
 首次配置用项目的正式顶层，或用 `cmake/ProjectConsumer` 配合 `PANGU_PROJECT_MANIFEST` 指定绝对清单路径。项目 cache 保存所选 `PANGU_ENGINE_SOURCE_DIR`。普通 `cmake --build` 通过启动器复核外部项目的 `Engine.commit`，读取消费图的当前依赖，按 Engine → Project 的顺序协调配置、构建及部署。兼容环境下匹配的引擎产物沿用 Ninja 的实际增量判断。纯项目 clean 处理项目当前配置的产物。

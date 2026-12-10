@@ -64,7 +64,7 @@ set(x2 "${fixture}/Projects/X2Game")
 file(MAKE_DIRECTORY "${x2}/cmake/PanguProject")
 file(WRITE "${x2}/cmake/PanguProject/Project.cmake" "${selectionCheck}")
 
-include("${projectFixtures}/../NativeEngineFixture.cmake")
+include("${projectFixtures}/NativeEngineFixture.cmake")
 include("${projectFixtures}/CheckProjectConsumerGraph.cmake")
 _pangu_prepare_native_engine_fixture("${PANGU_ENGINE_SOURCE_DIR}" "${fixture}" selectionToolArgs Shaders)
 function(check kind mode expected result diagnostic)

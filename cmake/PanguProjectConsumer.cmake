@@ -17,7 +17,7 @@ function(pangu_initialize_project_launcher)
     set(engineBuild "${PANGU_ENGINE_BUILD_ROOT}")
     if(NOT engineBuild)
         # 首次选择引擎根时只写独立的宿主工具图，随后按 Engine、Project 顺序取得配置锁。
-        _pangu_prepare_launcher_tool(tool)
+        pangu_prepare_build_tool(tool)
         pangu_engine_platform_build_root("${PANGU_ENGINE_SOURCE_DIR}" platformRoot)
         set(PANGU_TARGET_KIND Editor CACHE STRING "Project host kind")
         include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/PanguLinkMode.cmake")

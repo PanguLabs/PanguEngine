@@ -4,7 +4,7 @@ set(desktopTestName GameEntry)
 include("${CMAKE_CURRENT_LIST_DIR}/DesktopTestSetup.cmake")
 
 set(fixture "${PANGU_TEST_ROOT}/FixtureEngine")
-include("${projectIntegrationTests}/../NativeEngineFixture.cmake")
+include("${projectIntegrationTests}/NativeEngineFixture.cmake")
 include("${projectIntegrationTests}/CheckProjectConsumerGraph.cmake")
 include("${projectIntegrationTests}/IntegrationProjectFixture.cmake")
 _pangu_prepare_native_engine_fixture("${PANGU_ENGINE_SOURCE_DIR}" "${fixture}" fixtureToolArgs Shaders)

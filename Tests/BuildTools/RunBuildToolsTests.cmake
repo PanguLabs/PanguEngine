@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 4.0)
-include("${CMAKE_CURRENT_LIST_DIR}/TestWorkDirectory.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/Testing/TestWorkDirectory.cmake")
 foreach(required IN ITEMS BINARY_DIR REGEX RESULT_DIR JOBS)
     if(NOT DEFINED PANGU_BUILD_TOOLS_TEST_${required} OR "${PANGU_BUILD_TOOLS_TEST_${required}}" STREQUAL "")
         message(FATAL_ERROR "PANGU_BUILD_TOOLS_TEST_${required} is required")

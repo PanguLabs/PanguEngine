@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 4.0)
+include("${PANGU_ENGINE_ROOT}/Benchmarks/CheckOutput.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/TestInfrastructureHelpers.cmake")
-include("${CMAKE_CURRENT_LIST_DIR}/../NativeEngineFixture.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/../Fixtures/NativeEngineFixture.cmake")
 set(engineFixture "${PANGU_TEST_ROOT}/Engine")
 _pangu_prepare_native_engine_fixture(
     "${PANGU_ENGINE_ROOT}"
@@ -102,26 +103,9 @@ _pangu_run_test_infrastructure_command(
         --benchmark_out_format=json
 )
 file(READ "${PANGU_TEST_ROOT}/benchmarks.json" json)
-foreach(
-    name
-    IN
-    ITEMS
-        ModuleIdentityParse
-        ModuleIdentityFormat
-        ScopeAccessBorrowRelease
-        CatalogCreate/1
-        CatalogCreate/8
-        CatalogCreate/32
-)
-    if(NOT json MATCHES "\"name\": \"${name}\"")
-        message(FATAL_ERROR "Missing benchmark ${name}")
-    endif()
-endforeach()
+pangu_check_benchmark_output(PanguModuleBenchmarks "${json}")
 if(
-    json
-        MATCHES
-        "\"error_occurred\": true"
-    OR NOT json
+    NOT json
         MATCHES
         "\"iterations\""
     OR NOT json
