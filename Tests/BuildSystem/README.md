@@ -14,7 +14,7 @@
 | `MobileLink/` | Android 和 iOS 的 Engine 与独立 Project 最终链接、目标架构和 Query 检查 |
 | `RuntimeDeployment/` | Linux 和 macOS 的运行库部署与搬移专项，包含 macOS Framework 资源和清理回归 |
 | `PanguMeta/` | Meta 注册、增量、失败恢复、BuildRoot 归属与 Project 切换 |
-| `LogConfig/` | 编译配置与 Assert 选项组合、第三方宏隔离及真实分配夹具验证 |
+| `DiagnosticsConfig/` | `DiagnosticsConfig.ConsumerMatrix` 验证 Engine 到 Project 的诊断配置传播、第三方宏隔离、Fatal 退出与 Log 零分配；`DiagnosticsConfig.InvalidLogLevel` 通过最小 CMake 工程验证非法日志级别的配置诊断 |
 | `EnvironmentTests.cmake` | 工具链环境变量缺失时的配置预检 |
 
 ## 桌面 Project 契约
@@ -248,7 +248,7 @@ Physics 自身测试目标为 `FixtureEnginePhysicsPluginTests`，对应 CTest �
 桌面根 CTest 图位于 `<平台构建根>/Tests/Engine`，用例工作目录及生成夹具位于 `<平台构建根>/Tests/<用例名>`。
 Project / Full 的 Git 锁校验保持原策略；正式验收记录固定源码版本、override 状态和实际执行范围。
 
-Project、ModuleLinkModes、LogConfig 和 TestInfrastructure 的共享命令辅助函数还会在本轮夹具根写入 `command-times.tsv`，按 `configure`、`build`、`discovery`、`test`、`run` 记录命令壁钟耗时（微秒）、退出结果及原命令，不改变捕获输出与失败判断。配置耗时可能包含宿主工具准备，构建耗时可能包含嵌套工具构建，不能将这些阶段当作纯 CMake 或纯编译 CPU 时间。比较时保持相同源码、平台、配置及夹具准备条件。
+Project、ModuleLinkModes、DiagnosticsConfig.ConsumerMatrix 和 TestInfrastructure 的共享命令辅助函数还会在本轮夹具根写入 `command-times.tsv`，按 `configure`、`build`、`discovery`、`test`、`run` 记录命令壁钟耗时（微秒）、退出结果及原命令，不改变捕获输出与失败判断。配置耗时可能包含宿主工具准备，构建耗时可能包含嵌套工具构建，不能将这些阶段当作纯 CMake 或纯编译 CPU 时间。比较时保持相同源码、平台、配置及夹具准备条件。
 
 已有嵌套夹具的 CMake Cache 若记录原源码目录，迁移后需重新生成该夹具缓存；只处理受影响的
 隔离测试构建目录，不复用旧源码路径的 Cache，也不清空整个宿主 BuildRoot。

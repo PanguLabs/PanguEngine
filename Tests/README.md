@@ -160,7 +160,7 @@ Android/iOS 两模式除正式根编译，还须显式运行 Tests/BuildSystem/M
 
 ## 基础诊断与 Log 验收
 
-Tests/Foundation 与 Tests/Log 保留后端零分配、报告/卸载、Fatal 精确退出与负对照、格式子集、队列/竞争、文件分区/轮转、Flush/Stop、Host 和真实物理卸载回归。受监督程序是正式测试依赖，不因计划完成而删除。LogAssertConfig 在隔离子图运行 Release/Debug × Assert ON/OFF；不修改第三方 NDEBUG。
+Tests/Foundation 与 Tests/Log 保留后端零分配、报告/卸载、Fatal 精确退出与负对照、格式子集、队列/竞争、文件分区/轮转、Flush/Stop、Host 和真实物理卸载回归。受监督程序是正式测试依赖，不因计划完成而删除。`DiagnosticsConfig.ConsumerMatrix` 在隔离子图运行 Release/Debug × Assert ON/OFF，并验证第三方 NDEBUG 保持工具链默认值。`DiagnosticsConfig.InvalidLogLevel` 独立验证非法日志级别的配置诊断。
 
 三桌面正式验收先构建对应 full 目标再运行非空 full CTest，Module 和 Project 各自按需运行专项。测试 Git 版本锁时，使用已提交的干净源码和 override OFF。Android/iOS 两模式除正式根构建，另显式运行 Tests/BuildSystem/MobileLink/CrossCompileTests.cmake；它检查真实 LogSystem/FailureReport/Check 消费、Android 有类型 caller、ARM64 与动态依赖，拒绝宿主 LLVM/STL。移动不运行交叉 GTest，也不代表设备文件/线程/Fatal 验收。精确版本、命令、失败/重跑、计数及静态检查范围见[正式验收](../docs/superpowers/plans/2026-11-12-foundation-diagnostics-validation.md)。
 

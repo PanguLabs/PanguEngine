@@ -24,16 +24,16 @@ foreach(name IN LISTS cacheNames)
     endif()
 endforeach()
 pangu_register_test(
-    NAME LogAssertConfig
+    NAME DiagnosticsConfig.ConsumerMatrix
     COMMAND
         "${CMAKE_COMMAND}"
         "-DPANGU_SOURCE_ROOT=${PROJECT_SOURCE_DIR}"
         "-DPANGU_PARENT_CONFIG=${argumentsFile}"
         "-DPANGU_PARENT_CONTEXT=${CMAKE_BINARY_DIR}/Generated/BuildContext/CurrentContext.h"
-        "-DPANGU_TEST_ROOT=${PANGU_TEST_ARTIFACT_ROOT}/LogAssertConfig"
+        "-DPANGU_TEST_ROOT=${PANGU_TEST_ARTIFACT_ROOT}/DiagnosticsConfig.ConsumerMatrix"
         "-DPANGU_TEST_BUILD_JOBS=${PANGU_TEST_BUILD_JOBS}"
         -P
-        "${CMAKE_CURRENT_SOURCE_DIR}/AssertConfigTests.cmake"
+        "${CMAKE_CURRENT_SOURCE_DIR}/ConsumerMatrix.cmake"
     BOUNDARY system
     AREA foundation
     TIER full
@@ -47,8 +47,27 @@ pangu_register_test(
 )
 
 set_tests_properties(
-    LogAssertConfig
+    DiagnosticsConfig.ConsumerMatrix
     PROPERTIES
         RESOURCE_LOCK
             PanguMetaHostBuild
+)
+
+pangu_register_test(
+    NAME DiagnosticsConfig.InvalidLogLevel
+    COMMAND
+        "${CMAKE_COMMAND}"
+        "-DPANGU_SOURCE_ROOT=${PROJECT_SOURCE_DIR}"
+        "-DPANGU_TEST_ROOT=${PANGU_TEST_ARTIFACT_ROOT}/DiagnosticsConfig.InvalidLogLevel"
+        -P
+        "${CMAKE_CURRENT_SOURCE_DIR}/InvalidLogLevel.cmake"
+    BOUNDARY integration
+    AREA foundation
+    TIER full
+    TYPES
+        contract
+    REQUIRES
+        subprocess
+        nested-build
+    PROCESSORS "${PANGU_TEST_BUILD_JOBS}"
 )

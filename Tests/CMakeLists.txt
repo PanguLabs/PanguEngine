@@ -144,4 +144,4 @@ foreach(
         TEST_REGEX "${expression}"
     )
 endforeach()
-add_subdirectory(BuildSystem/LogConfig)
+add_subdirectory(BuildSystem/DiagnosticsConfig)

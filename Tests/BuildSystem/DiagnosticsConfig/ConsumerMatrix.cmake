@@ -8,13 +8,13 @@ file(SHA256 "${PANGU_PARENT_CONTEXT}" parentContextBefore)
 if(CMAKE_HOST_WIN32)
     set(suffix .exe)
 endif()
-function(_pangu_run_assert_config_command)
+function(_pangu_run_assert_config_command stage)
     string(TIMESTAMP commandStarted "%s%f" UTC)
     execute_process(COMMAND ${ARGN} RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error TIMEOUT 120)
     _pangu_record_test_command_time("${commandStarted}" "${result}" ${ARGN})
-    file(APPEND "${PANGU_TEST_ROOT}/commands.log" "${ARGN}\nexit=${result}\n${output}\n${error}\n")
+    file(APPEND "${PANGU_TEST_ROOT}/commands.log" "[${cell} / ${stage}]\n${ARGN}\nexit=${result}\n${output}\n${error}\n")
     if(NOT result STREQUAL "0")
-        message(FATAL_ERROR "Command failed: ${ARGN}\n${result}\n${output}\n${error}")
+        message(FATAL_ERROR "[${cell} / ${stage}] exit=${result}\n${ARGN}\n${output}\n${error}")
     endif()
 endfunction()
 include("${PANGU_SOURCE_ROOT}/cmake/Testing/TestWorkDirectory.cmake")
@@ -35,6 +35,7 @@ foreach(config IN ITEMS Release Debug)
     set(root "${PANGU_TEST_ROOT}/${config}")
     set(producer "${root}/EngineArtifacts")
     foreach(asserts IN ITEMS ON OFF)
+        set(cell "${config} / Assert ${asserts}")
         set(work "${PANGU_TEST_ROOT}/${config}-${asserts}")
         if(asserts)
             set(expected 1)
@@ -42,11 +43,13 @@ foreach(config IN ITEMS Release Debug)
             set(expected 0)
         endif()
         _pangu_run_assert_config_command(
+            "Engine 配置"
             "${CMAKE_COMMAND}" -S "${engine}" -B "${producer}" -G Ninja ${parentArgs}
             ${toolArgs}
             "-DCMAKE_BUILD_TYPE=${config}" "-DPANGU_ENABLE_ASSERTS=${asserts}" -DPANGU_LOG_COMPILED_MIN_LEVEL=3
             -DPANGU_ENGINE_PRODUCER=ON -DPANGU_TARGET_KIND=Game -DPANGU_LINK_MODE=Monolithic -DBUILD_TESTING=OFF)
         _pangu_run_assert_config_command(
+            "Project 配置"
             "${CMAKE_COMMAND}"
             -S
             "${project}"
@@ -64,6 +67,7 @@ foreach(config IN ITEMS Release Debug)
             "-DEXPECT_ASSERTS=${expected}"
         )
         _pangu_run_assert_config_command(
+            "Consumer 编译"
             "${CMAKE_COMMAND}"
             --build
             "${root}"
@@ -72,7 +76,7 @@ foreach(config IN ITEMS Release Debug)
             --parallel
             "${PANGU_TEST_BUILD_JOBS}"
         )
-        _pangu_run_assert_config_command("${root}/Bin/AssertConfigConsumer${suffix}")
+        _pangu_run_assert_config_command("Consumer 运行" "${root}/Bin/AssertConfigConsumer${suffix}")
         set(iteratorArgs)
         if(CMAKE_HOST_WIN32)
             if(config STREQUAL "Debug")
@@ -83,6 +87,7 @@ foreach(config IN ITEMS Release Debug)
             list(APPEND iteratorArgs "-DEXPECT_ITERATOR_DEBUG_LEVEL=${iteratorLevel}")
         endif()
         _pangu_run_assert_config_command(
+            "Log 零分配"
             "${CMAKE_COMMAND}"
             "-DFIXTURE=${root}/Bin/PanguLogNoAllocationFixture${suffix}"
             ${iteratorArgs}
@@ -113,10 +118,11 @@ foreach(config IN ITEMS Release Debug)
                     MATCHES
                     "PG_ENABLE_ASSERTS|PG_LOG_COMPILED_MIN_LEVEL|[-/]UNDEBUG"
             )
-                message(FATAL_ERROR "Engine configuration leaked to third party: ${source}")
+                message(FATAL_ERROR "[${cell} / 第三方宏隔离] Engine 配置泄漏到 ${source}")
             endif()
         endforeach()
         _pangu_run_assert_config_command(
+            "Fatal 退出行为"
             "${CMAKE_COMMAND}"
             "-DPANGU_FATAL_FIXTURE=${root}/Bin/PanguFoundationFatalFixture${suffix}"
             "-DPANGU_ASSERTS=${asserts}"
@@ -127,23 +133,6 @@ foreach(config IN ITEMS Release Debug)
     endforeach()
 endforeach()
 
-foreach(level IN ITEMS -1 5 1.5 invalid)
-    execute_process(
-        COMMAND
-            "${CMAKE_COMMAND}" -S "${engine}" -B "${PANGU_TEST_ROOT}/InvalidLevel" -G Ninja
-            ${parentArgs} "-DPANGU_SOURCE_ROOT=${PANGU_SOURCE_ROOT}"
-            -DPANGU_ENGINE_PRODUCER=ON -DPANGU_TARGET_KIND=Game -DPANGU_LINK_MODE=Monolithic -DBUILD_TESTING=OFF
-            "-DPANGU_LOG_COMPILED_MIN_LEVEL=${level}" -DCMAKE_BUILD_TYPE=Release
-        RESULT_VARIABLE result
-        OUTPUT_VARIABLE output
-        ERROR_VARIABLE error
-        TIMEOUT 30
-    )
-    file(APPEND "${PANGU_TEST_ROOT}/commands.log" "Invalid level=${level}: exit=${result}\n${output}\n${error}\n")
-    if(result STREQUAL "0" OR NOT error MATCHES "PANGU_LOG_COMPILED_MIN_LEVEL must be an integer from 0 to 4")
-        message(FATAL_ERROR "Invalid level '${level}' was not rejected correctly: ${result}: ${error}")
-    endif()
-endforeach()
 file(SHA256 "${PANGU_PARENT_CONTEXT}" parentContextAfter)
 if(NOT parentContextBefore STREQUAL parentContextAfter)
     message(FATAL_ERROR "Isolated Assert config matrix modified parent CurrentContext")
