@@ -90,7 +90,7 @@ Linux 构建产物写入 Ubuntu 真机的本地 ext4，macOS/iOS 写入 Mac 的�
 | `fast` | Windows | Linux 或 macOS | 配置 `<平台>-tests` → `<平台>-fast` build preset → 同名 test preset | 高频快速检查 |
 | `precommit` | Windows | Linux 或 macOS | 配置 `<平台>-tests` → `<平台>-precommit` build preset → 同名 test preset | 提交前检查，累计包含 fast |
 | `full` | Windows | Linux 或 macOS | 配置 `<平台>-tests` → `<平台>-full` build preset → 同名 test preset | 当前平台/配置的完整回归，累计包含 precommit；耗时可能较长 |
-| `benchmarks` | Windows | Linux 或 macOS | 在 `Tests/Engine` 开启普通/Meta 基准，构建 `PanguModuleBenchmarks`、`PanguLogBenchmarks`、`PanguMetaAccessBenchmarks` | 准备性能测量程序；不自动采样 |
+| `benchmarks` | Windows | Linux 或 macOS | 在独立基准目录构建当前配置的全部适用程序 | 准备性能测量程序；不自动采样 |
 
 `fast/precommit/full` 在各桌面平台的 `<BuildRoot>/Tests/Engine/` 配置、准备对应集合，再运行匹配的 CTest Preset，空集合会报错。脚本切换配置、Kind 或链接模式时会自动以 `--fresh` 重新配置固定测试根。同一测试根一次运行一个完整测试会话。
 
@@ -276,25 +276,7 @@ cmake --build "$graph" --target RpgGameForGame
 
 ## 运行基准
 
-`benchmarks` 只准备三个程序。Module/Meta 基于 Google Benchmark；Log 有独立采样协议，不能把 Google Benchmark 参数传给它。
-
-Windows 示例将运行产物保存在 BuildRoot 内：
-
-```powershell
-.\Scripts\build.ps1 benchmarks
-Push-Location Build/Windows/Tests/Engine
-try {
-    # Module 仅冒烟；正式测量改用 --benchmark_repetitions=5，并另存 JSON
-    .\Bin\PanguModuleBenchmarks.exe --benchmark_dry_run --benchmark_out=module-smoke.json --benchmark_out_format=json
-    .\Bin\PanguLogBenchmarks.exe
-    .\Bin\PanguMetaAccessBenchmarks.exe --benchmark_min_time=0.1s --benchmark_repetitions=3
-}
-finally { Pop-Location }
-```
-
-Linux/macOS 先运行 `bash Scripts/build.sh benchmarks`，再进入 `$HOME/PanguEngineBuild/Linux/Tests/Engine` 或 `$HOME/PanguEngineBuild/macOS/Tests/Engine`，执行对应的 `./Bin/PanguModuleBenchmarks`、`./Bin/PanguLogBenchmarks`、`./Bin/PanguMetaAccessBenchmarks`，参数与上例相同。
-
-具体测量协议与结果解释见 [Module 基准](../Tests/Module/Benchmarks/README.md)、[Log 基准](../Tests/Log/README.md)、[Meta 基准](../Tests/Meta/Benchmarks/README.md)。dry run 只证明可运行，不是性能基线。
+`benchmarks` 在独立的 `Benchmarks/<链接模式>/<配置>` 构建树中准备该配置的全部基准。默认配置构建 Module、Log 和 Meta，Monolithic Release 还构建 ECS 的 On 和 Off 两个程序。在当前桌面宿主执行 `cmake -P Benchmarks/RunAcceptance.cmake` 可验收两种 Release 配置。单目标重建、手动采样和输出说明见[性能基准](../Benchmarks/README.md)。
 
 ## 恢复日常配置与定向测试
 

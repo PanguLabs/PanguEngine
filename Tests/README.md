@@ -129,7 +129,7 @@ ctest --preset windows-precommit -L '^area\.module$' -L '^boundary\.integration$
 ctest --preset windows-precommit -L '^area\.(module|foundation)$'
 ```
 
-Module 基准的三桌面配置、采样与恢复命令见 [Benchmark 说明](Module/Benchmarks/README.md)。
+Module 基准的三桌面构建入口与采样命令见 [Benchmark 说明](../Benchmarks/Module/README.md)。
 
 慢测试应评估隔离、重复准备、进程启动和运行条件，按需要调整执行频率。偶发失败应调查同步、资源竞争、时限及环境依赖，优先构造能够稳定识别问题的回归。
 
@@ -156,7 +156,7 @@ Module 基准的三桌面配置、采样与恢复命令见 [Benchmark 说明](Mo
 
 五个专项都在 Engine Full 之外显式运行，结果位于 `<平台 BuildRoot>/Tests/<专项名>/`。Matrix 和 Switch 的正式验收使用干净 checkout 及默认 Git 版本锁。[2026-11-06 双模式历史验收](../docs/superpowers/plans/2026-11-06-module-manager-link-modes-validation.md)
 
-Android/iOS 两模式除正式根编译，还须显式运行 Tests/BuildSystem/MobileLink/CrossCompileTests.cmake，检查真实 Runtime/业务 Query、动态依赖、目标架构和最小宿主最终链接；不运行交叉目标 GTest，不宣称设备 RTTI/动态卸载、打包或签名。两模式六场景 benchmark 单独显式开启/dry run，完成恢复 OFF，新增常驻根成本保留在原计时区间，不混旧基线。
+Android/iOS 两模式除正式根编译，还须显式运行 Tests/BuildSystem/MobileLink/CrossCompileTests.cmake，检查真实 Runtime/业务 Query、动态依赖、目标架构和最小宿主最终链接；不运行交叉目标 GTest，不宣称设备 RTTI/动态卸载、打包或签名。Module 的两模式六场景由独立基准目录执行 dry run，新增常驻根成本保留在原计时区间，不混旧基线。
 
 ## 基础诊断与 Log 验收
 

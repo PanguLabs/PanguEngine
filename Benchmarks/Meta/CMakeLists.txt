@@ -1,0 +1,12 @@
+cmake_minimum_required(VERSION 4.0)
+
+if(NOT TARGET PanguHostTestSupport)
+    add_subdirectory("${PROJECT_SOURCE_DIR}/Tests/EngineHost/Support" HostSupport)
+endif()
+if(NOT TARGET PanguMetaFixture)
+    add_subdirectory("${PROJECT_SOURCE_DIR}/Tests/Meta/Fixtures" Fixtures)
+endif()
+include("${PROJECT_SOURCE_DIR}/Tests/Meta/MetaFixtureHost.cmake")
+add_executable(PanguMetaAccessBenchmarks MetaAccessBenchmarks.cpp)
+_pangu_configure_meta_fixture_host(PanguMetaAccessBenchmarks)
+target_link_libraries(PanguMetaAccessBenchmarks PRIVATE ThirdParty::GoogleBenchmarkMain)

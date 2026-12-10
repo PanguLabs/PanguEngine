@@ -1,4 +1,4 @@
-#include "../Fixtures/ScopeAccessFixture.h"
+#include "ScopeAccessFixture.h"
 #include <ScopeAccess.h>
 #include <benchmark/registration.h>
 #include <benchmark/state.h>

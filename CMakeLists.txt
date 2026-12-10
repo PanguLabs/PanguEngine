@@ -41,6 +41,7 @@ include(cmake/PanguApplication.cmake)
 include(cmake/Platform/Common/Module.cmake)
 
 option(PANGU_BUILD_BENCHMARKS "Build native performance benchmarks" OFF)
+option(PANGU_BUILD_META_BENCHMARKS "Build generated metadata access benchmarks" OFF)
 set(flecsAssertBenchmarks OFF)
 if(
     PANGU_BUILD_BENCHMARKS
@@ -157,24 +158,8 @@ if(engineExport)
     cmake_language(DEFER CALL pangu_export_engine_targets)
 endif()
 
-if(PANGU_BUILD_BENCHMARKS AND NOT CMAKE_CROSSCOMPILING)
+if((PANGU_BUILD_BENCHMARKS OR PANGU_BUILD_META_BENCHMARKS) AND NOT CMAKE_CROSSCOMPILING)
     include(cmake/PanguTestDependencies.cmake)
     pangu_require_googlebenchmark()
-    pangu_add_owned_subdirectory(
-        SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Tests/Module/Benchmarks"
-        OWNER engine
-        RELATIVE_BINARY_DIR Tests/Module/Benchmarks
-    )
-    pangu_add_owned_subdirectory(
-        SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Tests/Log/Benchmarks"
-        OWNER engine
-        RELATIVE_BINARY_DIR Tests/Log/Benchmarks
-    )
-    if(flecsAssertBenchmarks)
-        pangu_add_owned_subdirectory(
-            SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Tests/ECS/Benchmarks"
-            OWNER engine
-            RELATIVE_BINARY_DIR Tests/ECS/Benchmarks
-        )
-    endif()
+    pangu_add_owned_subdirectory(SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Benchmarks" OWNER engine RELATIVE_BINARY_DIR Benchmarks)
 endif()

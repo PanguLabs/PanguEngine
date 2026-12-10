@@ -14,7 +14,7 @@
 
 Windows preset 在当前 12 逻辑处理器宿主的测量后采用内层 4、外层 CTest 预算 8；其他平台默认值不变。外层可同时调度两项占 4 处理器的测试，仍受资源锁约束。可用 `cmake --preset windows-tests -DPANGU_TEST_BUILD_JOBS=<正整数>` 调整内层，用 `ctest --preset windows-full --parallel <正整数>` 调整外层；后续 workflow 配置会重新应用 preset 值。两层预算应结合宿主资源选择，不按进程层数相乘放大并发。测量边界与结果见[本轮计划](../../docs/superpowers/plans/2026-11-15-nested-test-builds.md)。
 
-BuildTools 日常 bootstrap 与独立宿主测试各有构建目录和 cache，独立测试图位于 `Tests/<工具名>/`。根 full 调度独立工具测试，各工具组在自己的目录写入 `ctest.log` 和 JUnit `result.xml`。独立 CTest 可单独检查运行能力，执行结果分别计数。Benchmark 默认关闭，独立于正确性测试开关；dry run 仅验证可运行，不能替代性能测量。正式测量记录源码及依赖版本、工具链、配置、宿主负载、原始样本和离散程度，运行时避免其他本机构建和测试。
+BuildTools 日常 bootstrap 与独立宿主测试各有构建目录和 cache，独立测试图位于 `Tests/<工具名>/`。根 full 调度独立工具测试，各工具组在自己的目录写入 `ctest.log` 和 JUnit `result.xml`。独立 CTest 可单独检查运行能力，执行结果分别计数。桌面基准使用宿主 BuildRoot 下独立的 `Benchmarks/<模式>/<配置>/`。三桌面双模式专项见[性能基准](../../Benchmarks/README.md)。Benchmark 默认关闭，独立于正确性测试开关；dry run 仅验证可运行，不能替代性能测量。正式测量记录源码及依赖版本、工具链、配置、宿主负载、原始样本和离散程度，运行时避免其他本机构建和测试。
 
 Android/iOS 交叉编译只保留 Toolchain 编译探针，不发现或执行目标 GoogleTest；最终链接和独立 Project Game/Editor、SHARED 部署需显式执行专项检查。链接和宿主检查均不代表设备运行。三桌面、移动端和基准的当前验收范围以验证记录为准。
 
@@ -50,4 +50,4 @@ Matrix 和 Switch 由同一会话独占当前 Engine checkout 的两套 Game Rel
 
 双模式 ModuleManager 的历史覆盖和用例迁移见 [2026-11-06 验收记录](../../docs/superpowers/plans/2026-11-06-module-manager-link-modes-validation.md)。
 
-Android/iOS 两模式除正式根编译，还须显式运行 Tests/BuildSystem/MobileLink/CrossCompileTests.cmake，检查真实 Runtime/业务 Query、动态依赖、目标架构和最小宿主最终链接；不运行交叉目标 GTest，不宣称设备 RTTI/动态卸载、打包或签名。两模式六场景 benchmark 单独显式开启/dry run，完成恢复 OFF，新增常驻根成本保留在原计时区间，不混旧基线。
+Android/iOS 两模式除正式根编译，还须显式运行 Tests/BuildSystem/MobileLink/CrossCompileTests.cmake，检查真实 Runtime/业务 Query、动态依赖、目标架构和最小宿主最终链接；不运行交叉目标 GTest，不宣称设备 RTTI/动态卸载、打包或签名。Module 两模式六场景由独立基准构建树显式执行 dry run，新增常驻根成本保留在原计时区间，不混旧基线。

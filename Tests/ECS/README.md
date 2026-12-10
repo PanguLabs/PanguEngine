@@ -27,11 +27,9 @@ cmake -Dcase=EcsWorld -DPANGU_LINK_MODE=Monolithic -P Tests/BuildSystem/ProjectC
 Windows 示例使用根 Monolithic Release 配置。两份程序使用同一源码并各静态链接一份 flecs。On 使用生产目标，Off 仅去掉 `FLECS_KEEP_ASSERT`。每个样本建立 10,000 个已登记组件实体，预热 128 帧，计时 8,192 帧。每帧进行一次 `progress(0.016)`、一个更新组件的 System 和一次遍历实体的 typed query。
 
 ```powershell
-cmake --fresh --preset windows-tests -DCMAKE_BUILD_TYPE=Release -DPANGU_TARGET_KIND=Game -DPANGU_LINK_MODE=Monolithic -DPANGU_BUILD_BENCHMARKS=ON
-cmake --build Build/Windows/Tests/Engine --target PanguFlecsAssertBenchOn PanguFlecsAssertBenchOff
-./Build/Windows/Tests/Engine/Bin/PanguFlecsAssertBenchOn.exe --benchmark_repetitions=5 --benchmark_report_aggregates_only=true
-./Build/Windows/Tests/Engine/Bin/PanguFlecsAssertBenchOff.exe --benchmark_repetitions=5 --benchmark_report_aggregates_only=true
-cmake --fresh --preset windows-tests
+powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/build.ps1 benchmarks -LinkMode Monolithic
+./Build/Windows/Benchmarks/Monolithic/Release/Bin/PanguFlecsAssertBenchOn.exe --benchmark_repetitions=5 --benchmark_report_aggregates_only=true
+./Build/Windows/Benchmarks/Monolithic/Release/Bin/PanguFlecsAssertBenchOff.exe --benchmark_repetitions=5 --benchmark_report_aggregates_only=true
 ```
 
 断言策略与实测数据分别见 [ECS 规格](../../docs/superpowers/specs/2026-11-17-ecs-world-design.md#7-执行线程和错误边界)及[最终验收](../../docs/superpowers/plans/2026-11-18-ecs-world.md#ecs-交付验收)。

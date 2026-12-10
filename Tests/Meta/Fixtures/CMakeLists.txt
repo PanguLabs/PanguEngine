@@ -1,35 +1,37 @@
 cmake_minimum_required(VERSION 4.0)
 
 pangu_module_library_type(moduleType)
-add_library(
-    PanguManualMetaFixture
-    ${moduleType}
-    ManualModule.cpp
-)
-pangu_configure_module(PanguManualMetaFixture EXPORT_MACRO PG_MANUAL_META_API)
-target_link_libraries(PanguManualMetaFixture PUBLIC PanguModule)
-target_include_directories(
-    PanguManualMetaFixture
-    PUBLIC
-        "${CMAKE_CURRENT_SOURCE_DIR}"
-        "${CMAKE_CURRENT_BINARY_DIR}"
-)
-pangu_export_module_query(
-    TARGET PanguManualMetaFixture
-    ID pg::test::kManualModuleId
-    ID_HEADER ManualModule.h
-    QUERY pg::test::QueryManualModule
-    HEADER ManualModule.h
-)
-file(
-    GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/ManualModulePath.h"
-    CONTENT
-        "#pragma once
-namespace pg::test {
-inline constexpr auto kManualModulePath = R\"($<TARGET_FILE:PanguManualMetaFixture>)\";
-}
-"
-)
+if(BUILD_TESTING AND PANGU_BUILD_ENGINE_TESTS)
+    add_library(
+        PanguManualMetaFixture
+        ${moduleType}
+        ManualModule.cpp
+    )
+    pangu_configure_module(PanguManualMetaFixture EXPORT_MACRO PG_MANUAL_META_API)
+    target_link_libraries(PanguManualMetaFixture PUBLIC PanguModule)
+    target_include_directories(
+        PanguManualMetaFixture
+        PUBLIC
+            "${CMAKE_CURRENT_SOURCE_DIR}"
+            "${CMAKE_CURRENT_BINARY_DIR}"
+    )
+    pangu_export_module_query(
+        TARGET PanguManualMetaFixture
+        ID pg::test::kManualModuleId
+        ID_HEADER ManualModule.h
+        QUERY pg::test::QueryManualModule
+        HEADER ManualModule.h
+    )
+    file(
+        GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/ManualModulePath.h"
+        CONTENT
+            "#pragma once
+    namespace pg::test {
+    inline constexpr auto kManualModulePath = R\"($<TARGET_FILE:PanguManualMetaFixture>)\";
+    }
+    "
+    )
+endif()
 
 foreach(target IN ITEMS PanguMetaFixture PanguMetaServiceFixture)
     if(target STREQUAL "PanguMetaFixture")

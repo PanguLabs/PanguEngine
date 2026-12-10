@@ -7,9 +7,48 @@ _pangu_prepare_native_engine_fixture(
     "${engineFixture}"
     nativeToolArgs
     Tests
+    Benchmarks
     Shaders
     Templates
 )
+function(_pangu_check_benchmark_targets binary general meta)
+    _pangu_run_test_infrastructure_command(EXPECT pass COMMAND "${CMAKE_COMMAND}" --build "${binary}" --target help)
+    load_cache("${binary}" READ_WITH_PREFIX fixture_ PANGU_LINK_MODE CMAKE_BUILD_TYPE)
+    set(expected)
+    if(general OR meta)
+        list(APPEND expected PanguBenchmarks)
+    endif()
+    if(general)
+        list(APPEND expected PanguModuleBenchmarks PanguLogBenchmarks)
+        if(fixture_PANGU_LINK_MODE STREQUAL "Monolithic" AND fixture_CMAKE_BUILD_TYPE STREQUAL "Release")
+            list(APPEND expected PanguFlecsAssertBenchOn PanguFlecsAssertBenchOff)
+        endif()
+    endif()
+    if(meta)
+        list(APPEND expected PanguMetaAccessBenchmarks)
+    endif()
+    foreach(target IN ITEMS PanguBenchmarks PanguModuleBenchmarks PanguLogBenchmarks PanguMetaAccessBenchmarks
+            PanguFlecsAssertBenchOn PanguFlecsAssertBenchOff)
+        if((target IN_LIST expected AND NOT testingOutput MATCHES "${target}") OR
+           (NOT target IN_LIST expected AND testingOutput MATCHES "${target}"))
+            message(FATAL_ERROR "${binary}: unexpected target selection for ${target}, expected [${expected}]")
+        endif()
+    endforeach()
+    set(testingOutput "${testingOutput}" PARENT_SCOPE)
+endfunction()
+_pangu_configure_test_infrastructure_fixture(
+    NAME meta-only SOURCE "${engineFixture}" EXPECT pass
+    ARGS ${nativeToolArgs} -DBUILD_TESTING=OFF -DPANGU_BUILD_ENGINE_TESTS=OFF -DPANGU_BUILD_META_BENCHMARKS=ON
+)
+_pangu_check_benchmark_targets("${testingBinary}" OFF ON)
+if(NOT testingOutput MATCHES "PanguMetaAccessBenchmarks" OR testingOutput MATCHES "Pangu(Module|Log)Benchmarks|PanguManualMetaFixture|(^|[/ ])g(test|mock)([_ :/]|$)")
+    message(FATAL_ERROR "Incorrect meta-only target selection")
+endif()
+_pangu_list_fixture_tests(BINARY "${testingBinary}" OUTPUT metaTests)
+string(JSON metaCount LENGTH "${metaTests}" tests)
+if(NOT metaCount EQUAL 0)
+    message(FATAL_ERROR "Meta-only graph registered correctness tests")
+endif()
 _pangu_configure_test_infrastructure_fixture(
     NAME benchmark-graph
     SOURCE "${engineFixture}"
@@ -21,15 +60,7 @@ _pangu_configure_test_infrastructure_fixture(
         -DPANGU_BUILD_BENCHMARKS=ON
 )
 set(binary "${testingBinary}")
-_pangu_run_test_infrastructure_command(
-    EXPECT pass
-    COMMAND
-        "${CMAKE_COMMAND}"
-        --build
-        "${binary}"
-        --target
-        help
-)
+_pangu_check_benchmark_targets("${binary}" ON OFF)
 if(
     NOT testingOutput
         MATCHES
@@ -148,11 +179,25 @@ _pangu_configure_test_infrastructure_fixture(
         -DBUILD_TESTING=ON
         -DPANGU_BUILD_ENGINE_TESTS=ON
         -DPANGU_BUILD_BENCHMARKS=ON
+        -DPANGU_BUILD_META_BENCHMARKS=ON
 )
+_pangu_check_benchmark_targets("${testingBinary}" ON ON)
 _pangu_list_fixture_tests(BINARY "${testingBinary}" OUTPUT combinedTests)
-string(JSON combinedCount LENGTH "${combinedTests}" tests)
-if(NOT combinedCount EQUAL correctnessCount)
-    message(FATAL_ERROR "Enabling benchmarks changed correctness test count")
+function(_pangu_fixture_test_names json output)
+    string(JSON count LENGTH "${json}" tests)
+    set(names)
+    foreach(index RANGE 1 ${count})
+        math(EXPR offset "${index} - 1")
+        string(JSON name GET "${json}" tests ${offset} name)
+        list(APPEND names "${name}")
+    endforeach()
+    list(SORT names)
+    set(${output} "${names}" PARENT_SCOPE)
+endfunction()
+_pangu_fixture_test_names("${combinedTests}" combinedNames)
+_pangu_fixture_test_names("${correctnessTests}" correctnessNames)
+if(NOT combinedNames STREQUAL correctnessNames)
+    message(FATAL_ERROR "Enabling benchmarks changed correctness registrations")
 endif()
 _pangu_configure_test_infrastructure_fixture(
     NAME benchmark-graph
@@ -162,6 +207,7 @@ _pangu_configure_test_infrastructure_fixture(
         ${nativeToolArgs}
         -DBUILD_TESTING=OFF
         -DPANGU_BUILD_ENGINE_TESTS=OFF
+        -DPANGU_BUILD_META_BENCHMARKS=OFF
         -DPANGU_BUILD_BENCHMARKS=ON
 )
 _pangu_run_test_infrastructure_command(
@@ -216,6 +262,7 @@ _pangu_configure_test_infrastructure_fixture(
         -DPANGU_BUILD_ENGINE_TESTS=OFF
         -DPANGU_BUILD_BENCHMARKS=OFF
 )
+_pangu_check_benchmark_targets("${testingBinary}" OFF OFF)
 _pangu_list_fixture_tests(BINARY "${testingBinary}" OUTPUT tests)
 string(JSON count LENGTH "${tests}" tests)
 if(NOT count EQUAL 0)

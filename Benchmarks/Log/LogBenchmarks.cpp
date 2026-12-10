@@ -1,4 +1,4 @@
-#include "../ConsumerPause.h"
+#include "ConsumerPause.h"
 #include <Check.h>
 #include <FailureContext.h>
 #include <FailureReport.h>

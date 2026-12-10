@@ -4,7 +4,7 @@
 
 独立 `PanguModuleBenchmarks` 覆盖身份解析与格式化、Scope 借用及 Catalog 创建；其测量边界和启用方式见[测试分类与运行契约](../../wiki/foundation/testing.md)，不作为正确性 CTest。
 
-具体配置、三桌面采样与恢复命令见 [Benchmark 说明](Benchmarks/README.md)。
+三桌面构建入口、采样命令与比较边界见 [Benchmark 说明](../../Benchmarks/Module/README.md)。
 
 | CTest | 验证对象与失败判据 |
 | --- | --- |

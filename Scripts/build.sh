@@ -17,7 +17,7 @@ runtime       Linux/macOS/iOS   关闭测试、基准，仅构建正式引擎目
 fast          Linux/macOS       配置、准备并运行快速测试集合
 precommit     Linux/macOS       配置、准备并运行提交前测试集合
 full          Linux/macOS       配置、准备并运行完整测试集合
-benchmarks    Linux/macOS       构建 Module / Log / Meta 基准，不自动采样
+benchmarks    Linux/macOS       构建当前配置的全部基准，不自动采样
 
 选项
   --platform linux|macos|ios           默认当前桌面宿主；iOS 为 ARM64/iOS18.0
@@ -34,7 +34,7 @@ benchmarks    Linux/macOS       构建 Module / Log / Meta 基准，不自动采
 macOS/iOS 使用 MacPorts LLVM；iOS 还需要独立 iPhoneOS SDK，见 PANGU_IOS_SDK_PATH。
 Linux 源码：/home/moozen/WindowsGit/PanguEngine；macOS/iOS：/Users/moozen/WindowsGit/PanguEngine。
 产品目录：$HOME/PanguEngineBuild/{Linux,macOS,iOS}/<用途>/<链接模式>/<配置>，按宿主本地文件系统隔离。
-桌面测试和基准使用各平台的 Tests/Engine，并开启测试配置。
+桌面测试使用 Tests/Engine。基准使用 Benchmarks/<链接模式>/<配置>，关闭测试。
 同一构建目录一次运行一个任务。每个操作显式复位基准开关。
 独立测试专项的 cmake -P 命令见 Tests/BuildSystem/README.md。
 
@@ -170,7 +170,6 @@ test_graph=$test_action
 benchmarks=OFF
 if [ "$action" = benchmarks ]; then
     benchmarks=ON
-    test_graph=1
 fi
 testing=OFF
 if [ "$test_graph" -eq 1 ]; then testing=ON; fi
@@ -181,6 +180,9 @@ if [ "$test_graph" -eq 1 ]; then
     configure_preset=$preset-tests
     graph="$build_root/Tests/Engine"
     launcher_args+=(-DtestGraph=ON)
+elif [ "$action" = benchmarks ]; then
+    graph="$build_root/Benchmarks/$link_mode/$config"
+    launcher_args+=(-DbenchmarkGraph=ON "-Djobs=$jobs")
 fi
 configure_args=(--preset "$configure_preset" "-DCMAKE_BUILD_TYPE=$config" "-DPANGU_LINK_MODE=$link_mode"
     "-DBUILD_TESTING=$testing" "-DPANGU_BUILD_ENGINE_TESTS=$testing"
@@ -197,7 +199,7 @@ configure_args=("${launcher_args[@]}"
 printf '源码：%s\n构建：%s；%s / %s / %s；操作 %s\n' "$source_root" "$graph" "$config" "$kind" "$link_mode" "$action"
 cd -- "$source_root"
 run cmake "${configure_args[@]}"
-if [ "$action" != configure ]; then
+if [ "$action" != configure ] && [ "$action" != benchmarks ]; then
     build_preset=$preset
     [ "$test_action" -eq 0 ] || build_preset=$preset-$action
     build_args=(--build --preset "$build_preset")
@@ -206,8 +208,7 @@ if [ "$action" != configure ]; then
     fi
     [ -z "$jobs" ] || build_args+=(--parallel "$jobs")
     if [ -n "$target" ]; then build_args+=(--target "$target")
-    elif [ "$action" = benchmarks ]; then
-        build_args+=(--target PanguModuleBenchmarks PanguLogBenchmarks PanguMetaAccessBenchmarks)
+
     fi
     run cmake "${build_args[@]}"
 fi

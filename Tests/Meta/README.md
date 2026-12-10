@@ -16,4 +16,4 @@ Linux/macOS 使用对应的 configure 和 CTest preset，构建对应平台根�
 
 Mobile 以真实目标 static_assert 核对 sizeof、AArch64、Android API / iOS deployment 参与求值的 Key 和 ReadOnly，检查目标对象及最终链接产物的架构、iOS 平台命令、动态依赖和最终 no-op。它不运行交叉 GTest，不声明设备运行、签名、安装或打包通过。结果与限制见[正式验收](../../docs/superpowers/plans/2026-11-09-pangumeta-tool-validation.md)。
 
-访问性能与描述冷查询基线见 [Benchmarks](Benchmarks/README.md)，默认关闭。根调度与独立工具内层测试证据分开记录，不累加重复计数。
+访问性能与描述冷查询基线见 [Benchmarks](../../Benchmarks/Meta/README.md)，默认关闭。根调度与独立工具内层测试证据分开记录，不累加重复计数。

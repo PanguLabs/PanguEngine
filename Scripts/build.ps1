@@ -23,7 +23,7 @@ runtime       Windows/Android   关闭测试、基准，仅构建正式引擎目
 fast          Windows           配置、准备并运行快速测试集合
 precommit     Windows           配置、准备并运行提交前测试集合
 full          Windows           配置、准备并运行完整测试集合
-benchmarks    Windows           构建 Module / Log / Meta 基准，不自动采样
+benchmarks    Windows           构建当前配置的全部基准，不自动采样
 
 选项
   -Platform windows|android           默认 windows；Android 为 ARM64/API29
@@ -39,7 +39,7 @@ benchmarks    Windows           构建 Module / Log / Meta 基准，不自动采
 前置条件：CMake 4.0+、Ninja；Windows 设置 LLVM_ROOT（Clang 23），并提供 MSVC STL/SDK。
 Android 设置 ANDROID_HOME 与 ANDROID_NDK_HOME，使用官方 NDK Clang。
 产品目录：Build/{Windows,Android}/<用途>/<链接模式>/<配置>，各配置根内保存 Bin、Lib 和生成物。
-桌面测试和基准使用 Build/Windows/Tests/Engine，并开启测试配置。
+桌面测试使用 Tests/Engine。基准使用 Benchmarks/<链接模式>/<配置>，关闭测试。
 同一构建目录一次运行一个任务。每个操作显式复位基准开关。
 独立测试专项的 cmake -P 命令见 Tests/BuildSystem/README.md。
 
@@ -141,8 +141,8 @@ if ($targetKind -eq 'Editor') {
 $preset = if ($mobile) { 'android-arm64' } else { 'windows' }
 $sourceRoot = Split-Path -Parent $PSScriptRoot
 $buildRoot = Join-Path $sourceRoot $(if ($mobile) { 'Build/Android' } else { 'Build/Windows' })
-$testGraph = $testAction -or $action -eq 'benchmarks'
-$graph = Join-Path $buildRoot $(if ($testGraph) { 'Tests/Engine' } else { "$targetKind/$linkMode/$config" })
+$testGraph = $testAction
+$graph = Join-Path $buildRoot $(if ($testGraph) { 'Tests/Engine' } elseif ($action -eq 'benchmarks') { "Benchmarks/$linkMode/$config" } else { "$targetKind/$linkMode/$config" })
 $explicitProductGraph = $mobile -or $config -ne 'Release' -or $targetKind -eq 'Game'
 
 function Invoke-BuildCommand([string] $Tool, [string[]] $CommandArguments) {
@@ -160,7 +160,7 @@ function Invoke-BuildCommand([string] $Tool, [string[]] $CommandArguments) {
 $graphMutex = $null
 $ownsGraphMutex = $false
 try {
-    if (!$mobile -and !$dryRun) {
+    if (!$mobile -and !$dryRun -and $action -ne 'benchmarks') {
         $graphRoot = [IO.Path]::GetFullPath($graph).ToUpperInvariant()
         $sha = [Security.Cryptography.SHA256]::Create()
         try { $key = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($graphRoot))) }
@@ -195,6 +195,7 @@ try {
     if ($fresh) { $configureArguments += '--fresh' }
     $launcherArguments = @("-DplatformRoot=$buildRoot", "-Dkind=$targetKind", "-Dmode=$linkMode", "-Dconfig=$config")
     if ($testGraph) { $launcherArguments += '-DtestGraph=ON' }
+    elseif ($action -eq 'benchmarks') { $launcherArguments += @('-DbenchmarkGraph=ON', "-Djobs=$jobs") }
     $configureArguments = $launcherArguments + @('-P', (Join-Path $sourceRoot 'cmake/ConfigureEngineRoot.cmake'), '--') +
         $configureArguments + @("-DPANGU_TARGET_KIND=$targetKind", '-B', $graph)
 
@@ -203,7 +204,7 @@ try {
     Push-Location -LiteralPath $sourceRoot
     try {
         Invoke-BuildCommand cmake $configureArguments
-        if ($action -ne 'configure') {
+        if ($action -notin 'configure', 'benchmarks') {
             $buildPreset = if ($testAction) { "$preset-$action" } else { $preset }
             $buildArguments = @('--build', '--preset', $buildPreset)
             if (!$testAction -and ($testGraph -or $explicitProductGraph)) {
@@ -211,9 +212,6 @@ try {
             }
             if ($jobs) { $buildArguments += @('--parallel', $jobs) }
             if ($target) { $buildArguments += @('--target', $target) }
-            elseif ($action -eq 'benchmarks') {
-                $buildArguments += @('--target', 'PanguModuleBenchmarks', 'PanguLogBenchmarks', 'PanguMetaAccessBenchmarks')
-            }
             Invoke-BuildCommand cmake $buildArguments
         }
         if ($testAction) {

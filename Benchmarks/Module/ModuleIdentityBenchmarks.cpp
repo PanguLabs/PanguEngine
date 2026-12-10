@@ -1,6 +1,8 @@
 #include <ModuleIdentity.h>
 #include <ModuleIdentityParse.h>
-#include <benchmark/benchmark.h>
+#include <benchmark/registration.h>
+#include <benchmark/state.h>
+#include <benchmark/utils.h>
 #include <string_view>
 
 namespace
