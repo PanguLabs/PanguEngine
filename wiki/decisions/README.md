@@ -31,6 +31,8 @@
 | [0020](0020-project-graphs.md) | 按项目来源选择构建图 | Superseded by ADR-0021（原决策替代 ADR-0017 的单当前项目约束） | [Build System](../foundation/build-system.md)、[Reflection / Meta](../core/reflection-meta.md) |
 | [0021](0021-engine-project-build-graphs.md) | 引擎生产图与独立项目消费图 | Accepted（替代 ADR-0020 的图组织与入口） | [Build System](../foundation/build-system.md)、[Reflection / Meta](../core/reflection-meta.md) |
 | [0022](0022-retire-engine-source-embedding.md) | 退役完整 Engine 源码嵌入 | Accepted（替代 ADR-0014 和 ADR-0021 的嵌入条款） | [Build System](../foundation/build-system.md) |
+| [0023](0023-visibility-buffer-2.md) | 正式场景渲染管线采用 Visibility Buffer 2.0 | Accepted | [渲染接入规范](../runtime/rendering.md) |
+| [0024](0024-retained-render-scene.md) | Renderer 跨帧维护场景实例并按视图渲染 | Accepted | [渲染接入规范](../runtime/rendering.md) |
 
 ## 推荐格式
 

@@ -4,6 +4,104 @@
 
 接入前先查阅固定版本的 The Forge Samples，核对相关功能的接口用法、资源生命周期和平台处理。接入沿用 The Forge 已有机制，PanguEngine 只添加必要的适配。[The Forge Samples](../../Source/ThirdParty/TheForge/Repo/Examples_3)
 
+## The Forge 的定位与复用边界
+
+> 状态：Partially Frozen。正式场景管线采用 The Forge v1.63 的 Triangle Visibility Buffer 2.0（TVB 2.0）。Renderer 跨帧维护 RenderScene，按实例变化同步，按视图渲染。场景在表面重建、受控设备重开和 Device Lost 时的处理方式已确定。具体接口仍为 Draft，引擎接入与平台验收待完成。[管线选型](../decisions/0023-visibility-buffer-2.md) · [场景同步与设备生命周期决策](../decisions/0024-retained-render-scene.md)
+
+The Forge 是跨平台渲染框架，而不只是 RHI，也不是可直接接管 PanguEngine 游戏场景的完整 Renderer。固定版本的 [README](../../Source/ThirdParty/TheForge/Repo/README.md) 将 Scene 与 Resource Streaming 列为未提供的层，并说明框架提供 Resource Loader、Animation、Graphics 和高级渲染效果等构建块。引入 The Forge 应同时降低图形后端和高层渲染技术的开发成本，而不是仅利用其跨平台 Graphics API 后重新从零编写渲染器。
+
+| 能力 | PanguEngine 的处理方式 |
+| --- | --- |
+| D3D12 / Vulkan / Metal、Buffer / Texture、Queue / Command、SwapChain、Pipeline State、Descriptor、GPU 内存分配与同步 | 直接复用 Forge Graphics；Pangu 负责所有权、参数转接及必要的生命周期协调，不再自研完整 RHI 或逐个接口重复封装。 |
+| 异步 GPU 资源加载（纹理、缓冲、几何）、FSL Shader 工具链 | 复用 Forge 已有机制，并与 Project、构建系统和资产生命周期衔接。资源上传不等于游戏资产管理与流式加载。 |
+| 动画、粒子、PBR、光照、阴影等 | 优先评估 Forge 公共组件及样例中的成熟实现，按需求复用或适配，不将样例效果误认为通用生产级接口或五平台已验收功能。 |
+| World / ECS、RenderScene、Camera / RenderView、Mesh / Material 实例及资产管理、RenderPipeline、可见性组织、Editor 预览 | Pangu 负责面向游戏世界的语义与系统集成；底层算法和执行机制优先复用 Forge，避免重复实现。 |
+
+建议的逻辑分层如下（名称仅表达职责，不代表已实现类型、独立 Module 或 Service）：
+
+```text
+Game / Editor / World (flecs ECS)
+    ↓ 实例增删与更新、视图和资源需求
+PanguEngine Renderer
+    RenderScene / RenderView / RenderResource / Material / RenderPipeline
+    ↓ 场景组织、渲染调度与必要适配
+The Forge
+    Graphics / Resource Loader / FSL / 可复用 Renderer 组件
+    ↓
+D3D12 / Vulkan / Metal → GPU
+```
+
+粗略对标 UE5 与 O3DE：Forge Graphics 对应 UE5 RHI 和 Atom RHI；Forge 的高级组件还覆盖 UE5 Renderer / RenderCore / RDG 与 Atom RPI / Feature Processor / Pass System 的部分技术，但不提供这些系统的完整等价物。Pangu 应补足游戏场景与渲染管线的组织能力，而非照搬这些引擎的全部模块结构。Application 仍负责平台入口、窗口、事件与 EngineHost 生命周期，Renderer 沿用既有宿主和资源所有权边界。
+
+## Forge 渲染能力与复用方向
+
+以下路径均位于仓库固定的 `Source/ThirdParty/TheForge/Repo/`（v1.63）；已确认存在，不表示已接入 PanguEngine 或已经过全部平台验证。
+
+| Forge 源码 / 工具 | 复用方向 |
+| --- | --- |
+| [Common_3/Graphics](../../Source/ThirdParty/TheForge/Repo/Common_3/Graphics) | 图形抽象与跨平台后端，沿用公开 IGraphics 接口。 |
+| [ResourceLoader](../../Source/ThirdParty/TheForge/Repo/Common_3/Resources/ResourceLoader) | GPU 资源异步加载与上传。 |
+| [AnimationSystem](../../Source/ThirdParty/TheForge/Repo/Common_3/Resources/AnimationSystem) | 骨骼动画相关能力，按动画系统需求评估。 |
+| [AssetPipeline](../../Source/ThirdParty/TheForge/Repo/Common_3/Tools/AssetPipeline)、[ForgeMaterialCompiler](../../Source/ThirdParty/TheForge/Repo/Common_3/Tools/ForgeMaterialCompiler)、[ForgeShadingLanguage](../../Source/ThirdParty/TheForge/Repo/Common_3/Tools/ForgeShadingLanguage) | 资产预处理、材质工具与 Shader 构建；评估和 Pangu Build Tools 的接线。 |
+| [Common_3/Renderer](../../Source/ThirdParty/TheForge/Repo/Common_3/Renderer)（含 VisibilityBuffer、VisibilityBuffer2、ParticleSystem） | 优先复用可独立使用的渲染组件与算法。 |
+| [01_Transformations](../../Source/ThirdParty/TheForge/Repo/Examples_3/Unit_Tests/src/01_Transformations) | Mesh、Camera 与每帧矩阵资源的传递方式。 |
+| [IVisibilityBuffer2](../../Source/ThirdParty/TheForge/Repo/Common_3/Renderer/Interfaces/IVisibilityBuffer2.h)、[Visibility_Buffer2 样例](../../Source/ThirdParty/TheForge/Repo/Examples_3/Visibility_Buffer2) | 正式场景管线的接入依据。复用上游公共实现，参考样例组织三角形过滤与分组、Compute 光栅化、深度转换和着色。 |
+| [06_MaterialPlayground](../../Source/ThirdParty/TheForge/Repo/Examples_3/Unit_Tests/src/06_MaterialPlayground)、[09_LightShadowPlayground](../../Source/ThirdParty/TheForge/Repo/Examples_3/Unit_Tests/src/09_LightShadowPlayground) | 提取适用的 PBR、光照、阴影等渲染技术与 Shader。 |
+
+复用前核对固定版本的公开接口、Shader 依赖和资源所有权。TVB 2.0 样例的选卡规则可用于识别待查的 GPU 特性。五个平台的支持范围以 PanguEngine 在目标设备上的正确性与性能实测为准，尤其关注 Android 和 iOS。窗口与事件循环继续由 Application 管理。[上游样例 GPU 配置](../../Source/ThirdParty/TheForge/Repo/Examples_3/Visibility_Buffer2/src/GPUCfg/gpu.cfg)
+
+## Renderer 演进路线：从集成验证转向正式场景
+
+FirstFrame、Triangle、IndexedMesh、MeshTransform 的价值在于验证 PanguEngine 与 The Forge 的真实集成，而不是重新证明 Forge 能绘制这些图形：
+
+| 验证节点 | 集成验收目的 |
+| --- | --- |
+| FirstFrame | 原生窗口、设备、交换链、帧循环、呈现和关闭。 |
+| Triangle | FSL 构建与部署、Pipeline、资源绑定、绘制提交。 |
+| IndexedMesh | 顶点/索引上传、跨帧复用、设备重开后的资源恢复。 |
+| MeshTransform | 每帧矩阵缓冲、GPU 同步和绑定、变换结果及窗口恢复后的绘制。 |
+
+**Draft。** 上表记录已有接入工作的验收目的。后续开发建议以引擎能否渲染真实场景衡量进展。
+
+1. **补齐平台验收。** 沿用 Application / EngineHost / Renderer 的现有路径，逐平台补齐窗口、设备、呈现与恢复的验收缺口。
+2. **定义场景同步和视图渲染契约。** 以 OriginGame 的真实场景确定引擎需要的实例数据。World / ECS 持有实体及其游戏状态，引擎将可渲染实例的加入、世界变换或 Mesh / Material 引用变化、移除同步到 RenderScene。RenderResource 表达实例可共享的资源。
+3. **接入 TVB 2.0 场景管线。** 由 PanguEngine Renderer 复用 Forge 的资源加载、FSL 和可见性实现，按场景需求接入材质与光照。用同一场景在目标 GPU 上验证网格、材质、纹理与深度，并记录可见性阶段及完整帧的 GPU 耗时。
+4. **让运行时与预览共用渲染路径。** Game Runtime 和后续 Editor 预览可引用同一份已同步的 RenderScene，各自提供 RenderView。移动编辑器相机只需更新该视图。引擎测试通过相同的实例同步与视图渲染入口验证画面，并保留针对平台、资源和呈现契约的最小自动化回归集合。
+
+具体类型、材质资产、资源流式加载、GPU 能力分级及各平台验收范围由后续规格确定。Forge 接入沿用已有公开接口与功能补丁约束。
+
+### 常驻场景、视图与数据寿命
+
+实例同步与视图渲染是两个独立操作。实例加入 RenderScene 后跨帧存在，更新只改变对应实例的状态，移除实例或销毁场景时结束其场景寿命。渲染一个视图时，调用方给出 RenderScene 和 RenderView，Renderer 根据该视图确定可见性并组织绘制。同一帧的多个视图可复用同一次场景同步的结果。
+
+| 数据 | 建议的寿命契约（Draft） |
+| --- | --- |
+| 实例更新 | 在有效的 World 借用期内提取变换值和资源引用。同步返回后，调用方可复用输入存储；Renderer 持有后续绘制需要的实例状态。flecs 查询、迭代器及组件引用仅在相应借用期内有效。[World 借用契约](ecs.md) |
+| 单次渲染的视图 | RenderView 描述这次观察场景的相机。调用返回后可复用视图输入存储，已提交的 GPU 工作所需数据由 Renderer 持有。 |
+| 跨帧使用的网格和材质 | 多个实例可引用同一份逻辑资源。引擎的资源所有者维护可重新取得的数据来源，Renderer 据此创建新设备所需的 GPU 资源。 |
+
+TVB 2.0 使用的 GPU 实例数据由 Renderer 组织和上传。首版可以从常驻实例状态逐帧重建这些数据，后续根据实测成本决定是否增量上传。Application 继续协调窗口表面和设备重开。窗口呈现请求、跳帧与失败由对应的视图渲染调用报告。
+
+### 设备生命周期（首版已确定，待实现与验收）
+
+| 触发条件 | 引擎行为 | Game / Editor 可观察的结果 |
+| --- | --- | --- |
+| 窗口 resize 或表面重新挂接，设备仍有效 | Application 协调表面变化，Renderer 按需重建交换链和依赖尺寸或表面的资源，复用设备上的网格与材质资源。 | 表面就绪后，原 RenderScene、实例与资源引用可继续用于绘制。 |
+| 引擎主动关闭并重开正常设备 | 保留逻辑场景和资源引用。Renderer 从有效资产来源在新设备上恢复资源，同一份共享网格在该设备上只重建一次。 | 恢复成功后直接绘制原场景，World/ECS 无需重新登记实例。若资产读取或上传失败，引擎向调用方报告涉及的资源与原因。 |
+| 后端报告 Device Lost | Renderer 停止向故障设备提交工作，保留可取得的后端错误与 GPU 诊断，将致命渲染故障上报宿主。 | 宿主结束本次渲染运行。首版以该终止结果完成故障处理。 |
+
+### 场景验收与失败路径（Draft）
+
+首个引擎验收建议放在 `Tests/Renderer`，从调用方可观察的画面验证下列行为。
+
+1. 向场景加入两个共享网格、材质颜色不同的不透明实例，使二者部分重叠且深度不同。采样各自独占区域与重叠区域。以相反顺序注册实例时，重叠区域仍显示前方材质。
+2. 只更新一个实例的变换与材质引用，再从两个相机位置渲染同一场景。分别核对两个视图中的新位置、材质与遮挡，同时核对另一个实例仍位于原处。
+3. 调整窗口大小，沿用原场景及资源引用核对画面。随后移除前方实例，再次渲染两个视图，核对原遮挡区域露出后方实例或背景。
+4. 在两个实例均存在时触发受控设备重开。沿用原实例与资源引用核对恢复后的画面，并核对共享网格在新设备上仅重建一次。另行注入资源恢复失败，检查报告能定位资源及原因。
+5. 单独注入后端 Device Lost，核对宿主收到致命故障、后续提交停止且本次渲染运行结束。
+
+[FrameBackend](../../Source/Runtime/Renderer/Private/FrameBackend.h) 已有生产实现 `ForgeBackend` 和测试实现 [FakeFrameBackend](../../Tests/Renderer/FakeFrameBackend.h)。建议用后者注入取图、提交和恢复故障，从调用入口验证跳过、错误传播及恢复行为。迁移旧用例时，逐项核对新测试是否能检出同一种故障，再合并重复覆盖。仍有独立价值的设备重开、资源恢复及平台呈现用例继续保留。[Tests 维护规范](../../Tests/README.md)
+
 ## 项目场景和着色器
 
 桌面 Game 宿主通过 `--project <Project.toml>` 选择 Modular 项目，通过 `--scene clear|triangle|indexed-mesh|mesh-transform` 选择 OriginGame 场景。省略场景名时，OriginGame 使用逐帧移动的索引四边形。场景共享同一业务模块和游戏入口。
