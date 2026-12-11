@@ -2,7 +2,6 @@
 
 #include <EcsModule.h>
 #include <ModuleDescriptor.h>
-#include <PanguFlecs.h> // IWYU pragma: keep
 #include <RegistrationContext.h>
 #include <Result.h>
 #include <ScopeBuildContext.h>
@@ -11,6 +10,7 @@
 #include <World.h>
 #include <array>
 #include <expected>
+#include <flecs.h>
 #include <memory>
 #include <utility>
 

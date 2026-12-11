@@ -3,13 +3,13 @@
 > 状态：首版设计契约已确认并实施。公开 C++ API/ABI 尚未冻结。
 > 正文保留实施前的设计背景。当前实现和平台覆盖见[验收计划](../plans/2026-11-18-ecs-world.md#ecs-交付验收)。
 > 日期：2026-11-17
-> 最近更新：2026-11-18
+> 最近更新：2026-12-11
 > 设计起点：`d71a632`。
 > 用户已确认：建立 ECS Module，业务保留 flecs 原生类型与强类型 API，接受依赖升级后的统一重编；首版 World 存活期间保护提供方代码，World 关闭后再允许卸载提供方。
 > flecs 参考基线：用户指定 `v4.2.0`，对应提交 `6566d4b7bdc597d0b74d5e0a4104d4ae6ac49402`。
 > flecs 接入方式：运行库按上游方式用 C 编译，ECS 和业务通过 `<flecs.h>` 使用原生 C++ API。
 > 关闭方案修订：按用户要求结合 UE/O3DE 对照，采用宿主统一保持模块代码有效、先排空 World 再推进 Module 关闭的方向，取代逐 World Pin 与可声明预清理能力方案；具体接口仍未冻结。
-> 命名空间方案：按用户最新要求保留 `pg::flecs` 与 `pg::ecs`；flecs 原生类型通过 `pg::flecs::` 访问，不直接引入 `pg` 根命名空间，见第 4.1 节。
+> 命名空间方案：新代码优先用 `flecs::` 访问原生 API，用 `pg::ecs::` 访问引擎集成接口。`pg::flecs` 保留为兼容别名，见第 4.1 节。
 
 ## 1. 目的与现状
 
@@ -35,7 +35,7 @@
 
 - 一个真实 `PanguECS` Runtime Module，别名 `Pangu::ECS`；公共命名空间 `pg::ecs`。
 - 一个固定上游提交的普通 `ThirdParty::Flecs` 目标；消费者通过 ECS 的公共依赖获得一致的头文件和配置。
-- 一个由 ECS Module 提供的公共命名空间入口，flecs 原生类型通过 `pg::flecs::entity` 等写法访问，保持原生类型身份。
+- 消费者可直接包含上游公共头 `<flecs.h>` 使用 `flecs::entity` 等原生类型。
 - ECS 在启用它的宿主中声明 World 级 Concrete 实例：每次成功创建 World Scope，恰有一个独立 flecs World；Host/Context Scope 不额外创建 ECS World。
 - 具名入口接收 EngineHost 和精确 World Scope，返回现有 ScopeAccess；实际访问必须由 ScopeBorrow 保护。
 - 多 Module 可在同一 World 内显式登记组件、System、Observer；业务保留原生实体操作、组件读写与 Typed Query。
@@ -63,21 +63,21 @@ v4.2.0 将多 World 的 C++ 组件 ID 支持划入 `FLECS_MULTI_WORLD` addon；�
 
 Monolithic 使用普通 STATIC flecs。Modular 中的应用、ECS 和业务 DLL 链接并部署同一份 SHARED flecs。`ThirdParty::Flecs` 是普通 CMake 目标。同一 World 的创建、操作及销毁均通过这份 runtime。公共依赖、导入/导出、原生动态依赖及部署规则须在真实消费测试中验证。
 
-flecs 运行库按上游方式以 C 编译固定版本的实现源码。`ThirdParty::Flecs` 公开传递 `FLECS_CPP`，Pangu 自有适配与业务使用 C++23，通过 `<flecs.h>` 提供的原生 C++ API 访问 `pg::flecs::world`（即 `::flecs::world`）和强类型查询。平台工具链、C runtime、PIC 和系统库按实际 Target 接线，第三方采用独立的警告策略。首次接入需核对根构建图的 C 语言支持。
+flecs 运行库按上游方式以 C 编译固定版本的实现源码。`ThirdParty::Flecs` 公开传递 `FLECS_CPP`，Pangu 自有适配与业务使用 C++23，通过 `<flecs.h>` 提供的原生 C++ API 访问 `flecs::world`和强类型查询。平台工具链、C runtime、PIC 和系统库按实际 Target 接线，第三方采用独立的警告策略。首次接入需核对根构建图的 C 语言支持。
 
 World Scope 是实例 Owner，ECS Module 是实现代码 Owner。业务访问对象可以是带少量引擎状态的 `pg::ecs::World`，内部拥有 flecs World；它不可复制、不可移动，不另建通用 Service 基类。具体类型名、签名、ModuleId 和 DeclarationId 由实施计划确定，不在本稿冻结。
 
-具名入口以 EngineHost 和精确 World Scope 获取 `ScopeAccess`。成功 `ScopeBorrow` 后可取得 `pg::flecs::world&`，用原生 API 操作实体、组件和查询。借用约束是调用契约，公开 flecs 类型本身无法在编译期阻止对象逃逸。禁止通过借来的 World 引用重置、释放或接管宿主拥有的 World。
+具名入口以 EngineHost 和精确 World Scope 获取 `ScopeAccess`。成功 `ScopeBorrow` 后可取得 `flecs::world&`，用原生 API 操作实体、组件和查询。借用约束是调用契约，公开 flecs 类型本身无法在编译期阻止对象逃逸。禁止通过借来的 World 引用重置、释放或接管宿主拥有的 World。
 
-- `pg::flecs::entity` 值可以保存。访问实体时须重新确保对应的原 World 仍有效且受 Borrow 保护。World 退休后原实体值失效，即使另一 World 存在相同数值的 ID。
+- `flecs::entity` 值可以保存。访问实体时须重新确保对应的原 World 仍有效且受 Borrow 保护。World 退休后原实体值失效，即使另一 World 存在相同数值的 ID。
 - 原生 World 的副本、由 World 指针构造的拥有型对象、`entity.world()` 返回的拥有型对象，都须在对应 Borrow 释放前销毁。Iterator、组件引用和裸指针的使用也限定在有效借用以及上游允许的寿命内。
 - Query 的所有者负责先销毁 Query，再释放对应 World Borrow。外部缓存可一并持有二者，进入 Closing 后应在等待关闭完成前主动释放，否则宿主报告 Busy。World 内部缓存先于原生 World 销毁，通过 World 自身所有权保证有效期。首版关闭由这些所有者协作推进。
 
 ### 4.1 命名空间入口与访问边界
 
-保留上游 `::flecs` 命名空间，在 Pangu 自有公共头中将 `pg::flecs` 声明为它的命名空间别名。Pangu 业务代码通过 `pg::flecs::` 访问 flecs 原生类型和 API；`pg::ecs` 保留 Pangu 自有集成接口。此方案不修改第三方源码、不重命名上游符号，也不通过宏替换 `flecs` 标识符。
+新代码和示例优先沿用 `flecs::` 拼写，便于对照上游 API 文档。`pg::ecs` 提供 Pangu 自有集成接口。已有代码可以继续使用 `pg::flecs`。
 
-公共头只提供命名空间别名，不在 `pg` 根命名空间逐项引入类型。示意如下，最终公共头文件名由实施计划确定：
+使用 `flecs::` 时直接包含 `<flecs.h>`。只有使用兼容别名 `pg::flecs` 时才包含 `<PanguFlecs.h>`。该头文件的定义如下。
 
 ```cpp
 #pragma once
@@ -90,22 +90,22 @@ namespace flecs = ::flecs;
 } // namespace pg
 ```
 
-| Pangu 入口 | 对应的原生声明 | 语义 |
+| 兼容别名与集成接口 | 对应的原生声明 | 语义 |
 | --- | --- | --- |
 | `pg::flecs` | `::flecs` | 命名空间别名，访问当前启用的原生 API |
 | `pg::flecs::entity` | `::flecs::entity` | 同一原生实体类型 |
 | `pg::flecs::iter` | `::flecs::iter` | 同一原生迭代器类型 |
 | `pg::flecs::query<T...>` | `::flecs::query<T...>` | 同一原生查询模板及其实例 |
 | `pg::flecs::world` | `::flecs::world` | 同一原生 World 类型，保留其原有拥有语义 |
-| `pg::ecs::World` | Pangu 自有具体类型，名称尚未冻结 | 承担第 4 节的宿主集成和所有权职责，与 `pg::flecs::world` 区分 |
+| `pg::ecs::World` | Pangu 自有具体类型，名称尚未冻结 | 承担第 4 节的宿主集成和所有权职责，与 `flecs::world` 区分 |
 
-别名下的类型声明仍属于 `::flecs`，没有新类型、继承或转发对象，不改变类型身份、模板特化所属命名空间或原有生命周期，也不增加运行时操作。别名不会形成独立的 Pangu ABI，升级仍按固定 flecs 版本统一重编。Pangu 侧代码与示例统一使用 `pg::flecs::`；上游源码和文档仍保留其原有 `flecs::` 拼写。
+别名下的类型声明仍属于 `::flecs`，没有新类型、继承或转发对象，不改变类型身份、模板特化所属命名空间或原有生命周期，也不增加运行时操作。别名不会形成独立的 Pangu ABI，升级仍按固定 flecs 版本统一重编。
 
-公共头自包含，并将 flecs 头标记为显式导出入口，使消费者仅包含该公共头即可使用 `pg::flecs::` 访问原生 API。正式实现时还需用实际目标的编译数据库核对静态 include 检查中的头文件提供关系，不能要求消费者逐个包含上游实现头。
+兼容头显式导出 `<flecs.h>`，使用别名的文件只需包含 `<PanguFlecs.h>`。静态包含检查使用实际目标的编译数据库，消费者通过公共头使用原生 API。
 
-`pg::ecs` 保留为可扩展的真实 Pangu 命名空间，用于集成接口；不能将它整体设为 flecs 别名后再加入自有 World。`pg::log` 继续表示 Pangu 日志，flecs 日志从 `pg::flecs::log` 访问。公共头不使用 `using namespace ::flecs`，也不通过 `using` 声明或类型别名把 flecs 类型直接放入 `pg` 根命名空间；原生类型、函数、常量和嵌套命名空间统一留在 `pg::flecs` 入口下。
+`pg::ecs` 保留为可扩展的真实 Pangu 命名空间，用于集成接口；不能将它整体设为 flecs 别名后再加入自有 World。`pg::log` 继续表示 Pangu 日志，flecs 日志从 `flecs::log` 访问。公共头不使用 `using namespace ::flecs`，也不通过 `using` 声明或类型别名把 flecs 类型直接放入 `pg` 根命名空间。
 
-别名只是语法入口，不授予新的访问或拥有权。`pg::flecs::world` 的构造、复制及原生访问仍遵守本节前述约束；业务访问宿主管理的 World 时继续使用其具名入口和 ScopeBorrow，不能用别名绕过第 6 节关闭契约。
+别名只是语法入口，不授予新的访问或拥有权。`flecs::world` 的构造、复制及原生访问仍遵守本节前述约束；业务访问宿主管理的 World 时继续使用其具名入口和 ScopeBorrow，不能用别名绕过第 6 节关闭契约。
 
 ## 5. 登记与提供方代码保护
 
@@ -226,7 +226,7 @@ ECS 自有接入错误使用现有 Result/FailureContext 机制。所有配置�
 
 以下是本稿明确允许实施者在不改变行为契约的前提下决定的事项：公开类与辅助入口的最终名称/签名、公共命名空间头文件名、稳定 Module/Declaration 身份值、宿主内部关闭阶段及最小 Module/Scope 支持入口的具体表达、Query 缓存的测试载体、满足 v4.2.0 首版能力要求的最小构建选项、测试目标与分类接线。
 
-不能由实施细节默默改变的事项包括：业务允许原生 flecs API、原生 API 统一经 `pg::flecs` 访问且不将类型直接引入 `pg` 根命名空间、每个 World Scope 一个实例、宿主保持代码有效至全部 World 清理结束、World 排空先于 Module 关闭、无外部阻塞时整体关闭必须完成、父 Scope Provider 在 World 排空期间有效，以及保留 World 热卸载属于后续能力。
+不能由实施细节默默改变的事项包括：业务允许原生 flecs API、新代码优先使用 `flecs::` 且保留 `pg::flecs` 兼容别名、每个 World Scope 一个实例、宿主保持代码有效至全部 World 清理结束、World 排空先于 Module 关闭、无外部阻塞时整体关闭必须完成、父 Scope Provider 在 World 排空期间有效，以及保留 World 热卸载属于后续能力。
 
 ## 10. 设计审阅与下一步
 

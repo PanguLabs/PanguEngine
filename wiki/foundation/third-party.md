@@ -148,7 +148,7 @@ git -C "$forge/Repo" status --short
 
 ## 当前接入
 
-`ThirdParty::Flecs` 固定 Git 子模块的 flecs `v4.2.0`（`6566d4b7bdc597d0b74d5e0a4104d4ae6ac49402`，MIT）。它以目标 Clang 编译拆分 C99 源码，C++23 消费者经 `PanguFlecs.h` 使用原生类型。Monolithic 生产图含一份 STATIC flecs，Modular 共用一份 SHARED flecs。编译宏随公开头传播，包含 `FLECS_CPP_NO_AUTO_REGISTRATION` 与 `FLECS_KEEP_ASSERT`。Release Monolithic 的可选断言对照基准单独链接一份去掉 `FLECS_KEEP_ASSERT` 的副本，生产目标始终保留此宏。上游源码维持独立编译诊断边界。[接入配置](../../Source/ThirdParty/Flecs/README.md) · [ECS 验收](../../docs/superpowers/plans/2026-11-18-ecs-world.md#ecs-交付验收)
+`ThirdParty::Flecs` 固定 Git 子模块的 flecs `v4.2.0`（`6566d4b7bdc597d0b74d5e0a4104d4ae6ac49402`，MIT）。它以目标 Clang 编译拆分 C99 源码，C++23 消费者直接包含 `<flecs.h>` 使用原生类型，使用 `pg::flecs` 兼容别名时才包含 `<PanguFlecs.h>`。Monolithic 生产图含一份 STATIC flecs，Modular 共用一份 SHARED flecs。编译宏随公开头传播，包含 `FLECS_CPP_NO_AUTO_REGISTRATION` 与 `FLECS_KEEP_ASSERT`。Release Monolithic 的可选断言对照基准单独链接一份去掉 `FLECS_KEEP_ASSERT` 的副本，生产目标始终保留此宏。上游源码维持独立编译诊断边界。[接入配置](../../Source/ThirdParty/Flecs/README.md) · [ECS 验收](../../docs/superpowers/plans/2026-11-18-ecs-world.md#ecs-交付验收)
 
 PanguMetaTool 的 SDK 配套依赖固定 zlib 1.3.2（`da607da739fa6047df13e66a2af6b8bec7c2a498`）和 zstd 1.5.7（`f8745da6ff1ad1e7bab384bd1f9d742439278e99`），来源、许可证及选项见 `Source/ThirdParty/Zlib` 与 `Source/ThirdParty/Zstd`。`ThirdParty::Zlib`、`ThirdParty::Zstd` 是上游静态目标的别名，作为 PanguMetaTool 同图普通私有依赖，不接入 Engine 主图；标准命名目标连接安装版 LLVM 包导出，不先安装成另一个 SDK。无独立准备命令、包管理器或配置期下载，不编译 LLVM；现行流程见 [ADR-0019](../decisions/0019-meta-tool-normal-build.md)，实际验证见[普通工具计划](../../docs/superpowers/plans/2026-11-14-pangumeta-normal-build.md)。
 

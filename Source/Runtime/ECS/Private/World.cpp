@@ -1,10 +1,10 @@
 #include <World.h>
 
 #include <EcsError.h>
-#include <PanguFlecs.h>
 #include <Result.h>
 #include <cmath>
 #include <expected>
+#include <flecs.h>
 #include <limits>
 
 namespace pg::ecs
@@ -12,8 +12,8 @@ namespace pg::ecs
 World::World() noexcept = default;
 World::~World() noexcept = default;
 
-// NOLINTNEXTLINE(misc-include-cleaner) PanguFlecs.h 提供未标注重导出的 flecs C++ 接口。
-pg::flecs::world& World::Native() noexcept { return NativeWorld; }
+// NOLINTNEXTLINE(misc-include-cleaner) 上游公共头 flecs.h 提供 world，但未标注其重导出关系。
+flecs::world& World::Native() noexcept { return NativeWorld; }
 
 Result<bool> World::Progress(double deltaSeconds) noexcept
 {
