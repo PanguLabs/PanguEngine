@@ -3,6 +3,7 @@
 #include <ModuleDeclaration.h>
 #include <ModuleIdentity.h>
 #include <PanguApplication.h> // IWYU pragma: export
+#include <ScopeIdentity.h>
 
 #include <concepts>
 #include <cstddef>
@@ -57,6 +58,10 @@ public:
 
     // project 和 scene 仅在本次调用期间有效，均使用 UTF-8。
     [[nodiscard]] Status Start(std::string_view project, std::string_view scene) noexcept;
+    // Game 可实现 BindWorld。宿主须在借用期内调用 FinishWorld 退休该 World。
+    // 可选的 UsesWorld() const noexcept 在 Start 完成后决定是否创建 World。
+    [[nodiscard]] Status StartWorld(engine::EngineHost& host) noexcept;
+    [[nodiscard]] Status FinishWorld() noexcept;
     [[nodiscard]] Result<LoopControl> Frame(GraphicsContext& graphics) noexcept;
     void Stop() noexcept;
     [[nodiscard]] const renderer::IndexedQuad* GetQuad() const noexcept;
@@ -74,11 +79,18 @@ private:
         [[nodiscard]] virtual Result<LoopControl> Frame(GraphicsContext& graphics) noexcept = 0;
         virtual void Stop() noexcept = 0;
         [[nodiscard]] virtual const renderer::IndexedQuad* GetQuad() const noexcept = 0;
+        [[nodiscard]] virtual bool UsesWorld() const noexcept = 0;
+        [[nodiscard]] virtual Status BindWorld(const engine::EngineHost& host, module::ScopeHandle world) noexcept = 0;
     };
 
     template <class Game>
     struct Model final : Callable
     {
+        static constexpr bool kUsesWorld =
+            requires(Game& game, const engine::EngineHost& host, module::ScopeHandle world) {
+                { game.BindWorld(host, world) } noexcept -> std::same_as<Status>;
+            };
+
         explicit Model(std::unique_ptr<Game> game) noexcept
             : Instance(std::move(game))
         {
@@ -92,6 +104,24 @@ private:
             return Instance->Frame(graphics);
         }
         void Stop() noexcept override { Instance->Stop(); }
+        [[nodiscard]] bool UsesWorld() const noexcept override
+        {
+            if constexpr (kUsesWorld && requires(const Game& game) {
+                              { game.UsesWorld() } noexcept -> std::same_as<bool>;
+                          })
+            {
+                return std::as_const(*Instance).UsesWorld();
+            }
+            return kUsesWorld;
+        }
+        [[nodiscard]] Status BindWorld(const engine::EngineHost& host, module::ScopeHandle world) noexcept override
+        {
+            if constexpr (kUsesWorld)
+            {
+                return Instance->BindWorld(host, world);
+            }
+            return {};
+        }
         [[nodiscard]] const renderer::IndexedQuad* GetQuad() const noexcept override
         {
             if constexpr (requires(const Game& game) {
@@ -106,11 +136,13 @@ private:
     };
 
     std::unique_ptr<Callable> Implementation;
+    engine::EngineHost* WorldHost{};
+    module::ScopeHandle Context;
 };
 
 using GameLoop = Status(const engine::EngineHost&, GameEntry&, renderer::RendererOpenDesc) noexcept;
 // 仅在 Host Ready 后调用；开始、窗口循环与结束都在入口受保护的借用期内执行。
-[[nodiscard]] PG_APPLICATION_API Status RunGame(const engine::EngineHost& host, module::ModuleId owner,
+[[nodiscard]] PG_APPLICATION_API Status RunGame(engine::EngineHost& host, module::ModuleId owner,
                                                 std::string_view project, std::string_view scene, GameLoop& loop,
                                                 renderer::RendererOpenDesc desc = {}) noexcept;
 } // namespace pg::app

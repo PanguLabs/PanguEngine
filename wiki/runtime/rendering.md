@@ -45,7 +45,7 @@ D3D12 / Vulkan / Metal → GPU
 | [AssetPipeline](../../Source/ThirdParty/TheForge/Repo/Common_3/Tools/AssetPipeline)、[ForgeMaterialCompiler](../../Source/ThirdParty/TheForge/Repo/Common_3/Tools/ForgeMaterialCompiler)、[ForgeShadingLanguage](../../Source/ThirdParty/TheForge/Repo/Common_3/Tools/ForgeShadingLanguage) | 资产预处理、材质工具与 Shader 构建；评估和 Pangu Build Tools 的接线。 |
 | [Common_3/Renderer](../../Source/ThirdParty/TheForge/Repo/Common_3/Renderer)（含 VisibilityBuffer、VisibilityBuffer2、ParticleSystem） | 优先复用可独立使用的渲染组件与算法。 |
 | [01_Transformations](../../Source/ThirdParty/TheForge/Repo/Examples_3/Unit_Tests/src/01_Transformations) | Mesh、Camera 与每帧矩阵资源的传递方式。 |
-| [IVisibilityBuffer2](../../Source/ThirdParty/TheForge/Repo/Common_3/Renderer/Interfaces/IVisibilityBuffer2.h)、[Visibility_Buffer2 样例](../../Source/ThirdParty/TheForge/Repo/Examples_3/Visibility_Buffer2) | 正式场景管线的接入依据。复用上游公共实现，参考样例组织三角形过滤与分组、Compute 光栅化、深度转换和着色。 |
+| [TVB 2.0 数据布局](../../Source/ThirdParty/TheForge/Repo/Common_3/Renderer/VisibilityBuffer2/Shaders/FSL/VisibilityBufferStructs.h.fsl)、[Visibility_Buffer2 样例](../../Source/ThirdParty/TheForge/Repo/Examples_3/Visibility_Buffer2) | 正式场景管线的接入依据。复用批次布局和现有 Shader，Renderer 通过 `IGraphics` 分配批次缓冲并组织过滤与分组、Compute 光栅化、深度转换和着色。 |
 | [06_MaterialPlayground](../../Source/ThirdParty/TheForge/Repo/Examples_3/Unit_Tests/src/06_MaterialPlayground)、[09_LightShadowPlayground](../../Source/ThirdParty/TheForge/Repo/Examples_3/Unit_Tests/src/09_LightShadowPlayground) | 提取适用的 PBR、光照、阴影等渲染技术与 Shader。 |
 
 复用前核对固定版本的公开接口、Shader 依赖和资源所有权。TVB 2.0 样例的选卡规则可用于识别待查的 GPU 特性。五个平台的支持范围以 PanguEngine 在目标设备上的正确性与性能实测为准，尤其关注 Android 和 iOS。窗口与事件循环继续由 Application 管理。[上游样例 GPU 配置](../../Source/ThirdParty/TheForge/Repo/Examples_3/Visibility_Buffer2/src/GPUCfg/gpu.cfg)
@@ -74,6 +74,8 @@ FirstFrame、Triangle、IndexedMesh、MeshTransform 的价值在于验证 PanguE
 
 实例同步与视图渲染是两个独立操作。实例加入 RenderScene 后跨帧存在，更新只改变对应实例的状态，移除实例或销毁场景时结束其场景寿命。渲染一个视图时，调用方给出 RenderScene 和 RenderView，Renderer 根据该视图确定可见性并组织绘制。同一帧的多个视图可复用同一次场景同步的结果。
 
+首版的网格、纹理和材质在单个场景内共享。Project 显式声明 glTF 和 PNG，由 Forge 转换，部署后以逻辑路径加载与重载。World 部分同步失败时暂停该场景的全部视图，按最新 World 完成同步后恢复。受控设备重开失败时，游戏回调仍可更新逻辑场景并显式重试。文件输入、两种暂停的语义及 Windows、Android、Linux 真机验收见[首版场景渲染规格](../../docs/superpowers/specs/2026-12-11-renderer-retained-scene-tvb2-design.md)。
+
 | 数据 | 建议的寿命契约（Draft） |
 | --- | --- |
 | 实例更新 | 在有效的 World 借用期内提取变换值和资源引用。同步返回后，调用方可复用输入存储；Renderer 持有后续绘制需要的实例状态。flecs 查询、迭代器及组件引用仅在相应借用期内有效。[World 借用契约](ecs.md) |
@@ -87,7 +89,7 @@ TVB 2.0 使用的 GPU 实例数据由 Renderer 组织和上传。首版可以从
 | 触发条件 | 引擎行为 | Game / Editor 可观察的结果 |
 | --- | --- | --- |
 | 窗口 resize 或表面重新挂接，设备仍有效 | Application 协调表面变化，Renderer 按需重建交换链和依赖尺寸或表面的资源，复用设备上的网格与材质资源。 | 表面就绪后，原 RenderScene、实例与资源引用可继续用于绘制。 |
-| 引擎主动关闭并重开正常设备 | 保留逻辑场景和资源引用。Renderer 从有效资产来源在新设备上恢复资源，同一份共享网格在该设备上只重建一次。 | 恢复成功后直接绘制原场景，World/ECS 无需重新登记实例。若资产读取或上传失败，引擎向调用方报告涉及的资源与原因。 |
+| 引擎主动关闭并重开正常设备 | 保留逻辑场景和资源引用。Renderer 从有效资产来源在新设备上恢复资源，同一份共享网格在该设备上只重建一次。必需资源恢复失败时暂停绘制，继续处理窗口事件。 | 向调用方报告出错资源与原因。修复后由宿主显式重试，全部必需资源就绪后用原引用继续绘制，无需 World/ECS 重新登记实例。 |
 | 后端报告 Device Lost | Renderer 停止向故障设备提交工作，保留可取得的后端错误与 GPU 诊断，将致命渲染故障上报宿主。 | 宿主结束本次渲染运行。首版以该终止结果完成故障处理。 |
 
 ### 场景验收与失败路径（Draft）
@@ -97,16 +99,16 @@ TVB 2.0 使用的 GPU 实例数据由 Renderer 组织和上传。首版可以从
 1. 向场景加入两个共享网格、材质颜色不同的不透明实例，使二者部分重叠且深度不同。采样各自独占区域与重叠区域。以相反顺序注册实例时，重叠区域仍显示前方材质。
 2. 只更新一个实例的变换与材质引用，再从两个相机位置渲染同一场景。分别核对两个视图中的新位置、材质与遮挡，同时核对另一个实例仍位于原处。
 3. 调整窗口大小，沿用原场景及资源引用核对画面。随后移除前方实例，再次渲染两个视图，核对原遮挡区域露出后方实例或背景。
-4. 在两个实例均存在时触发受控设备重开。沿用原实例与资源引用核对恢复后的画面，并核对共享网格在新设备上仅重建一次。另行注入资源恢复失败，检查报告能定位资源及原因。
+4. 在两个实例均存在时触发受控设备重开。沿用原实例与资源引用核对恢复后的画面，并核对共享网格在新设备上仅重建一次。另行注入资源恢复失败，核对资源诊断、暂停期间的零提交，以及显式重试后使用原引用绘制的画面。
 5. 单独注入后端 Device Lost，核对宿主收到致命故障、后续提交停止且本次渲染运行结束。
 
 [FrameBackend](../../Source/Runtime/Renderer/Private/FrameBackend.h) 已有生产实现 `ForgeBackend` 和测试实现 [FakeFrameBackend](../../Tests/Renderer/FakeFrameBackend.h)。建议用后者注入取图、提交和恢复故障，从调用入口验证跳过、错误传播及恢复行为。迁移旧用例时，逐项核对新测试是否能检出同一种故障，再合并重复覆盖。仍有独立价值的设备重开、资源恢复及平台呈现用例继续保留。[Tests 维护规范](../../Tests/README.md)
 
 ## 项目场景和着色器
 
-桌面 Game 宿主通过 `--project <Project.toml>` 选择 Modular 项目，通过 `--scene clear|triangle|indexed-mesh|mesh-transform` 选择 OriginGame 场景。省略场景名时，OriginGame 使用逐帧移动的索引四边形。场景共享同一业务模块和游戏入口。
+桌面 Game 宿主通过 `--project <Project.toml>` 选择 Modular 项目，通过 `--scene clear|triangle|indexed-mesh|mesh-transform|retained-scene` 选择 OriginGame 场景。省略场景名时，OriginGame 使用逐帧移动的索引四边形。场景共享同一业务模块、游戏入口及部署包。OriginGame 作为引擎功能的增量式演示项目，新增可运行场景继续累积于此，验收观察器与独立契约测试留在 Tests。桌面和 Android 的取色方式见 [Renderer 平台呈现验收](../../Tests/Renderer/README.md)。
 
-Project 的 `Shaders/FSL/` 提供所选片元、顶点源码或列表，缺省输入取自 Engine 的 `Shaders/FSL/`。项目的 `mesh-transform.list` 选择矩阵变换着色器。构建将有效输入编译到该项目的 `CompiledShaders/<Forge平台>/`，开发态 Modular 清单 `Project.run.json` 的 `shaderRoot` 指向该集合，`shaders` 列出平台相对路径。单体桌面 Game 从本程序旁的集合读取。Apple 宿主缺少目标 SDK 的 Metal 编译器时，可独立构建原生目标；显式构建项目的着色器目标会报告缺失工具。iOS 包内布局留待移动模板确定。
+Project 的 `Shaders/FSL/` 提供所选片元、顶点源码或列表，缺省输入取自 Engine 的 `Shaders/FSL/`。OriginGame 的 `mesh-transform.list` 选择矩阵变换着色器，`retained-scene.list` 叠加七个 TVB 着色阶段。构建将有效输入编译到该项目的 `CompiledShaders/<Forge平台>/`，开发态 Modular 清单 `Project.run.json` 的 `shaderRoot` 指向该集合，`shaders` 列出平台相对路径。单体桌面 Game 从本程序旁的集合读取。Apple 宿主缺少目标 SDK 的 Metal 编译器时，可独立构建原生目标；显式构建项目的着色器目标会报告缺失工具。iOS 包内布局留待移动模板确定。
 
 Application 打开渲染设备时传入所选集合，设备重开时继续传入同一路径。缺少绘制要求的字节码时，诊断给出项目名、平台与相对文件路径。同一项目缩减编译集合时，部署按路径与内容哈希清退未改写的旧产物。用户修改的文件保留，项目绘制只读取所选集合登记的成员。共享宿主旁的 `gpu.cfg`、`gpu.data` 继续按原有位置加载。独立渲染夹具沿用程序旁的着色器布局。[Project 设计规格](../../docs/superpowers/specs/2026-11-28-pangu-project-design.md)
 

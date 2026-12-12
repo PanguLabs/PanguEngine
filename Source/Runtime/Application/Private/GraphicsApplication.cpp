@@ -1,4 +1,5 @@
 #include "GraphicsApplication.h"
+#include <string_view>
 
 #include <ApplicationModule.h>
 #include <EngineHost.h>
@@ -14,6 +15,7 @@
 #include <RendererSession.h>
 #include <RendererTypes.h>
 #include <Result.h>
+#include <WorldRenderScene.h>
 
 #include <array>
 #include <cstdio>
@@ -35,6 +37,10 @@ Result<LoopControl> GraphicsApplication::Frame(GameEntry& entry, const Drawable&
     CurrentDrawable = drawable;
     GraphicsContext context(*this);
     const auto frame = entry.Frame(context);
+    if (const auto lost = Session.DeviceLostError())
+    {
+        return std::unexpected(*lost);
+    }
     if (frame && FrameFailure)
     {
         return std::unexpected(*FrameFailure);
@@ -44,19 +50,13 @@ Result<LoopControl> GraphicsApplication::Frame(GameEntry& entry, const Drawable&
 
 Status GraphicsApplication::Reopen() noexcept
 {
-    const auto closed = Session.Close();
+    const auto opened = Session.Reopen(OpenDesc);
     Attached = {};
-    if (!closed && !FrameFailure)
-    {
-        FrameFailure = closed.error();
-        return closed;
-    }
-    const auto opened = Session.Open(OpenDesc);
     if (opened)
     {
         FrameFailure.reset();
     }
-    else if (!FrameFailure)
+    else if (!FrameFailure && !Session.RecoveryError())
     {
         FrameFailure = opened.error();
     }
@@ -104,6 +104,10 @@ Result<FrameResult> GraphicsApplication::Present(auto draw) noexcept
     {
         return std::unexpected(*FrameFailure);
     }
+    if (const auto recovery = Session.RecoveryError())
+    {
+        return std::unexpected(*recovery);
+    }
     if (!CurrentDrawable)
     {
         return FrameResult::kSkipped;
@@ -117,8 +121,10 @@ Result<FrameResult> GraphicsApplication::Present(auto draw) noexcept
     if (!frame)
     {
         const auto error = frame.error();
-        if (error !=
-            renderer::MakeRendererError(renderer::RendererStage::kSubmit, renderer::RendererError::kInvalidVertex))
+        if (error != renderer::MakeRendererError(renderer::RendererStage::kSubmit,
+                                                 renderer::RendererError::kInvalidVertex) &&
+            error != renderer::MakeRendererError(renderer::RendererStage::kScene,
+                                                 renderer::RendererError::kSceneSyncIncomplete))
         {
             FrameFailure = error;
         }
@@ -169,8 +175,9 @@ Status GraphicsApplication::Run(DesktopWindow& window, GameEntry& entry) noexcep
 {
     const auto opened = Open();
     const auto frames = opened ? RunFrames(window, entry) : opened;
+    const auto retired = entry.FinishWorld();
     const auto closed = Close();
-    return frames ? closed : frames;
+    return frames ? (retired ? closed : retired) : frames;
 }
 
 Status RunGraphicsSession(renderer::RendererSession& session, DesktopWindow& window, GameEntry& entry,
@@ -277,5 +284,68 @@ Result<FrameResult> GraphicsContext::PresentTriangle(LinearColor clearColor,
 {
     return App.Present([&](auto& session) { return session.PresentTriangle(clearColor, vertices); });
 }
+Result<renderer::SceneId> GraphicsContext::CreateScene() noexcept { return App.Session.CreateScene(); }
+
+Status GraphicsContext::SyncWorldScene(WorldRenderScene& bridge, ecs::World& world) noexcept
+{
+    return bridge.Sync(world, App.Session);
+}
+
+Status GraphicsContext::DestroyScene(renderer::SceneId scene) noexcept { return App.Session.DestroyScene(scene); }
+
+Result<renderer::MeshId> GraphicsContext::LoadMesh(renderer::SceneId scene, std::string_view key) noexcept
+{
+    return App.Session.LoadMesh(scene, key);
+}
+
+Result<renderer::TextureId> GraphicsContext::LoadTexture(renderer::SceneId scene, std::string_view key) noexcept
+{
+    return App.Session.LoadTexture(scene, key);
+}
+
+Result<renderer::MaterialId> GraphicsContext::CreateMaterial(renderer::SceneId scene,
+                                                             renderer::TextureId texture) noexcept
+{
+    return App.Session.CreateMaterial(scene, texture);
+}
+
+Result<renderer::InstanceId> GraphicsContext::AddInstance(renderer::SceneId scene,
+                                                          const renderer::InstanceDesc& desc) noexcept
+{
+    return App.Session.AddInstance(scene, desc);
+}
+
+Status GraphicsContext::UpdateInstance(renderer::SceneId scene, renderer::InstanceId instance,
+                                       const renderer::InstanceDesc& desc) noexcept
+{
+    return App.Session.UpdateInstance(scene, instance, desc);
+}
+
+Status GraphicsContext::RemoveInstance(renderer::SceneId scene, renderer::InstanceId instance) noexcept
+{
+    return App.Session.RemoveInstance(scene, instance);
+}
+
+Status GraphicsContext::Release(renderer::SceneId scene, renderer::MeshId mesh) noexcept
+{
+    return App.Session.Release(scene, mesh);
+}
+
+Status GraphicsContext::Release(renderer::SceneId scene, renderer::TextureId texture) noexcept
+{
+    return App.Session.Release(scene, texture);
+}
+
+Status GraphicsContext::Release(renderer::SceneId scene, renderer::MaterialId material) noexcept
+{
+    return App.Session.Release(scene, material);
+}
+
+Result<FrameResult> GraphicsContext::PresentScene(renderer::SceneId scene, const renderer::RenderView& view,
+                                                  LinearColor clearColor) noexcept
+{
+    return App.Present([&](auto& session) { return session.PresentScene(scene, view, clearColor); });
+}
+
 Status GraphicsContext::ReopenGraphics() noexcept { return App.Reopen(); }
 } // namespace pg::app

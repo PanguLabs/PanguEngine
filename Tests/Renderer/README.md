@@ -1,15 +1,49 @@
 # Renderer 平台呈现验收
 
+## 桌面常驻场景与组合 Shader
+
+`Renderer.ScenePresentation` 按当前链接模式构建并部署 `Projects/OriginGame`。Modular 启动包内的 `PanguGame`，Monolithic 启动 `OriginGame`。同一包依次验证默认入口和五个显式场景。Win32 从所属进程的窗口采集客户区像素，Wayland 从嵌套 Sway 中按进程和当前焦点定位窗口后采集合成输出。两次运行 `--scene retained-scene`，通过工作目录中的 `reverse-order` 标记以相反顺序创建前后两个 World 实例，分别验证独占区、重叠区、UV 色块和背景。观察器检查错画和空场景，并拒绝真实采自第二个受控窗口的相同颜色与该窗口退休后的无图结果。
+
+夹具调整尺寸时复测画面以及几何登记次数，显式重开后验证每项登记只恢复一次，再复测原始和平移视图。观察器移动同一前景实例并更换材质，在原相机和平移相机下检查前景、重叠与静止后景。再删除前景，在两个相机位置核对原覆盖区的背景或后景。后续画面还覆盖直接光栅小三角形、64 三角分派块末尾之外的遮挡、独立场景、旧三角形与矩阵索引网格绘制。每个进程至少发出 120 次呈现请求并正常关闭。
+
+观察器在初始场景和窗口中采样。场景、绘制数据版本、相机、背景或尺寸在收集期间变化时，Renderer 丢弃该批次的预热和样本。预热 16 帧后，Renderer 通过 Forge 的图形队列时间戳读取 60 个有效样本并记录均值，并检查每帧的可见性起止点位于整帧时间戳内。`visibility_ms` 从可见性清理和过滤前到深度转换结束，包含分箱和光栅化。`frame_ms` 从交换链图像转为绘制目标之前到转回 Present 状态之后，包含清理、着色及帧内绘制相关的所有图形队列命令和屏障。计时查询的重置和解析、加载器传输队列、图形队列上的取图等待以及 Present 在区间之外。日志同时保留尺寸、单采样设置、适配器、驱动与频率。
+
+Windows 下分别配置 `Modular` 和 `Monolithic` 并运行下列命令。两个专项在测试内构建并部署其 Project。
+
+```powershell
+cmake --preset windows-tests -DPANGU_TARGET_KIND=Game -DPANGU_BUILD_TRIANGLE_SHADER_CHECK=ON -DPANGU_LINK_MODE=Modular
+ctest --preset windows -R '^Renderer[.](ScenePresentation|ProjectShaders)$' --no-tests=error --output-on-failure
+```
+
+Ubuntu 真机从挂载的源码目录重复两种链接模式。Wayland 会话和依赖见下文。
+
+```sh
+cmake --preset linux-tests -DPANGU_TARGET_KIND=Game -DPANGU_BUILD_TRIANGLE_SHADER_CHECK=ON -DPANGU_LINK_MODE=Modular
+ctest --preset linux -R '^Renderer[.](ScenePresentation|ProjectShaders)$' --no-tests=error --output-on-failure
+```
+
+## 单行基本色纹理
+
+Windows 宿主测试 `PanguRendererHostTests.Host.SingleRowBaseColorIsTwoDimensionalAndFileErrorsAreDistinct` 在 D3D12 设备上打开 8×1 纹理，并区分原始 PNG 和缺失成员的加载错误。测试输入 `Fixtures/SceneTexture/Textures/row.tex` 由固定 ForgeAssetPipelineCmd 用同目录的 row.png、`-pt --out-dds --force` 生成。文件加载器在成功返回之前查询实际 D3D12 资源维度。
+
 ## Android 真机验收
 
 Android 的 `PanguAndroidJniThreadCheck` 目标生成可执行文件 `PanguJniThreadCheck`。它使用 NDK 的 JNI 调用表验证线程已附加、需要附加及两种失败路径。在 Android ARM64 设备上运行该检查可核对原始 JNI 状态码和线程分离责任。
 
 Android 通过 `pangu_add_application(KIND GRAPHICS)` 构建 `PanguAndroidPresentationCheck`，经 `Pangu::Renderer` 使用 Forge 的 Vulkan 取图和呈现。
-`agdkDebug` 使用 `FirstFrame` 打包 ARM64 清屏 APK，支持 Monolithic 和 Modular，链接 Swappy 2.1.3 并编译对应 Java 源码。清屏、三角形、索引四边形及逐帧变换的画面验收由同一 OriginGame APK 承担。[Android 真机验收](PresentationCheck/AndroidStudio/README.md)
+`agdkDebug` 使用 `FirstFrame` 打包 ARM64 清屏 APK，支持 Monolithic 和 Modular，链接 Swappy 2.1.3 并编译对应 Java 源码。清屏、三角形、索引四边形、逐帧变换和常驻场景的画面验收由同一 OriginGame APK 承担。[Android 真机验收](PresentationCheck/AndroidStudio/README.md)
 
 安装对应链接模式的 APK 后，生命周期脚本在前台呈现后把 Activity 切到后台并恢复，核对窗口撤销、同一 Activity 的窗口重建、继续呈现和宿主主动关闭。[生命周期观察脚本](PresentationCheck/Observe.ps1)
 
+常驻场景使用同模式下已安装的 OriginGame APK，和其余四个场景一起运行。构建、安装及五场景观测命令见 [OriginGame 五场景](PresentationCheck/AndroidStudio/README.md#origingame-五场景)。
+
+脚本从 APK 解析验收 Activity。测试 Activity 通过公开的 PixelCopy 从自己当前的 Surface 拷贝 PNG，可按非全屏窗口的实际大小取色。脚本验证请求、PID、Surface 代次和 PNG 尺寸，并另用 SurfaceFlinger 核对两代实际呈现。第一代保留 GPU 计时，第二代检查原进程和几何登记，最后等待 Activity 与宿主结束。测试包须可调试，普通项目包仍可从原 NativeActivity 运行。
+
 呈现采样脚本默认采集三轮 SurfaceFlinger 实际呈现时间，并检查 Swappy Java 类加载与正常退出。[呈现采样脚本](PresentationCheck/ObserveSwappy.ps1)
+
+## Apple 常驻场景原生链接
+
+macOS 的 `macos-tests` 注册 `Renderer.RetainedSceneLink`，它构建独立图形回调并检查常驻场景的 Application 和 Renderer 符号。iOS 通过 `cmake --preset ios-arm64 -DBUILD_TESTING=ON -DPANGU_BUILD_ENGINE_TESTS=ON -DPANGU_BUILD_FORGE_LINK_CHECK=ON` 注册 `PanguForgeLinkCheck`，使冷会话的常驻场景呈现入口进入最终链接。验收记录分别标明原生链接、Metal Shader 编译和设备画面。
 
 ## Linux Wayland 桌面验收
 

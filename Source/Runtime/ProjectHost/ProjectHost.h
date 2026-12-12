@@ -11,7 +11,6 @@
 #include <cstdint>
 #include <expected>
 #include <span>
-#include <utility>
 
 namespace pg::project
 {
@@ -64,7 +63,7 @@ struct ProjectHostResult
     {
         return {.Stage = ProjectHostStage::kStartupFailed, .Outcome = started};
     }
-    const Status project = run(std::as_const(host));
+    const Status project = run(host);
     const auto shutdown = CloseProjectHost(host);
     return {
         .Stage = shutdown ? ProjectHostStage::kClosed : ProjectHostStage::kShutdownFailed,

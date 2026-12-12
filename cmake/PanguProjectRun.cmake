@@ -1,6 +1,13 @@
 function(pangu_project_run_manifest projectTarget)
     set(inputs)
     set(metadata "{\"modules\":[],\"shaders\":[]}")
+    if(projectAssetRoot)
+        cmake_path(RELATIVE_PATH projectAssetRoot BASE_DIRECTORY "${PANGU_PROJECT_OWNER_BUILD}" OUTPUT_VARIABLE assetRoot)
+        _pangu_meta_quote(quoted "${assetRoot}")
+        string(JSON metadata SET "${metadata}" assetRoot "${quoted}")
+        get_property(assetMap TARGET "${projectTarget}" PROPERTY PANGU_ASSET_MAP)
+        string(JSON metadata SET "${metadata}" assetFiles "${assetMap}")
+    endif()
     if(TARGET "${projectTarget}_Shaders")
         get_target_property(shaderFiles "${projectTarget}_Shaders" PANGU_SHADER_FILES)
         set(shaderIndex 0)
@@ -79,6 +86,9 @@ function(pangu_project_run_manifest projectTarget)
     set(output "${PANGU_PROJECT_OWNER_BUILD}/Project.run.json")
     file(GENERATE OUTPUT "${recipe}" CONTENT "${metadata}")
     set(writer "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/WriteProjectRun.cmake")
+    if(TARGET "${projectTarget}_StageAssets")
+        list(APPEND inputs "${projectTarget}_StageAssets")
+    endif()
     add_custom_command(
         OUTPUT
             "${output}"

@@ -15,6 +15,10 @@ add_library(
     Private/RendererAccess.cpp
     Private/RendererModule.cpp
     Private/RendererSession.cpp
+    Private/RenderSceneStore.cpp
+    Private/SceneDrawData.cpp
+    Private/Backends/ForgeSceneResources.cpp
+    Private/Backends/ForgeVisibilityBuffer2.cpp
     Private/Backends/ForgeBackend.cpp
 )
 add_library(Pangu::Renderer ALIAS PanguRenderer)
@@ -25,6 +29,7 @@ target_include_directories(
         "${CMAKE_CURRENT_SOURCE_DIR}/Public"
     PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/../../../Shaders/FSL"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../ThirdParty/TheForge"
 )
 target_link_libraries(
     PanguRenderer
@@ -44,6 +49,8 @@ if(WIN32)
 elseif(APPLE)
     set_source_files_properties(
         Private/Backends/ForgeBackend.cpp
+        Private/Backends/ForgeSceneResources.cpp
+        Private/Backends/ForgeVisibilityBuffer2.cpp
         PROPERTIES
             LANGUAGE
                 OBJCXX

@@ -125,9 +125,7 @@ else()
     target_include_directories(TheForge SYSTEM PRIVATE "${forgeAgdk}/include")
     set(swappyLibrary "${forgeAgdk}/libs/arm64-v8a_cpp_static_Release/libswappy_static.a")
 endif()
-if(NOT PANGU_ENGINE_PRODUCER)
-    list(APPEND forgeSources Graphics/Vulkan/Vulkan.c)
-endif()
+
 target_sources(TheForge PRIVATE "${CMAKE_CURRENT_LIST_DIR}/AndroidSwappy.c")
 # Forge 的 IOperatingSystem.h 直接包含 NDK 的 Glue 头。
 target_include_directories(

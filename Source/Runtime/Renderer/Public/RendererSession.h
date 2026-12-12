@@ -1,6 +1,7 @@
 #pragma once
 
 #include <PanguRendererExport.h>
+#include <RenderScene.h>
 #include <RendererTypes.h>
 #include <Result.h>
 
@@ -9,6 +10,8 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
+#include <string_view>
 #include <thread>
 
 namespace pg::renderer
@@ -16,6 +19,7 @@ namespace pg::renderer
 namespace detail
 {
 class FrameBackend;
+class RenderSceneStore;
 struct FrameDraw;
 class RendererSessionFactory;
 class RendererSessionTestAccess;
@@ -35,12 +39,33 @@ public:
     // Open 绑定调用线程。除 RequestDetach 外，其余操作及未关闭会话的销毁均由该线程串行执行。
     [[nodiscard]] Status Open() noexcept;
     [[nodiscard]] Status Open(RendererOpenDesc desc) noexcept;
+    // 在会话线程重建设备和当前登记的场景资源。资源失败后可显式重试。
+    [[nodiscard]] Status Reopen(RendererOpenDesc desc) noexcept;
+    [[nodiscard]] std::optional<Error> RecoveryError() const noexcept;
+    [[nodiscard]] std::optional<Error> DeviceLostError() const noexcept;
+    // 场景操作由已打开会话的线程串行调用。标识跨设备重开保留，销毁场景或会话时失效。
+    [[nodiscard]] Result<SceneId> CreateScene() noexcept;
+    [[nodiscard]] Status DestroyScene(SceneId scene) noexcept;
+    [[nodiscard]] Result<MeshId> LoadMesh(SceneId scene, std::string_view key) noexcept;
+    [[nodiscard]] Result<TextureId> LoadTexture(SceneId scene, std::string_view key) noexcept;
+    [[nodiscard]] Result<MaterialId> CreateMaterial(SceneId scene, TextureId texture) noexcept;
+    [[nodiscard]] Result<InstanceId> AddInstance(SceneId scene, const InstanceDesc& desc) noexcept;
+    [[nodiscard]] Status UpdateInstance(SceneId scene, InstanceId instance, const InstanceDesc& desc) noexcept;
+    [[nodiscard]] Status RemoveInstance(SceneId scene, InstanceId instance) noexcept;
+    [[nodiscard]] Status SetSceneSyncComplete(SceneId scene, bool complete) noexcept;
+    // 仅清理逻辑实例。设备关闭后仍由最后一次 Open 的线程调用。
+    [[nodiscard]] Status RetireSceneInstances(SceneId scene, std::span<const InstanceId> instances) noexcept;
+    [[nodiscard]] Status Release(SceneId scene, MeshId mesh) noexcept;
+    [[nodiscard]] Status Release(SceneId scene, TextureId texture) noexcept;
+    [[nodiscard]] Status Release(SceneId scene, MaterialId material) noexcept;
     // 由 Application 为每次尝试分配新代次，挂接成功后保活窗口至 Detach 或 Close。
     [[nodiscard]] Status Attach(SurfaceId id, NativeSurface surface, PixelSize size) noexcept;
     // 会话线程同步解除指定代次的窗口借用。
     [[nodiscard]] Status Detach(SurfaceId id) noexcept;
     void RequestDetach(SurfaceId id) noexcept;
     [[nodiscard]] Status SetPaused(bool paused) noexcept;
+    [[nodiscard]] Result<FrameResult> PresentScene(SceneId scene, const RenderView& view,
+                                                   LinearColor clearColor) noexcept;
     [[nodiscard]] Result<FrameResult> Present(LinearColor color) noexcept;
     [[nodiscard]] Result<FrameResult> PresentIndexedMesh(LinearColor clearColor) noexcept;
     [[nodiscard]] Result<FrameResult> PresentIndexedMesh(LinearColor clearColor,
@@ -48,6 +73,7 @@ public:
     [[nodiscard]] Result<FrameResult> PresentTriangle(LinearColor clearColor,
                                                       const std::array<TriangleVertex, 3>& vertices) noexcept;
     // 会话线程同步清理并释放进程占用，返回已记录的首个错误。
+    // 终止本次运行并使其场景及资源引用失效。
     [[nodiscard]] Status Close() noexcept;
 
 private:
@@ -60,6 +86,9 @@ private:
     {
         kClosed,
         kOpen,
+        kRecoveryPaused,
+        kDeviceLost,
+        kDeviceLostClosed,
         kClosing,
     };
 
@@ -83,14 +112,22 @@ private:
     [[nodiscard]] bool IsDetachRequested() const noexcept;
     [[nodiscard]] bool TryAdmitSubmission() noexcept;
     void FinishSubmission() noexcept;
+    [[nodiscard]] Status OpenDevice(RendererOpenDesc desc) noexcept;
+    template <typename Id, typename Register, typename Load>
+    [[nodiscard]] Result<Id> LoadSceneFile(SceneId scene, std::string_view key, std::string_view prefix,
+                                           Register registerFile, Load load) noexcept;
+    [[nodiscard]] Status CanOperate(RendererStage stage) const noexcept;
+    [[nodiscard]] Error ObserveDeviceError(Error error) noexcept;
     [[nodiscard]] Status CanRender(RendererStage stage) const noexcept;
     [[nodiscard]] Result<FrameResult> PresentFrame(LinearColor color, detail::FrameDraw draw) noexcept;
-    void RetireAttachment() noexcept;
-    [[nodiscard]] FrameResult RetireForReattach() noexcept;
+    [[nodiscard]] Status RetireAttachment() noexcept;
+    [[nodiscard]] Status CloseDevice() noexcept;
+    [[nodiscard]] Result<FrameResult> RetireForReattach() noexcept;
     [[nodiscard]] Result<FrameResult> FailFrame(Error error) noexcept;
     void SetActiveSurface(SurfaceId id) noexcept;
 
     std::unique_ptr<detail::FrameBackend> Backend;
+    std::unique_ptr<detail::RenderSceneStore> Scenes;
     std::optional<Error> FirstCloseError;
     SessionState State = SessionState::kClosed;
     AttachmentState Attachment = AttachmentState::kNone;
@@ -99,6 +136,7 @@ private:
 
     mutable std::mutex PublicationMutex;
     std::thread::id Owner;
+    std::thread::id LastOwner;
     SurfaceId ActiveSurface;
     SubmissionState Submission = SubmissionState::kIdle;
 };

@@ -1,0 +1,18 @@
+#include "Scene.h.fsl"
+STRUCT(VSOutput)
+{
+    DATA(float4, position, SV_Position);
+    DATA(float2, screenPos, TEXCOORD0);
+};
+STRUCT(PSOutput)
+{
+    DATA(float, depth, SV_Depth);
+};
+ROOT_SIGNATURE(DefaultRootSignature)
+PSOutput PS_MAIN(VSOutput In)
+{
+    INIT_MAIN;
+    PSOutput result;
+    result.depth = asfloat(uint(gVisibility[PixelAddress(gFrame.extent.x, uint2(In.position.xy))] >> 32));
+    RETURN(result);
+}

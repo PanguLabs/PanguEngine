@@ -1,6 +1,7 @@
 #include "GraphicsApplication.h"
 #include "MobileGameConfig.h"
 #include "ProjectHost.h"
+#include <EcsModule.h>
 
 #include <ApplicationModule.h>
 #include <GameEntry.h>
@@ -62,7 +63,7 @@ public:
 #else
         app::detail::AppendSharedGameModules(modules, ModuleImagePath);
 #endif
-        const std::array queries{renderer::QueryRendererModule, app::QueryApplicationModule};
+        const std::array queries{renderer::QueryRendererModule, app::QueryApplicationModule, ecs::QueryEcsModule};
         if (auto status = project::StartProjectHost(Host, modules, queries); !status)
         {
             return status;
@@ -77,6 +78,10 @@ public:
             return status;
         }
         Entry = std::move(*game);
+        if (auto status = Entry->StartWorld(Host); !status)
+        {
+            return status;
+        }
         const auto access = renderer::AcquireRenderer(Host);
         if (!access)
         {
@@ -88,11 +93,16 @@ public:
             return std::unexpected(session.error());
         }
         Renderer = std::move(*session);
-        Graphics.emplace(*Renderer, renderer::RendererOpenDesc{
-                                        .Quad = Entry->GetQuad(),
-                                        .ProjectName = std::string{app::detail::kGameName},
-                                        .ShaderFiles = app::detail::GameShaders(),
-                                    });
+        Graphics.emplace(
+            *Renderer,
+            renderer::RendererOpenDesc{
+                .Quad = Entry->GetQuad(),
+                .ProjectName = std::string{app::detail::kGameName},
+                .ShaderFiles = app::detail::GameShaders(),
+                .AssetRoot =
+                    [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"CompiledAssets"].UTF8String,
+                .AssetFiles = app::detail::GameAssets(),
+            });
         return Graphics->Open();
     }
 
@@ -116,6 +126,7 @@ public:
 
     [[nodiscard]] Status Stop()
     {
+        const auto retired = Entry ? Entry->FinishWorld() : Status{};
         const auto closed = Graphics ? Graphics->Close() : Status{};
         Graphics.reset();
         Renderer.Release();
@@ -125,7 +136,7 @@ public:
             Entry.Release();
         }
         const auto stopped = Host.GetState() == engine::HostState::kReady ? project::CloseProjectHost(Host) : Status{};
-        return closed ? stopped : closed;
+        return retired ? (closed ? stopped : closed) : retired;
     }
 
 private:
@@ -193,6 +204,10 @@ private:
 
 - (void)drawFrame:(CADisplayLink*)sender
 {
+    if (!Game)
+    {
+        return;
+    }
     const auto frame = Game->Frame(self.window.rootViewController.view);
     if (!frame)
     {

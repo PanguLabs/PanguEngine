@@ -1,0 +1,27 @@
+#include "@FORGE_COMMON@/Graphics/FSL/defaults.h"
+#rootsig default.rootsig
+#end
+#rootsig compute.rootsig
+#end
+#pragma FT_ATOMICS_64
+#comp TVBClear.comp
+#include "@PANGU_TVB2@/Clear.comp.fsl"
+#end
+#comp TVBBins.comp
+#include "@PANGU_TVB2@/Bins.comp.fsl"
+#end
+#comp TVBFilter.comp
+#include "@PANGU_TVB2@/Filter.comp.fsl"
+#end
+#comp TVBRaster.comp
+#include "@PANGU_TVB2@/Raster.comp.fsl"
+#end
+#vert TVBFullscreen.vert
+#include "@TVB_EXAMPLE@/VisibilityBufferShade.vert.fsl"
+#end
+#frag TVBDepth.frag
+#include "@PANGU_TVB2@/Depth.frag.fsl"
+#end
+#frag TVBShade.frag
+#include "@PANGU_TVB2@/Shade.frag.fsl"
+#end

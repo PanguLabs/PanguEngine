@@ -1,0 +1,54 @@
+#include "Scene.h.fsl"
+STRUCT(VSOutput)
+{
+    DATA(float4, position, SV_Position);
+    DATA(float2, screenPos, TEXCOORD0);
+};
+float2 TexCoord(uint batch, uint vertex)
+{
+    uint packed;
+    BeginNonUniformResourceIndex(batch, 256);
+    packed = SCENE_WORD(gUvs, batch, vertex);
+    EndNonUniformResourceIndex();
+#if defined(VULKAN)
+    return unpackHalf2x16(packed);
+#elif defined(METAL)
+    return float2(as_type<half2>(packed));
+#else
+    return float2(f16tof32(packed & 65535), f16tof32(packed >> 16));
+#endif
+}
+STRUCT(ShadedPixel)
+{
+    DATA(float4, color, SV_Target0);
+    DATA(float, depth, SV_Depth);
+};
+ROOT_SIGNATURE(DefaultRootSignature)
+ShadedPixel PS_MAIN(VSOutput In)
+{
+    INIT_MAIN;
+    uint2 pixel = uint2(In.position.xy);
+    uint64_t packed = gVisibility[PixelAddress(gFrame.extent.x, pixel)];
+    uint id = uint(packed);
+    if ((id & 256u) == 0) discard;
+    uint batch = GetBatchIdFromTriData(id);
+    uint tri = GetTriIndexFromTriData(id);
+    uint ia = VertexIndex(batch,tri,0);
+    uint ib = VertexIndex(batch,tri,1);
+    uint ic = VertexIndex(batch,tri,2);
+    float4 a = ClipVertex(batch,ia);
+    float4 b = ClipVertex(batch,ib);
+    float4 c = ClipVertex(batch,ic);
+    float3 w = PerspectiveWeights(gFrame.extent.xy, pixel,a,b,c);
+    float2 uv0 = TexCoord(batch,ia);
+    float2 uv1 = TexCoord(batch,ib);
+    float2 uv2 = TexCoord(batch,ic);
+    float2 uv = w.x * uv0 + w.y * uv1 + w.z * uv2;
+    uint material = gFrame.records[batch].address.z;
+    ShadedPixel Out;
+    Out.depth = asfloat(uint(packed >> 32));
+    BeginNonUniformResourceIndex(material, 256);
+    Out.color = SampleLvlTex2D(gTextures[material], gSamplerPointClamp, uv, 0);
+    EndNonUniformResourceIndex();
+    RETURN(Out);
+}

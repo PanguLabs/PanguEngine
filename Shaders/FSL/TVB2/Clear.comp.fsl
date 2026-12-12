@@ -1,0 +1,10 @@
+#include "Scene.h.fsl"
+ROOT_SIGNATURE(ComputeRootSignature)
+NUM_THREADS(8,8,1)
+void CS_MAIN(SV_DispatchThreadID(uint3) threadId)
+{
+    INIT_MAIN;
+    if (threadId.x < gFrame.extent.x && threadId.y < gFrame.extent.y)
+        gVisibility[PixelAddress(gFrame.extent.x, threadId.xy)] = uint64_t(0);
+    RETURN();
+}

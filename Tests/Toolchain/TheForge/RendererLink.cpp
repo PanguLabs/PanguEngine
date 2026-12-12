@@ -16,7 +16,7 @@
 
 namespace
 {
-[[nodiscard]] bool CheckTriangleEntry(const pg::engine::EngineHost& host) noexcept
+[[nodiscard]] bool CheckRendererEntries(const pg::engine::EngineHost& host) noexcept
 {
     const auto renderer = pg::renderer::AcquireRenderer(host);
     if (!renderer)
@@ -36,11 +36,14 @@ namespace
     const auto frame = (*session)->PresentTriangle(kClearColor, kVertices);
     const auto indexed = (*session)->PresentIndexedMesh(kClearColor);
     const auto transformed = (*session)->PresentIndexedMesh(kClearColor, pg::renderer::MeshTransform{});
+    const auto retained = (*session)->PresentScene({}, {}, kClearColor);
+    constexpr auto kSceneError = pg::renderer::MakeRendererError(pg::renderer::RendererStage::kScene,
+                                                                 pg::renderer::RendererError::kInvalidState);
     // 越界索引在访问设备前被拒绝，使探针同时覆盖带几何的打开路径。
     constexpr pg::renderer::IndexedQuad kInvalidQuad{.Indices = {0, 1, 2, 0, 2, 4}};
     const auto open = (*session)->Open({.Quad = &kInvalidQuad});
     return !frame && frame.error() == kExpectedError && !indexed && indexed.error() == kExpectedError && !transformed &&
-           transformed.error() == kExpectedError && !open &&
+           transformed.error() == kExpectedError && !retained && retained.error() == kSceneError && !open &&
            open.error() == pg::renderer::MakeRendererError(pg::renderer::RendererStage::kOpen,
                                                            pg::renderer::RendererError::kInvalidVertex);
 }
@@ -70,10 +73,10 @@ int main()
     {
         return EXIT_FAILURE;
     }
-    const auto triangle = CheckTriangleEntry(host);
+    const auto entries = CheckRendererEntries(host);
     const auto begun = host.BeginShutdown(report);
     const auto closed = host.TryFinishShutdown(report);
-    return triangle && begun && closed ? EXIT_SUCCESS : EXIT_FAILURE;
+    return entries && begun && closed ? EXIT_SUCCESS : EXIT_FAILURE;
 #else
     return EXIT_SUCCESS;
 #endif

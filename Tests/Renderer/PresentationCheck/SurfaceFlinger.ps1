@@ -1,5 +1,11 @@
 function Get-ActivityPresentation([string]$activity) {
-    $layerPrefix = [regex]::Escape($activity)
+    $package, $class = $activity.Split('/', 2)
+    $qualified = if ($class.StartsWith('.')) { $package + $class } else { $class }
+    $names = @("$package/$qualified")
+    if ($qualified.StartsWith("$package.")) {
+        $names += "$package/" + $qualified.Substring($package.Length)
+    }
+    $layerPrefix = '(?:' + (($names | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')'
     $layers = @(foreach ($entry in (Invoke-Device shell dumpsys SurfaceFlinger --list)) {
         if ($entry -match "^RequestedLayerState\{($layerPrefix#\d+) parentId=") {
             $Matches[1]

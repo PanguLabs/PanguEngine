@@ -41,6 +41,17 @@
 
 ## Agent 工作方式
 
+- **子 Agent（Subagent）的模型能力不得超过主 Agent。** 模型能力同档时，子 Agent 的推理强度不得超过主 Agent。子 Agent 的模型能力较低时，可按任务需要适度提高推理档位。
+
+  以下示例按 GPT-6.2 系列的官方定位，将面向复杂任务的 `gpt-6.2-astra`（Astra）视为比面向日常工作的 `gpt-6.2-sol`（Sol）更高的模型能力档位。 [OpenAI 发布说明](https://openai.com/index/introducing-gpt-6-2-astra-sol/)
+
+  | 主 Agent（模型 / 推理档位） | 子 Agent（模型 / 推理档位） | 判定 |
+  | --- | --- | --- |
+  | `gpt-6.2-sol / high` | `gpt-6.2-sol / high` | 符合，模型和推理档位相同 |
+  | `gpt-6.2-sol / high` | `gpt-6.2-sol / xhigh` | 超出推理强度上限 |
+  | `gpt-6.2-astra / high` | `gpt-6.2-sol / high` | 符合，模型能力较低且推理档位相同 |
+  | `gpt-6.2-astra / high` | `gpt-6.2-sol / xhigh` | 符合，模型能力较低，可按任务需要提高推理档位 |
+
 - 本项目可通过 **Codex** 或 **ChatGPT Web + Desktop Commander** 进入。
 - 从 **Codex** 进入时，使用当前 Agent 提供的本地文件和终端工具。
 - 从 **ChatGPT Web** 进入时，**不要调用 Codex**；优先使用 ChatGPT Web 中已安装的插件，通过 **Desktop Commander** 访问和操作本地仓库。

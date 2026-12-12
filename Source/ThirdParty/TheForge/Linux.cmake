@@ -4,7 +4,7 @@ pkg_check_modules(ForgeX11 REQUIRED x11)
 list(
     APPEND forgeSources
     ${forgeCompressionSources}
-    Graphics/Vulkan/Vulkan.c
+
     Graphics/Vulkan/Vulkan_Cxx.cpp
     Graphics/Vulkan/VulkanRaytracing.c
     OS/Linux/LinuxFileSystem.c

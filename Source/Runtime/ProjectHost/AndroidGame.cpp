@@ -4,6 +4,7 @@
 #include "Platform/AndroidJniThread.h"
 #include "ProjectHost.h"
 #include <ApplicationModule.h>
+#include <EcsModule.h>
 #include <EngineHost.h>
 #include <GameEntry.h>
 #include <ModuleDescriptor.h>
@@ -106,11 +107,16 @@ Status RunAndroidProject(const ANativeActivity& activity, GraphicsApplicationPla
     const auto directory = std::filesystem::path{image.dli_fname}.parent_path();
     AppendSharedGameModules(modules, [&](const char* name) { return directory / name; });
 #endif
-    constexpr std::array<module::QueryModuleFn, 2> kQueries{renderer::QueryRendererModule, QueryApplicationModule};
-    const auto run = [&](const engine::EngineHost& host)
+    constexpr std::array kQueries{renderer::QueryRendererModule, QueryApplicationModule, ecs::QueryEcsModule};
+    const auto run = [&](engine::EngineHost& host)
     {
         return RunActivityEntry(host, kGameModule, kGameName, *scene, platform,
-                                {.ProjectName = std::string{kGameName}, .ShaderFiles = GameShaders()});
+                                {
+                                    .ProjectName = std::string{kGameName},
+                                    .ShaderFiles = GameShaders(),
+                                    .AssetRoot = "CompiledAssets",
+                                    .AssetFiles = GameAssets(),
+                                });
     };
     return project::RunProjectHost(modules, kQueries, run).Outcome;
 }

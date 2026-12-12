@@ -1,0 +1,50 @@
+#include "Scene.h.fsl"
+ROOT_SIGNATURE(ComputeRootSignature)
+NUM_THREADS(256,1,1)
+void CS_MAIN(SV_GroupThreadID(uint3) lane, SV_GroupID(uint3) groupId)
+{
+    INIT_MAIN;
+    FilterBatchData group = gBatches.groups[groupId.x];
+    if (lane.x < group.faceCount)
+    {
+        uint batch = group.meshIndex;
+        uint tri = group.indexOffset / 3 + lane.x;
+        uint id = packTriangleData(tri, 0, batch) | 256u;
+        uint ia = VertexIndex(batch, tri, 0);
+        uint ib = VertexIndex(batch, tri, 1);
+        uint ic = VertexIndex(batch, tri, 2);
+        float4 a = ClipVertex(batch, ia);
+        float4 b = ClipVertex(batch, ib);
+        float4 c = ClipVertex(batch, ic);
+        if (max(max(a.w,b.w),c.w) > 0)
+        {
+            int2 lo = int2(0,0), hi = int2(gFrame.extent.xy) - 1;
+            if (min(min(a.w,b.w),c.w) > 0)
+            {
+                float2 p = Screen(gFrame.extent.xy,a).xy, q = Screen(gFrame.extent.xy,b).xy, r = Screen(gFrame.extent.xy,c).xy;
+                lo = int2(clamp(floor(min(min(p,q),r)), float2(0,0), float2(gFrame.extent.xy)));
+                hi = int2(clamp(ceil(max(max(p,q),r)), float2(-1,-1), float2(hi)));
+            }
+            if (lo.x <= hi.x && lo.y <= hi.y)
+            {
+                uint2 size = uint2(hi - lo + 1);
+                if (size.x * size.y < SMALL_TRIANGLE_THRESHOLD)
+                {
+                    RasterBox(gFrame.extent.xy,lo,hi,id,a,b,c);
+                }
+                else
+                {
+                    for (uint y = uint(lo.y) / BIN_SIZE; y <= uint(hi.y) / BIN_SIZE; ++y)
+                        for (uint x = uint(lo.x) / BIN_SIZE; x <= uint(hi.x) / BIN_SIZE; ++x)
+                        {
+                            uint bin = y * gFrame.extent.z + x;
+                            uint slot;
+                            AtomicAdd(gBins[bin], 1u, slot);
+                            gBins[BinCount(gFrame.extent) + bin * gFrame.extent.w + slot] = id;
+                        }
+                }
+            }
+        }
+    }
+    RETURN();
+}

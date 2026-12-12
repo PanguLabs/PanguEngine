@@ -11,12 +11,13 @@ add_library(
     Private/ApplicationModule.cpp
     Private/GameEntry.cpp
     Private/GraphicsApplication.cpp
+    Private/WorldRenderScene.cpp
 )
 add_library(Pangu::Application ALIAS PanguApplication)
 pangu_configure_module(PanguApplication EXPORT_MACRO PG_APPLICATION_API)
 target_include_directories(PanguApplication PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Public")
 target_include_directories(PanguApplication PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../Renderer/Private")
-target_link_libraries(PanguApplication PUBLIC Pangu::Renderer PRIVATE Pangu::EngineHost)
+target_link_libraries(PanguApplication PUBLIC Pangu::Renderer Pangu::ECS PRIVATE Pangu::EngineHost)
 
 pangu_export_module_query(
     TARGET PanguApplication

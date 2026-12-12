@@ -13,10 +13,13 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <limits>
 #include <memory>
 #include <optional>
+#include <string>
+#include <utility>
 
 namespace pg::app
 {
@@ -154,6 +157,354 @@ private:
     unsigned* Starts;
     unsigned Frames{};
 };
+
+class RecoveryGame final
+{
+public:
+    explicit RecoveryGame(FakeFrameBackend& backend)
+        : Backend(&backend)
+    {
+    }
+
+    [[nodiscard]] static Status Start(std::string_view /*project*/, std::string_view /*scene*/) noexcept { return {}; }
+    static void Stop() noexcept {}
+
+    [[nodiscard]] Result<app::LoopControl> Frame(app::GraphicsContext& graphics) noexcept
+    {
+        if (++Frames == 1)
+        {
+            return FailReopen(graphics);
+        }
+
+        const RenderView view{.WorldToClip = kIdentity};
+        for (const auto& candidate : {view, RenderView{}})
+        {
+            const auto draw = graphics.PresentScene(Scene, candidate, {});
+            EXPECT_FALSE(draw);
+            if (!draw)
+            {
+                EXPECT_EQ(draw.error(), RecoveryFailure);
+            }
+            EXPECT_EQ(Backend->Observations().DeviceOpens, 2U);
+            EXPECT_EQ(Backend->Observations().SuccessfulSubmissions, 0U);
+        }
+
+        if (const auto removed = graphics.RemoveInstance(Scene, Second); !removed)
+        {
+            return std::unexpected(removed.error());
+        }
+        const auto texture = graphics.LoadTexture(Scene, "new");
+        if (!texture)
+        {
+            return std::unexpected(texture.error());
+        }
+        const auto material = graphics.CreateMaterial(Scene, *texture);
+        if (!material)
+        {
+            return std::unexpected(material.error());
+        }
+        const auto oldMaterial = std::exchange(Desc.Material, *material);
+        EXPECT_TRUE(graphics.AddInstance(Scene, Desc));
+        EXPECT_TRUE(graphics.UpdateInstance(Scene, First, Desc));
+        EXPECT_TRUE(graphics.Release(Scene, oldMaterial));
+        EXPECT_TRUE(graphics.Release(Scene, OldTexture));
+        EXPECT_EQ(Backend->Observations().TextureLoads, 2U);
+        EXPECT_EQ(Backend->Observations().DeviceOpens, 2U);
+
+        if (const auto reopened = graphics.ReopenGraphics(); !reopened)
+        {
+            return std::unexpected(reopened.error());
+        }
+        EXPECT_EQ(Backend->Observations().DeviceOpens, 3U);
+        EXPECT_EQ(Backend->Observations().MeshLoads, 3U);
+        EXPECT_EQ(Backend->Observations().TextureLoads, 3U);
+        EXPECT_EQ(graphics.PresentScene(Scene, view, {}), FrameResult::kPresentRequested);
+        return app::LoopControl::kStop;
+    }
+
+private:
+    [[nodiscard]] Result<app::LoopControl> FailReopen(app::GraphicsContext& graphics) noexcept
+    {
+        const auto scene = graphics.CreateScene();
+        if (!scene)
+        {
+            return std::unexpected(scene.error());
+        }
+        Scene = *scene;
+        const auto mesh = graphics.LoadMesh(Scene, "mesh");
+        const auto texture = graphics.LoadTexture(Scene, "old");
+        if (!mesh || !texture)
+        {
+            return std::unexpected(mesh ? texture.error() : mesh.error());
+        }
+        OldTexture = *texture;
+        const auto material = graphics.CreateMaterial(Scene, OldTexture);
+        if (!material)
+        {
+            return std::unexpected(material.error());
+        }
+        Desc = {.Mesh = *mesh, .Material = *material, .World = kIdentity};
+        const auto first = graphics.AddInstance(Scene, Desc);
+        const auto second = graphics.AddInstance(Scene, Desc);
+        if (!first || !second)
+        {
+            return std::unexpected(first ? second.error() : first.error());
+        }
+        First = *first;
+        Second = *second;
+
+        Backend->Controls().FailTextureMember = "Textures/old";
+        const auto reopened = graphics.ReopenGraphics();
+        EXPECT_FALSE(reopened);
+        if (reopened)
+        {
+            return app::LoopControl::kStop;
+        }
+        RecoveryFailure = reopened.error();
+        EXPECT_EQ(GetRendererCause(reopened.error()), RendererError::kInvalidAsset);
+        EXPECT_EQ(Backend->Observations().MeshLoads, 2U);
+        EXPECT_EQ(Backend->Observations().MeshReleases, 2U);
+        EXPECT_EQ(Backend->Observations().TextureReleases, 2U);
+        return app::LoopControl::kContinue;
+    }
+
+    static constexpr MeshTransform kIdentity{.Elements = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}};
+    FakeFrameBackend* Backend;
+    unsigned Frames{};
+    SceneId Scene;
+    InstanceDesc Desc;
+    InstanceId First;
+    InstanceId Second;
+    TextureId OldTexture;
+    std::optional<Error> RecoveryFailure;
+};
+
+TEST(SceneRecovery, FailureCanBeHandledAcrossFrameCallbacks)
+{
+    FakeFrameBackend* backend{};
+    auto session = RendererSessionTestAccess::Make(backend);
+    backend->Controls().MeshLayout = {
+        .IndexCount = 3,
+        .VertexCount = 3,
+        .Ranges = {{.FirstIndex = 0, .IndexCount = 3}},
+    };
+    TestWindow window;
+    app::GameEntry entry(std::make_unique<RecoveryGame>(*backend));
+
+    testing::internal::CaptureStderr();
+    const auto completed = app::detail::RunGraphicsSession(
+        session, window, entry,
+        {.AssetFiles = {{"mesh", "Meshes/shared"}, {"old", "Textures/old"}, {"new", "Textures/new"}}});
+    const auto diagnostic = testing::internal::GetCapturedStderr();
+    EXPECT_TRUE(completed);
+    EXPECT_NE(diagnostic.find("old"), std::string::npos);
+    EXPECT_NE(diagnostic.find("invalid"), std::string::npos);
+    EXPECT_EQ(backend->Observations().SuccessfulSubmissions, 1U);
+}
+
+constexpr NativeErrorCode kNativeDeviceLost{.Source = NativeErrorSourceId{7}, .Value = -61};
+constexpr auto kDeviceLost = MakeRendererError(RendererStage::kSubmit, RendererError::kDeviceLost, kNativeDeviceLost);
+
+enum class DeviceLossPoint : std::uint8_t
+{
+    kPresent,
+    kBeforeRetire,
+    kDuringRetire,
+    kDuringClose,
+};
+
+class DeviceLostGame final
+{
+public:
+    DeviceLostGame(FakeFrameBackend& backend, unsigned& frames, DeviceLossPoint lossPoint = DeviceLossPoint::kPresent)
+        : Backend(&backend)
+        , Frames(&frames)
+        , LossPoint(lossPoint)
+    {
+    }
+
+    [[nodiscard]] static Status Start(std::string_view /*project*/, std::string_view /*scene*/) noexcept { return {}; }
+    static void Stop() noexcept {}
+
+    [[nodiscard]] Result<app::LoopControl> Frame(app::GraphicsContext& graphics) noexcept
+    {
+        switch (++*Frames)
+        {
+        case 1:
+            EXPECT_EQ(graphics.Present({}), FrameResult::kPresentRequested);
+            return app::LoopControl::kContinue;
+        case 2:
+            if (LossPoint != DeviceLossPoint::kPresent)
+            {
+                switch (LossPoint)
+                {
+                case DeviceLossPoint::kBeforeRetire:
+                    Backend->Controls().LostBeforeDrain = kNativeDeviceLost;
+                    break;
+                case DeviceLossPoint::kDuringRetire:
+                    Backend->Controls().LostDuringRetire = kNativeDeviceLost;
+                    Backend->Controls().LostDuringClose =
+                        NativeErrorCode{.Source = NativeErrorSourceId{8}, .Value = -62};
+                    break;
+                case DeviceLossPoint::kDuringClose:
+                    Backend->Controls().LostDuringClose = kNativeDeviceLost;
+                    break;
+                case DeviceLossPoint::kPresent:
+                    break;
+                }
+                const auto expected =
+                    MakeRendererError(RendererStage::kDrain, RendererError::kDeviceLost, kNativeDeviceLost);
+                ExpectLost(graphics.ReopenGraphics(), expected);
+                ExpectLost(graphics.Present({}), expected);
+                return app::LoopControl::kContinue;
+            }
+            Backend->Controls().NextPresentError = kDeviceLost;
+            ExpectLost(graphics.Present({}));
+            ExpectLost(graphics.ReopenGraphics());
+            ExpectLost(graphics.Present({}));
+            return app::LoopControl::kContinue;
+        default:
+            ADD_FAILURE() << "The host ran another frame after device loss";
+            return app::LoopControl::kStop;
+        }
+    }
+
+private:
+    static void ExpectLost(const auto& result, Error expected = kDeviceLost)
+    {
+        ASSERT_FALSE(result);
+        EXPECT_EQ(result.error(), expected);
+    }
+    FakeFrameBackend* Backend;
+    unsigned* Frames;
+    DeviceLossPoint LossPoint;
+};
+
+TEST(SceneRecovery, DeviceLostStopsHostEvenWhenGameContinues)
+{
+    FakeFrameBackend* backend{};
+    auto session = RendererSessionTestAccess::Make(backend);
+    TestWindow window;
+    unsigned frames{};
+    app::GameEntry entry(std::make_unique<DeviceLostGame>(*backend, frames));
+
+    const auto completed = app::detail::RunGraphicsSession(session, window, entry);
+    ASSERT_FALSE(completed);
+    EXPECT_EQ(completed.error(), kDeviceLost);
+    EXPECT_EQ(frames, 2U);
+    EXPECT_EQ(backend->Observations().DeviceOpens, 1U);
+    EXPECT_EQ(backend->Observations().SuccessfulSubmissions, 2U);
+}
+
+TEST(SceneRecovery, ReopenChecksOldDeviceBeforeOpeningReplacement)
+{
+    FakeFrameBackend* backend{};
+    auto session = RendererSessionTestAccess::Make(backend);
+    TestWindow window;
+    unsigned frames{};
+    app::GameEntry entry(std::make_unique<DeviceLostGame>(*backend, frames, DeviceLossPoint::kBeforeRetire));
+
+    const auto completed = app::detail::RunGraphicsSession(session, window, entry);
+    ASSERT_FALSE(completed);
+    EXPECT_EQ(completed.error(),
+              MakeRendererError(RendererStage::kDrain, RendererError::kDeviceLost, kNativeDeviceLost));
+    EXPECT_EQ(frames, 2U);
+    EXPECT_EQ(backend->Observations().DeviceOpens, 1U);
+    EXPECT_EQ(backend->Observations().SuccessfulSubmissions, 1U);
+}
+
+TEST(SceneRecovery, ReopenStopsIfOldDeviceIsLostDuringDrain)
+{
+    for (const auto point : {DeviceLossPoint::kDuringRetire, DeviceLossPoint::kDuringClose})
+    {
+        FakeFrameBackend* backend{};
+        auto session = RendererSessionTestAccess::Make(backend);
+        TestWindow window;
+        unsigned frames{};
+        app::GameEntry entry(std::make_unique<DeviceLostGame>(*backend, frames, point));
+
+        const auto completed = app::detail::RunGraphicsSession(session, window, entry);
+        EXPECT_FALSE(completed);
+        if (!completed)
+        {
+            EXPECT_EQ(completed.error(),
+                      MakeRendererError(RendererStage::kDrain, RendererError::kDeviceLost, kNativeDeviceLost));
+        }
+        EXPECT_EQ(frames, 2U);
+        EXPECT_EQ(backend->Observations().DeviceOpens, 1U);
+        EXPECT_EQ(backend->Observations().SuccessfulSubmissions, 1U);
+        const auto& events = backend->Observations().Events;
+        EXPECT_EQ(std::ranges::count(events, BackendCall::kRetireSurface, &BackendEvent::Call), 1);
+        EXPECT_EQ(std::ranges::count(events, BackendCall::kClose, &BackendEvent::Call), 1);
+    }
+}
+
+class StickyFrameFailureGame final
+{
+public:
+    StickyFrameFailureGame(FakeFrameBackend& backend, app::LoopControl handled)
+        : Backend(&backend)
+        , Handled(handled)
+    {
+    }
+
+    [[nodiscard]] static Status Start(std::string_view /*project*/, std::string_view /*scene*/) noexcept { return {}; }
+    static void Stop() noexcept {}
+
+    [[nodiscard]] Result<app::LoopControl> Frame(app::GraphicsContext& graphics) noexcept
+    {
+        if (std::exchange(Entered, true))
+        {
+            ADD_FAILURE() << "The host ran another callback after a sticky frame error";
+            return app::LoopControl::kStop;
+        }
+        const auto scene = graphics.CreateScene();
+        if (!scene)
+        {
+            return std::unexpected(scene.error());
+        }
+        const auto texture = graphics.LoadTexture(*scene, "old");
+        if (!texture)
+        {
+            return std::unexpected(texture.error());
+        }
+
+        Backend->FailNext(RendererStage::kAcquire, RendererError::kNativeFailure, kNativeDeviceLost);
+        const auto presented = graphics.Present({});
+        EXPECT_FALSE(presented);
+        Backend->Controls().FailTextureMember = "Textures/old";
+        const auto reopened = graphics.ReopenGraphics();
+        EXPECT_FALSE(reopened);
+        if (!reopened)
+        {
+            EXPECT_EQ(GetRendererCause(reopened.error()), RendererError::kInvalidAsset);
+        }
+        return Handled;
+    }
+
+private:
+    FakeFrameBackend* Backend;
+    app::LoopControl Handled;
+    bool Entered{};
+};
+
+TEST(SceneRecovery, FailedResourceRecoveryPreservesStickyFrameFailure)
+{
+    for (const auto handled : {app::LoopControl::kContinue, app::LoopControl::kStop})
+    {
+        FakeFrameBackend* backend{};
+        auto session = RendererSessionTestAccess::Make(backend);
+        TestWindow window;
+        app::GameEntry entry(std::make_unique<StickyFrameFailureGame>(*backend, handled));
+
+        const auto completed =
+            app::detail::RunGraphicsSession(session, window, entry, {.AssetFiles = {{"old", "Textures/old"}}});
+        ASSERT_FALSE(completed);
+        EXPECT_EQ(completed.error(),
+                  MakeRendererError(RendererStage::kAcquire, RendererError::kNativeFailure, kNativeDeviceLost));
+        EXPECT_EQ(backend->Observations().SuccessfulSubmissions, 0U);
+    }
+}
 
 TEST(Application, DrawableRestorationResumesSameGame)
 {

@@ -23,6 +23,7 @@ enum class BackendCall : std::uint8_t
 {
     kOpen,
     kAttach,
+    kWaitCommandFence,
     kPrepareTriangle,
     kAcquire,
     kSubmit,
@@ -56,6 +57,8 @@ struct BackendGate
 
 struct BackendControls
 {
+    SceneMeshLayout MeshLayout;
+    std::string_view FailTextureMember;
     BackendGate* OpenGate{};
     BackendGate* AttachGate{};
     BackendGate* CloseGate{};
@@ -64,10 +67,21 @@ struct BackendControls
     BackendGate* PresentGate{};
     AcquireResult NextAcquire = AcquireResult::kReady;
     std::optional<Error> NextTrianglePreparationError;
+    std::optional<Error> NextPresentError;
+    std::optional<NativeErrorCode> LostDuringCommandWait;
+    std::optional<NativeErrorCode> LostBeforeDrain;
+    std::optional<NativeErrorCode> LostDuringRetire;
+    std::optional<NativeErrorCode> LostDuringClose;
 };
 
 struct BackendObservations
 {
+    std::size_t MeshLoads{};
+    std::size_t MeshReleases{};
+    std::size_t TextureLoads{};
+    std::size_t TextureReleases{};
+    std::size_t DeviceOpens{};
+    std::size_t SubmitHealthChecks{};
     std::uint64_t IndexedSubmissions{};
     std::uint64_t QuadOpens{};
     std::uint64_t SuccessfulSubmissions{};
@@ -96,6 +110,7 @@ public:
             ++History.QuadOpens;
         }
         ++DeviceSerial;
+        ++History.DeviceOpens;
         Record(BackendCall::kOpen);
         if (Script.OpenGate != nullptr)
         {
@@ -103,6 +118,28 @@ public:
         }
         return TakeFailure(RendererStage::kOpen);
     }
+
+    [[nodiscard]] Status LoadMeshResource(MeshId id, std::string_view member,
+                                          std::string_view& /*failureDetail*/) noexcept override
+    {
+        ++History.MeshLoads;
+        Meshes.emplace(id, member);
+        return TakeFailure(RendererStage::kScene);
+    }
+    [[nodiscard]] Status LoadTextureResource(TextureId id, std::string_view member,
+                                             std::string_view& /*failureDetail*/) noexcept override
+    {
+        ++History.TextureLoads;
+        Textures.emplace(id, member);
+        if (member == Script.FailTextureMember)
+        {
+            return std::unexpected(MakeRendererError(RendererStage::kScene, RendererError::kInvalidAsset));
+        }
+        return TakeFailure(RendererStage::kScene);
+    }
+    [[nodiscard]] const SceneMeshLayout& MeshLayout(MeshId /*id*/) const noexcept override { return Script.MeshLayout; }
+    void ReleaseResource(MeshId id) noexcept override { History.MeshReleases += Meshes.erase(id); }
+    void ReleaseResource(TextureId id) noexcept override { History.TextureReleases += Textures.erase(id); }
 
     [[nodiscard]] Status Attach(NativeSurface /*surface*/, PixelSize /*size*/) noexcept override
     {
@@ -112,13 +149,6 @@ public:
             Script.AttachGate->Pause();
         }
         return TakeFailure(RendererStage::kAttach);
-    }
-
-    [[nodiscard]] Status PrepareGeometry(FrameDraw /*draw*/) noexcept override
-    {
-        Record(BackendCall::kPrepareTriangle);
-        const auto error = std::exchange(Script.NextTrianglePreparationError, std::nullopt);
-        return error ? Status{std::unexpected(*error)} : Status{};
     }
 
     [[nodiscard]] Result<AcquireResult> Acquire() noexcept override
@@ -158,27 +188,69 @@ public:
         return {};
     }
 
-    void PresentImage() noexcept override
+    [[nodiscard]] Status PresentImage() noexcept override
     {
         Record(BackendCall::kPresent);
         if (Script.PresentGate != nullptr)
         {
             Script.PresentGate->Pause();
         }
+        const auto error = std::exchange(Script.NextPresentError, std::nullopt);
+        return error ? Status{std::unexpected(*error)} : Status{};
     }
 
-    void RetireSurface() noexcept override { Record(BackendCall::kRetireSurface); }
-
-    void Close() noexcept override
+    [[nodiscard]] Status CheckDevice(RendererStage stage) noexcept override
     {
+        if (stage == RendererStage::kSubmit)
+        {
+            ++History.SubmitHealthChecks;
+        }
+        if (const auto lost = std::exchange(Script.LostBeforeDrain, std::nullopt))
+        {
+            return std::unexpected(MakeRendererError(stage, RendererError::kDeviceLost, *lost));
+        }
+        return {};
+    }
+
+    [[nodiscard]] Status RetireSurface() noexcept override
+    {
+        Record(BackendCall::kRetireSurface);
+        if (const auto lost = std::exchange(Script.LostDuringRetire, std::nullopt))
+        {
+            Script.LostBeforeDrain = lost;
+        }
+        return CheckDevice(RendererStage::kDrain);
+    }
+
+    [[nodiscard]] Status Close() noexcept override
+    {
+        History.MeshReleases += Meshes.size();
+        History.TextureReleases += Textures.size();
+        Meshes.clear();
+        Textures.clear();
         Record(BackendCall::kClose);
         if (Script.CloseGate != nullptr)
         {
             Script.CloseGate->Pause();
         }
+        Script.LostBeforeDrain = std::exchange(Script.LostDuringClose, std::nullopt);
+        return CheckDevice(RendererStage::kDrain);
     }
 
 private:
+    [[nodiscard]] Status PrepareGeometry(FrameDraw /*draw*/) noexcept override
+    {
+        Record(BackendCall::kPrepareTriangle);
+        const auto error = std::exchange(Script.NextTrianglePreparationError, std::nullopt);
+        return error ? Status{std::unexpected(*error)} : Status{};
+    }
+
+    void WaitForCommandFence() noexcept override
+    {
+        Record(BackendCall::kWaitCommandFence);
+        Script.LostBeforeDrain = std::exchange(Script.LostDuringCommandWait, std::nullopt);
+    }
+
     [[nodiscard]] Status TakeFailure(RendererStage stage) noexcept
     {
         const auto error = std::exchange(Failures.at(static_cast<std::size_t>(stage)), std::nullopt);
@@ -196,15 +268,19 @@ private:
         });
     }
 
+    std::map<MeshId, std::string> Meshes;
+    std::map<TextureId, std::string> Textures;
     BackendControls Script;
     BackendObservations History;
-    std::array<std::optional<Error>, static_cast<std::size_t>(RendererStage::kSubmit) + 1> Failures;
+    std::array<std::optional<Error>, static_cast<std::size_t>(RendererStage::kScene) + 1> Failures;
     std::uint64_t DeviceSerial{};
 };
 
 class RendererSessionTestAccess final
 {
 public:
+    [[nodiscard]] static RenderSceneStore& Scenes(RendererSession& session) noexcept { return *session.Scenes; }
+
     [[nodiscard]] static RendererSession Make(std::unique_ptr<FrameBackend> backend) noexcept
     {
         return RendererSession{std::move(backend)};

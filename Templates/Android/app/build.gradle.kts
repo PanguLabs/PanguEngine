@@ -23,6 +23,14 @@ abstract class StageForgeAssets : DefaultTask() {
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val compiledShaders: DirectoryProperty
 
+    @get:Optional
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val compiledAssets: DirectoryProperty
+
+    @get:Input
+    abstract val compiledAssetFiles: SetProperty<String>
+
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val projectAssets: ConfigurableFileCollection
@@ -39,6 +47,9 @@ abstract class StageForgeAssets : DefaultTask() {
 
     @TaskAction
     fun stage() {
+        // 同一 NTFS 目录项可有不同大小写拼写。变体的生成目录只在任务失效时重建，
+        // 避免 Sync 清除旧拼写时同时移除刚写入的新目录项。
+        files.delete { delete(outputDirectory) }
         files.sync {
             into(outputDirectory)
             from(pathStatement)
@@ -48,6 +59,12 @@ abstract class StageForgeAssets : DefaultTask() {
             }
             if (compiledShaders.isPresent) into("CompiledShaders") {
                 from(compiledShaders)
+            }
+            for (member in compiledAssetFiles.get()) {
+                from(compiledAssets.file(member)) {
+                    into("CompiledAssets/" + member.substringBeforeLast('/'))
+                    rename { member.substringAfterLast('/') }
+                }
             }
             into("Assets") { from(projectAssets) }
             into("Config") { from(projectConfig) }
@@ -86,6 +103,8 @@ val projectApplicationId = projectName?.let { name ->
     "org.panguengine.${if (segment.first().isLetter()) segment else "p_$segment"}"
 }
 val nativeEntry = if (selectedProject == null) "PanguPresentationCheck" else "PanguPackagedGame"
+val presentationProbe = providers.gradleProperty("panguPresentationProbe").orNull == "true"
+require(!presentationProbe || selectedProject != null) { "panguPresentationProbe requires panguProject." }
 val apkProjectName = projectName?.let { name ->
     name.split('-', '_').joinToString("") { it.replaceFirstChar(Char::uppercaseChar) }.ifEmpty { name }
 } ?: nativeEntry
@@ -120,6 +139,8 @@ android {
         applicationId = projectApplicationId ?: namespace
         manifestPlaceholders["gameLabel"] = selectedProject?.name ?: "Presentation Check"
         manifestPlaceholders["nativeEntry"] = nativeEntry
+        manifestPlaceholders["activityName"] = if (presentationProbe)
+            "org.panguengine.presentationcheck.PresentationProbeActivity" else "android.app.NativeActivity"
         minSdk = 29
         targetSdk = 29
         versionCode = 1
@@ -160,6 +181,9 @@ android {
         buildStagingDirectory = gradleBuildRoot.dir("CMake").asFile
     }
     buildFeatures.prefab = true
+    if (presentationProbe) {
+        sourceSets.getByName("main").java.srcDir(engine.dir("Tests/Renderer/PresentationCheck/AndroidProbe/java"))
+    }
     packaging.jniLibs.useLegacyPackaging = true
 }
 
@@ -178,14 +202,31 @@ androidComponents.onVariants { variant ->
         pathStatement.set(androidTemplate.file("PathStatement.txt"))
         gpuData.set(forge.file("Common_3/OS/Android/android_gpu.data"))
         gpuConfig.set(androidTemplate.file("GPUCfg/gpu.cfg"))
+        compiledAssetFiles.convention(emptySet())
         if (selectedProject != null) {
             projectAssets.from(selectedProject.resolve("Assets"))
             projectConfig.from(selectedProject.resolve("Config"))
             compiledShaders.set(layout.dir(providers.fileContents(nativeShaderRoot.file("ShaderRoot.txt")).asText.map { file(it) }))
+            compiledAssets.set(layout.dir(providers.fileContents(nativeShaderRoot.file("AssetRoot.txt")).asText.map { file(it) }))
+            compiledAssetFiles.set(providers.fileContents(nativeShaderRoot.file("AssetFiles.txt")).asText.map {
+                it.lineSequence().filter(String::isNotEmpty).toSet()
+            })
         }
         outputDirectory.set(layout.buildDirectory.dir("generated/forgeAssets/${variant.name}"))
     }
     variant.sources.assets?.addGeneratedSourceDirectory(stageForgeAssets, StageForgeAssets::outputDirectory)
+    if (selectedProject != null) {
+        // 仅改变大小写时 Gradle 的文件增量可能仍引用旧 NTFS 目录项。逻辑名集合变化
+        // 作为普通输入，要求 AGP 重新生成本变体的合并、压缩和打包索引。
+        val assetConsumers = setOf(
+            variant.computeTaskName("merge", "Assets"),
+            variant.computeTaskName("compress", "Assets"),
+            "package${variant.name.replaceFirstChar(Char::uppercaseChar)}",
+        )
+        tasks.matching { it.name in assetConsumers }.configureEach {
+            inputs.property("panguCompiledAssetFiles", stageForgeAssets.flatMap { it.compiledAssetFiles })
+        }
+    }
 }
 
 dependencies {

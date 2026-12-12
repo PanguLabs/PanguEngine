@@ -1,7 +1,9 @@
 #include "OriginGameModule.h"
+#include "RetainedScene.h"
 #include <PanguPlatform.h>
 
 #include <ApplicationModule.h>
+#include <EcsModule.h>
 #include <Error.h>
 #include <GameEntry.h>
 #include <ModuleDescriptor.h>
@@ -16,6 +18,7 @@
 #include <expected>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <print>
 #include <string_view>
 #include <system_error>
@@ -82,6 +85,11 @@ class Game final
 public:
     [[nodiscard]] Status Start([[maybe_unused]] std::string_view project, std::string_view scene) noexcept
     {
+        if (scene == "retained-scene")
+        {
+            Retained.emplace();
+            return {};
+        }
         Observing = HasSignal("observe-scenes");
         if (scene == "clear")
         {
@@ -104,13 +112,30 @@ public:
         }
         return {};
     }
-    void Stop() noexcept {}
+    [[nodiscard]] bool UsesWorld() const noexcept { return Retained.has_value(); }
+    [[nodiscard]] Status BindWorld(const engine::EngineHost& host, module::ScopeHandle world) noexcept
+    {
+        if (Retained)
+        {
+            return Retained->BindWorld(host, world);
+        }
+        return {};
+    }
+    void Stop() noexcept { Retained.reset(); }
     [[nodiscard]] const renderer::IndexedQuad* GetQuad() const noexcept
     {
+        if (Retained)
+        {
+            return RetainedScene::GetQuad();
+        }
         return Selected == Scene::kIndexedMesh || Selected == Scene::kMeshTransform ? &kFixtureQuad : nullptr;
     }
     [[nodiscard]] Result<app::LoopControl> Frame(app::GraphicsContext& graphics) noexcept
     {
+        if (Retained)
+        {
+            return Retained->Frame(graphics);
+        }
         const bool reopen = Observing && !Reopened && GetQuad() != nullptr && HasSignal("reopen");
         if (reopen)
         {
@@ -212,6 +237,7 @@ private:
     {
         return {.Elements = {0.4F, 0, 0, 0, 0, 0.4F, 0, 0, 0, 0, 1, 0, x, 0, 0, 1}};
     }
+    std::optional<RetainedScene> Retained;
     Scene Selected{Scene::kMeshTransform};
     std::string_view Label{"indexed-mesh"};
     std::chrono::steady_clock::time_point Epoch{std::chrono::steady_clock::now()};
@@ -220,7 +246,10 @@ private:
     bool Observing{};
     bool Reopened{};
 };
-constexpr std::array kDependencies{module::ModuleDependency{.Id = app::kApplicationModuleId, .Version = {.Major = 1}}};
+constexpr std::array kDependencies{
+    module::ModuleDependency{.Id = app::kApplicationModuleId, .Version = {.Major = 1}},
+    module::ModuleDependency{.Id = ecs::kEcsModuleId, .Version = {.Major = 1}},
+};
 } // namespace
 
 const module::ModuleDefinition* QueryModule() noexcept
@@ -236,6 +265,10 @@ const module::ModuleDefinition* QueryModule() noexcept
             },
         .RegisterModule = [](module::RegistrationContext& registration) noexcept -> Status
         {
+            if (const auto bridge = app::WorldRenderScene::Declare(registration, kBridgeDeclaration); !bridge)
+            {
+                return bridge;
+            }
             return registration.DeclareFactory(
                 app::kGameEntryDeclaration, service::Scope::kHost,
                 module::ScopeFactory{[](module::ScopeBuildContext& context) noexcept -> Status

@@ -11,7 +11,8 @@ endif()
 include("${PROJECT_SOURCE_DIR}/cmake/PanguTestDependencies.cmake")
 pangu_require_googletest(RTTI ON)
 
-add_executable(PanguRendererTests SessionTests.cpp)
+add_executable(PanguRendererTests SessionTests.cpp RenderSceneTests.cpp SceneDrawDataTests.cpp ForgeFileLoadTests.cpp)
+target_include_directories(PanguRendererTests PRIVATE "${PROJECT_SOURCE_DIR}/Source/ThirdParty/TheForge")
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_sources(
         PanguRendererTests
@@ -33,8 +34,11 @@ endif()
 set(rendererTestTargets PanguRendererTests)
 if(WIN32)
     add_executable(PanguRendererHostTests HostTests.cpp)
+    target_compile_definitions(PanguRendererHostTests PRIVATE
+        PANGU_TEST_SCENE_TEXTURE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/Fixtures/SceneTexture"
+    )
     list(APPEND rendererTestTargets PanguRendererHostTests)
-    target_sources(PanguRendererTests PRIVATE GraphicsApplicationTests.cpp)
+    target_sources(PanguRendererTests PRIVATE ForgeTimestampPoolTests.cpp GraphicsApplicationTests.cpp)
     target_include_directories(
         PanguRendererTests
         PRIVATE
@@ -46,6 +50,7 @@ if(WIN32)
         PRIVATE
             Pangu::EngineHost
             Pangu::Application
+            ThirdParty::TheForge
     )
     target_link_libraries(
         PanguRendererHostTests
@@ -151,7 +156,7 @@ if(APPLE AND NOT IOS AND PANGU_LINK_MODE STREQUAL "Modular")
 endif()
 
 if(APPLE AND NOT IOS)
-    foreach(linkFixture IN ITEMS Triangle IndexedMesh MeshTransform)
+    foreach(linkFixture IN ITEMS Triangle IndexedMesh MeshTransform RetainedScene)
         pangu_register_test(
             NAME Renderer.${linkFixture}Link
             COMMAND
@@ -185,6 +190,40 @@ if(APPLE AND NOT IOS)
 endif()
 
 if(WIN32 OR LINUX OR (APPLE AND NOT IOS))
+    pangu_register_test(
+        NAME Renderer.SceneAssetDeployment
+        COMMAND "${CMAKE_COMMAND}"
+            "-DengineSource=${PROJECT_SOURCE_DIR}"
+            "-DtestRoot=${PANGU_TEST_ARTIFACT_ROOT}/Renderer.SceneAssetDeployment"
+            "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}" "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
+            "-DCMAKE_TOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE}"
+            "-DPANGU_TEST_BUILD_JOBS=${PANGU_TEST_BUILD_JOBS}"
+            "-DPANGU_ENGINE_ALLOW_LOCAL_OVERRIDE=${PANGU_ENGINE_ALLOW_LOCAL_OVERRIDE}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/Acceptance/SceneAssetDeployment.cmake"
+        BOUNDARY integration
+        AREA renderer
+        TIER full
+        TYPES contract regression
+        REQUIRES subprocess nested-build
+        PROCESSORS "${PANGU_TEST_BUILD_JOBS}"
+        TIMEOUT 1800
+    )
+    pangu_register_test(
+        NAME Renderer.ConvertAssets
+        COMMAND
+            "${CMAKE_COMMAND}"
+            "-DengineSource=${PROJECT_SOURCE_DIR}"
+            "-DtestRoot=${PANGU_TEST_ARTIFACT_ROOT}/Renderer.ConvertAssets"
+            -P
+            "${CMAKE_CURRENT_SOURCE_DIR}/Acceptance/ConvertAssets.cmake"
+        BOUNDARY integration
+        AREA renderer
+        TIER full
+        TYPES contract regression
+        REQUIRES subprocess nested-build
+        PROCESSORS "${PANGU_TEST_BUILD_JOBS}"
+        TIMEOUT 1800
+    )
     set(observerArgs)
     if(APPLE AND NOT IOS)
         add_executable(PanguMacWindowSampler Acceptance/SampleMacWindow.mm)
@@ -343,5 +382,29 @@ if(WIN32 OR LINUX OR (APPLE AND NOT IOS))
             nested-build
         PROCESSORS "${PANGU_TEST_BUILD_JOBS}"
         TIMEOUT 900
+    )
+endif()
+if((WIN32 OR LINUX) AND PANGU_BUILD_TRIANGLE_SHADER_CHECK)
+    pangu_register_test(
+        NAME Renderer.ScenePresentation
+        COMMAND "${CMAKE_COMMAND}"
+            "-DengineSource=${PROJECT_SOURCE_DIR}" "-DtestRoot=${PANGU_TEST_ARTIFACT_ROOT}/Renderer.ScenePresentation"
+            "-DPANGU_TEST_BUILD_JOBS=${PANGU_TEST_BUILD_JOBS}"
+            "-DPANGU_LINK_MODE=${PANGU_LINK_MODE}" "-DCMAKE_TOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE}"
+            "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}" "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
+            "-DPANGU_ENGINE_ALLOW_LOCAL_OVERRIDE=${PANGU_ENGINE_ALLOW_LOCAL_OVERRIDE}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/Acceptance/ScenePresentation.cmake"
+        BOUNDARY system AREA renderer TIER full TYPES contract regression
+        REQUIRES gpu window subprocess nested-build
+        PROCESSORS "${PANGU_TEST_BUILD_JOBS}" TIMEOUT 2400
+    )
+    set_property(TEST Renderer.ScenePresentation PROPERTY RUN_SERIAL TRUE)
+endif()
+if(WIN32)
+    pangu_register_test(
+        NAME Renderer.AndroidPresentationCapture
+        COMMAND powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass
+            -File "${CMAKE_CURRENT_SOURCE_DIR}/PresentationCheck/PresentationCapture.Tests.ps1"
+        BOUNDARY unit AREA renderer TIER fast TYPES contract regression REQUIRES subprocess
     )
 endif()

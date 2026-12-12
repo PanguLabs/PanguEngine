@@ -76,6 +76,8 @@ target_sources(
     PRIVATE
         Private/BuildLayout.cpp
         Private/ProjectManifest.cpp
+        Private/RenderAssetDeployment.cpp
+        Private/RenderAssetPayload.cpp
 )
 target_link_libraries(
     PanguBuildTool
@@ -90,11 +92,16 @@ set(PANGU_VALIDATED_STANDALONE_HOST ON)
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../Source/ThirdParty/NlohmannJson"
     "${CMAKE_CURRENT_BINARY_DIR}/ThirdParty/NlohmannJson")
 add_executable(PanguProjectBuildLauncher Private/ProjectBuildLauncher.cpp)
+target_link_libraries(PanguBuildTool PRIVATE ThirdParty::NlohmannJson)
 target_link_libraries(PanguProjectBuildLauncher PRIVATE ThirdParty::NlohmannJson)
 target_compile_options(PanguProjectBuildLauncher PRIVATE -fno-exceptions)
 target_compile_definitions(PanguProjectBuildLauncher PRIVATE PG_REAL_NINJA="${CMAKE_MAKE_PROGRAM}" PG_CMAKE="${CMAKE_COMMAND}")
 
 include(CTest)
+if(PANGU_BUILD_FORGE_ASSET_PIPELINE)
+    enable_language(C)
+    add_subdirectory("../ForgeAssetPipeline" "${CMAKE_CURRENT_BINARY_DIR}/ForgeAssetPipeline")
+endif()
 if(BUILD_TESTING)
     get_filename_component(PANGU_ENGINE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
     include("${PANGU_ENGINE_ROOT}/cmake/PanguTestDependencies.cmake")

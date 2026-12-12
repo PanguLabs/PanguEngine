@@ -4,6 +4,14 @@ include("${PROJECT_SOURCE_DIR}/cmake/PanguTestDependencies.cmake")
 pangu_require_googletest(RTTI ON)
 
 add_executable(PanguEcsWorldTests EcsWorldTests.cpp)
+pangu_require_game_application()
+target_sources(PanguEcsWorldTests PRIVATE WorldRenderSceneTests.cpp)
+target_include_directories(PanguEcsWorldTests PRIVATE
+    "${PROJECT_SOURCE_DIR}/Source/Runtime/Renderer/Private"
+    "${PROJECT_SOURCE_DIR}/Tests/Renderer"
+)
+target_link_libraries(PanguEcsWorldTests PRIVATE Pangu::Application)
+_pangu_set_platform_graphics_runtime_files(PanguEcsWorldTests)
 target_link_libraries(PanguEcsWorldTests PRIVATE ThirdParty::GoogleTestMain)
 add_executable(PanguEcsRegistrationFailureFixture EcsRegistrationFailureFixture.cpp)
 

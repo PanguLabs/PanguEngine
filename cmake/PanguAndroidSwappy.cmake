@@ -7,7 +7,8 @@ function(_pangu_android_vulkan_inputs headers forgeBinary outSource outIncludes 
     set("${outIncludes}" "${integration}/Repo" "${forgeBinary}" "${CMAKE_ANDROID_NDK}/sources/android/native_app_glue"
         "${headers}" PARENT_SCOPE)
     set("${outOptions}" -std=gnu17 -fPIC -fvisibility=hidden -ffunction-sections -fdata-sections
-        "-DEXTERNAL_CONFIG_FILEPATH=\"PanguForgeConfig.h\"" -include "${integration}/PanguForgeVulkanConfig.h" PARENT_SCOPE)
+        "-DEXTERNAL_CONFIG_FILEPATH=\"PanguForgeConfig.h\""
+        -include "${integration}/PanguForgeVulkanConfig.h" PARENT_SCOPE)
 endfunction()
 
 function(_pangu_trace_android_swappy headers forgeBinary outTrace outStatus)
@@ -31,7 +32,11 @@ function(_pangu_import_android_swappy output)
     get_target_property(archive games-frame-pacing::swappy_static IMPORTED_LOCATION)
     get_target_property(headers games-frame-pacing::swappy_static INTERFACE_INCLUDE_DIRECTORIES)
     # 未验证的输入不能进入正式根的 Profiles 或内容目录。旧版遗留的坏描述不妨碍其他来源。
-    _pangu_trace_android_swappy("${headers}" "${PANGU_ENGINE_BUILD_ROOT}/Targets/Source/ThirdParty/TheForge" trace status)
+    # 消费侧冷配置可早于 producer 生成 Forge。在本图生成独立的 Forge 配置头。
+    include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../Source/ThirdParty/TheForge/PrepareForgeSources.cmake")
+    set(traceRoot "${CMAKE_CURRENT_BINARY_DIR}/Generated/SwappyTrace")
+    _pangu_prepare_forge_config("${traceRoot}")
+    _pangu_trace_android_swappy("${headers}" "${traceRoot}" trace status)
     if(NOT status EQUAL 0)
         message(FATAL_ERROR "Cannot trace Vulkan Swappy dependencies in ${headers}: ${trace}")
     endif()

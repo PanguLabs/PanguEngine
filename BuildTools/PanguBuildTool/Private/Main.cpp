@@ -3,6 +3,8 @@
 #include "PluginDiscovery.h"
 #include "PluginJson.h"
 #include "ProjectManifest.h"
+#include "RenderAssetDeployment.h"
+#include "RenderAssetPayload.h"
 #include <PanguPlatform.h>
 
 #include <cstddef>
@@ -212,6 +214,59 @@ int main(int argc, char** argv)
     if (argc >= 2 && PathToUtf8(arguments.at(1)) == "layout")
     {
         return RunLayout(arguments);
+    }
+    if (argc >= 2 && PathToUtf8(arguments.at(1)) == "render-asset-destination")
+    {
+        const auto options = ReadLayoutOptions(arguments, {"--root", "--key", "--outputs", "--candidate", "--kind"});
+        if (!options)
+        {
+            return 2;
+        }
+        const auto kind = PathToUtf8(options->at("--kind"));
+        if (!pg::build::HasCompleteRenderAssetPayload(options->at("--candidate"), kind))
+        {
+            std::cerr << "Incomplete Forge " << kind << " payload for " << PathToUtf8(options->at("--key")) << '\n';
+            return 1;
+        }
+        const auto checked = pg::build::CheckRenderAssetDestination(options->at("--root"), options->at("--key"),
+                                                                    options->at("--outputs"));
+        if (!checked)
+        {
+            std::cerr << checked.error() << '\n';
+            return 1;
+        }
+        return 0;
+    }
+    if (argc >= 2 && PathToUtf8(arguments.at(1)) == "render-asset-retire")
+    {
+        const auto options = ReadLayoutOptions(arguments, {"--root", "--key"});
+        if (!options)
+        {
+            return 2;
+        }
+        const auto retired = pg::build::RetireRenderAsset(options->at("--root"), options->at("--key"));
+        if (!retired)
+        {
+            std::cerr << retired.error() << '\n';
+            return 1;
+        }
+        return 0;
+    }
+    if (argc >= 2 && PathToUtf8(arguments.at(1)) == "render-asset-preflight")
+    {
+        const auto options = ReadLayoutOptions(arguments, {"--root", "--outputs", "--verified"});
+        if (!options)
+        {
+            return 2;
+        }
+        const auto result = pg::build::PreflightRenderAssetDeployment(options->at("--root"), options->at("--outputs"),
+                                                                      options->at("--verified"));
+        if (!result)
+        {
+            std::cerr << result.error() << '\n';
+            return 1;
+        }
+        return 0;
     }
     if (argc >= 2 && PathToUtf8(arguments.at(1)) == "config-root")
     {

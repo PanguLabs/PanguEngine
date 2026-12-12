@@ -1,0 +1,10 @@
+#include "Scene.h.fsl"
+ROOT_SIGNATURE(ComputeRootSignature)
+NUM_THREADS(64,1,1)
+void CS_MAIN(SV_GroupThreadID(uint3) lane)
+{
+    INIT_MAIN;
+    for (uint i = lane.x; i < BinCount(gFrame.extent); i += 64)
+        gBins[i] = 0;
+    RETURN();
+}

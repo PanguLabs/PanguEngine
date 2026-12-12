@@ -18,7 +18,7 @@ if(PANGU_PROJECT_CONSUMER AND projectGraphicsHost AND PANGU_LINK_MODE STREQUAL M
     set(importedGameHost ON)
 elseif(IOS AND projectGameTarget)
     add_executable("${projectHostTarget}" MACOSX_BUNDLE IOSApplication.mm)
-    add_dependencies("${projectHostTarget}" "${projectTarget}_StageShaders")
+    add_dependencies("${projectHostTarget}" "${projectTarget}_StageShaders" "${projectTarget}_StageAssets")
     target_include_directories(
         "${projectHostTarget}"
         PRIVATE
@@ -112,6 +112,7 @@ if(PANGU_LINK_MODE STREQUAL "Monolithic")
             get_property(linkedShaderFiles TARGET "${projectTarget}_Shaders" PROPERTY PANGU_SHADER_FILES)
         endif()
         if(NOT IOS)
+            add_dependencies("${projectHostTarget}" "${projectTarget}_StageAssets")
             set(shaderInitializers " {}")
             if(linkedShaderFiles)
                 list(TRANSFORM linkedShaderFiles PREPEND "                \"")

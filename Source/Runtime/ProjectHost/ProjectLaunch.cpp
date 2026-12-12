@@ -12,6 +12,7 @@
 #endif
 #ifdef PG_PROJECT_HAS_APPLICATION
 #include <ApplicationModule.h>
+#include <EcsModule.h>
 #include <RendererModule.h>
 #include <array>
 #endif
@@ -249,8 +250,42 @@ bool ReadProjectRun(const fs::path& path, const fs::path& manifest, std::string_
         .ModuleText = gameId,
         .ShaderRoot = Utf8(root.lexically_normal()),
         .ShaderFiles = {},
+        .AssetRoot = {},
+        .AssetFiles = {},
         .Owner = *owner,
     };
+    if (run.contains("assetRoot") || run.contains("assetFiles"))
+    {
+        if (!run.contains("assetRoot") || !run.at("assetRoot").is_string() || !run.contains("assetFiles") ||
+            !run.at("assetFiles").is_object())
+        {
+            return false;
+        }
+        const auto relative = NativePath(run.at("assetRoot").get_ref<const std::string&>());
+        if (!IsPackageMember(path.parent_path(), relative))
+        {
+            return false;
+        }
+        const auto assetRoot = fs::absolute(path.parent_path() / relative, ownerError).lexically_normal();
+        if (ownerError)
+        {
+            return false;
+        }
+        selection.AssetRoot = Utf8(assetRoot);
+        for (const auto& [key, member] : run.at("assetFiles").items())
+        {
+            if (!member.is_string())
+            {
+                return false;
+            }
+            const auto& value = member.get_ref<const std::string&>();
+            if (!IsPackageMember(assetRoot, NativePath(value)))
+            {
+                return false;
+            }
+            selection.AssetFiles.emplace(key, value);
+        }
+    }
     if (run.contains("shaders"))
     {
         const auto& files = run.at("shaders");
@@ -307,8 +342,7 @@ bool ReadProjectRun(const fs::path& path, const fs::path& manifest, std::string_
 #endif
 
 #ifdef PG_PROJECT_GRAPHICS_HOST
-[[nodiscard]] Status RunSelectedGame(const engine::EngineHost& host, const ProjectSelection& selection,
-                                     const fs::path& scene)
+[[nodiscard]] Status RunSelectedGame(engine::EngineHost& host, const ProjectSelection& selection, const fs::path& scene)
 {
     if (!selection.Owner.IsValid())
     {
@@ -316,9 +350,14 @@ bool ReadProjectRun(const fs::path& path, const fs::path& manifest, std::string_
     }
     const auto sceneText = scene.u8string();
     const std::string sceneUtf8{sceneText.begin(), sceneText.end()};
-    const auto game = app::RunGame(
-        host, selection.Owner, selection.Name, sceneUtf8, app::detail::RunPlatformGame,
-        {.ShaderRoot = selection.ShaderRoot, .ProjectName = selection.Name, .ShaderFiles = selection.ShaderFiles});
+    const auto game = app::RunGame(host, selection.Owner, selection.Name, sceneUtf8, app::detail::RunPlatformGame,
+                                   {
+                                       .ShaderRoot = selection.ShaderRoot,
+                                       .ProjectName = selection.Name,
+                                       .ShaderFiles = selection.ShaderFiles,
+                                       .AssetRoot = selection.AssetRoot,
+                                       .AssetFiles = selection.AssetFiles,
+                                   });
     if (!game)
     {
         const auto cause = game.error();
@@ -375,6 +414,10 @@ int Launch(const std::filesystem::path& manifest, [[maybe_unused]] const std::fi
         {
             return EXIT_FAILURE;
         }
+        if (!selection.AssetRoot.empty())
+        {
+            selection.AssetRoot = Utf8(package.parent_path() / NativePath(selection.AssetRoot));
+        }
         if (fs::exists(package, error) && !ReadProjectRun(package, {}, {}, modules, selection))
         {
             return EXIT_FAILURE;
@@ -387,13 +430,13 @@ int Launch(const std::filesystem::path& manifest, [[maybe_unused]] const std::fi
 #endif
     std::span<const module::QueryModuleFn> residentQueries;
 #ifdef PG_PROJECT_HAS_APPLICATION
-    const std::array queries{renderer::QueryRendererModule, app::QueryApplicationModule};
+    const std::array queries{renderer::QueryRendererModule, app::QueryApplicationModule, ecs::QueryEcsModule};
     if (selection.Owner.IsValid())
     {
         residentQueries = queries;
     }
 #endif
-    const auto run = [&](const engine::EngineHost& host) -> Status
+    const auto run = [&](engine::EngineHost& host) -> Status
     {
         const auto snapshots = host.InspectModules();
         if (snapshots)

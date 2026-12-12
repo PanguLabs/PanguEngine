@@ -31,12 +31,11 @@ Linux 和 Android 通过前置包含 Pangu 的 [Vulkan 编译配置](PanguForgeV
 Linux 和 Android 的 Forge 源清单仅保留 Vulkan 及所需的基础实现。原生窗口接入属于 Pangu 的 Application 层。
 Windows D3D12 的设备丢失路径引用 Forge `requestReset`，Apple 的文件系统通过计时函数引用 Forge 平台基础代码。
 这两条依赖由同一静态归档中的上游平台源文件满足，应用入口由 Pangu 提供。
-首帧目标使用 `Resources/ResourceLoader` 下的 `TinyImageFormat` 头文件表示交换链格式，资源加载器实现已从编译清单裁掉。
+Renderer 使用 `TinyImageFormat` 表示交换链和纹理格式。常驻场景通过 `ResourceLoader` 的图形队列更新接口上传已验证的网格和纹理，并按 TVB 2.0 的批次布局记录三角过滤命令。
 
 ## PanguRenderer 使用的 Forge 文件
 
-本节 Forge 头文件和源码路径相对于 `Repo/Common_3/`。按 CMake 列出的 Forge 编译单元统计，含 17 个公共源文件，
-Windows 编译 33 个，Linux 和 Android 各编译 25 个，macOS 编译 31 个，iOS 编译 30 个。
+本节 Forge 头文件和源码路径相对于 `Repo/Common_3/`。
 
 ### PanguRenderer 直接包含的头文件
 
@@ -44,6 +43,9 @@ Windows 编译 33 个，Linux 和 Android 各编译 25 个，macOS 编译 31 个
 Graphics/GraphicsConfig.h
 Graphics/Interfaces/IGraphics.h
 OS/Interfaces/IOperatingSystem.h
+Renderer/VisibilityBuffer2/Shaders/FSL/VisibilityBufferStructs.h.fsl
+Resources/ResourceLoader/Interfaces/IResourceLoader.h
+Resources/ResourceLoader/TextureContainers.h
 Resources/ResourceLoader/ThirdParty/OpenSource/tinyimageformat/tinyimageformat_base.h
 Utilities/Interfaces/IFileSystem.h
 Utilities/Interfaces/ILog.h
@@ -57,6 +59,7 @@ Utilities/Interfaces/IMemory.h
 
 ```text
 Graphics/GraphicsConfig.cpp
+Resources/ResourceLoader/ResourceLoader.cpp
 Utilities/FileSystem/FileSystem.c
 Utilities/Log/Log.c
 Utilities/Math/StbDs.c
@@ -181,6 +184,9 @@ ags、nvapi、winpixeventruntime、VulkanSDK 与各内存分配器随附的许�
 
 ## 补丁
 
+仅在修复目标平台的编译问题确需修改 The Forge 源码时新增补丁，并将改动限制在解决该问题所需的最小范围。
+开发新功能时直接使用 The Forge 已有实现。如果某项功能必须修改 The Forge 源码才能实现，应考虑裁掉该功能，不为它新增补丁。
+
 以下补丁以 v1.63 为基线。配置调用 ThirdParty 的 `pangu_apply_third_party_patch()`，
 先核对上游文本规范化后的 SHA-256，再在构建目录应用补丁并核对结果 SHA-256。 [公共补丁接线](../ApplyPatch.cmake)
 
@@ -191,9 +197,8 @@ ags、nvapi、winpixeventruntime、VulkanSDK 与各内存分配器随附的许�
    D3D12 Work Graphs 后备 IID，由 Windows SDK 的 `dxguid.lib` 提供定义。配置时链接探针
    核对工具链实际选中的库是否提供这三个符号，已验证 Windows SDK `10.0.26100.0`。
 
-两项补丁由 PanguEngine 维护，仓库尚无对应的上游 issue 或 PR 记录。
-Renderer 通过 Forge 的公开 `IGraphics` 接口完成交换链、
-清屏、提交及呈现，Vulkan 和 Metal 后端直接构建固定提交中的源文件。
+宿主资产工具使用固定版本 cgltf 验证输入，再交给原版 `ForgeAssetPipelineCmd`。D3D12 场景着色器在自身的 SRT 声明中指定寄存器，直接使用固定版本 FSL 生成器。
+Renderer 在同一文件流上完成校验和读取，并等图形队列完成上传后发布场景资源。Vulkan 复用同一静态归档中的 `addTexture`，由 Renderer 在图形队列记录首次图像布局转换。TVB 2.0 批次缓冲通过 Forge 接口分配，Vulkan 映射显式要求主机一致性内存。各后端内部的分配失败语义由 v1.63 实现决定。
 
 ## 显式链接检查
 

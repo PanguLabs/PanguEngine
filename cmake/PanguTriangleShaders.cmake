@@ -21,7 +21,7 @@ function(pangu_add_triangle_shaders)
     cmake_parse_arguments(
         PARSE_ARGV 0
         arg
-        "MESH_TRANSFORM_SHADERS"
+        "MESH_TRANSFORM_SHADERS;RETAINED_SCENE_SHADERS"
         "TARGET;BUILD_ROOT;DEPLOY_DIRECTORY;PROJECT_SOURCE"
         ""
     )
@@ -91,6 +91,32 @@ function(pangu_add_triangle_shaders)
         else()
             list(APPEND shaderNames MeshTransform.vert)
         endif()
+    endif()
+    if(arg_RETAINED_SCENE_SHADERS)
+        if(arg_MESH_TRANSFORM_SHADERS OR EXISTS "${arg_PROJECT_SOURCE}/shaders.list"
+            OR EXISTS "${arg_PROJECT_SOURCE}/Graph.vert.fsl" OR EXISTS "${arg_PROJECT_SOURCE}/Graph.frag.fsl")
+            set(legacyShaderNames ${shaderNames})
+            cmake_path(GET shaderList FILENAME legacyListName)
+            set(legacyList "${shaderList}")
+            if(EXISTS "${arg_PROJECT_SOURCE}/${legacyListName}")
+                set(legacyList "${arg_PROJECT_SOURCE}/${legacyListName}")
+            endif()
+        endif()
+        set(tvbSource "${shaderSource}/TVB2")
+        set(tvbExample "${forgeCommon}/../Examples_3/Visibility_Buffer2/src/Shaders/FSL")
+        set(shaderList "${arg_PROJECT_SOURCE}/retained-scene.list")
+        set(shaderNames TVBClear.comp TVBBins.comp TVBFilter.comp TVBRaster.comp TVBFullscreen.vert TVBDepth.frag TVBShade.frag)
+        if(WIN32)
+            list(APPEND shaderNames default.rootsig compute.rootsig)
+        elseif(APPLE)
+            list(TRANSFORM shaderNames APPEND ".metal")
+        endif()
+        list(APPEND shaderNames ${legacyShaderNames})
+        list(REMOVE_DUPLICATES shaderNames)
+        file(GLOB tvbInputs CONFIGURE_DEPENDS "${tvbSource}/*.fsl" "${tvbSource}/*.h")
+        list(APPEND extraInputs ${tvbInputs} "${tvbSource}/shaders.list"
+            "${tvbExample}/VisibilityBufferShade.vert.fsl" "${tvbExample}/TriangleBinning.h.fsl"
+            "${forgeCommon}/Renderer/VisibilityBuffer2/Shaders/FSL/VisibilityBufferStructs.h.fsl")
     endif()
     if(APPLE)
         find_program(xcrun NAMES xcrun NO_CMAKE_FIND_ROOT_PATH NO_CACHE)
@@ -220,6 +246,23 @@ function(pangu_add_triangle_shaders)
             listContent
             "${listContent}"
         )
+        if(arg_RETAINED_SCENE_SHADERS)
+            configure_file("${tvbSource}/shaders.list" "${effectiveSource}/tvb.list" COPYONLY)
+            file(READ "${effectiveSource}/tvb.list" engineStages)
+            if(legacyList)
+                configure_file("${legacyList}" "${effectiveSource}/legacy.list" COPYONLY)
+                file(READ "${effectiveSource}/legacy.list" legacyStages)
+                string(REPLACE "../../Source/ThirdParty/TheForge/Repo/Common_3/" "${forgeCommon}/" legacyStages "${legacyStages}")
+                # 两套 stage 共用默认图形根签名，TVB 独有的计算根签名与 ATOMICS_64 仍位于后半段。
+                string(REPLACE "#include \"@FORGE_COMMON@/Graphics/FSL/defaults.h\"" "" engineStages "${engineStages}")
+                string(REPLACE "#rootsig default.rootsig\n#end" "" engineStages "${engineStages}")
+                string(PREPEND listContent "${legacyStages}\n")
+            endif()
+            string(REPLACE "#include \"@PANGU_TVB2@/shaders.list\"" "${engineStages}" listContent "${listContent}")
+            string(REPLACE "@PANGU_TVB2@" "${tvbSource}" listContent "${listContent}")
+            string(REPLACE "@FORGE_COMMON@" "${forgeCommon}" listContent "${listContent}")
+            string(REPLACE "@TVB_EXAMPLE@" "${tvbExample}" listContent "${listContent}")
+        endif()
         set(shaderList "${effectiveSource}/shaders.list")
         file(CONFIGURE OUTPUT "${shaderList}" CONTENT "${listContent}" @ONLY)
     endif()

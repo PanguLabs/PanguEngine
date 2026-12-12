@@ -1,6 +1,7 @@
 #pragma once
 
 #include <ModuleManager.h>
+#include <map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -12,6 +13,11 @@ constexpr auto kGameModule = project::@game@::kModuleId;
 constexpr std::string_view kGameName{"@PANGU_PROJECT_NAME@"};
 
 inline std::vector<std::string> GameShaders() { return {@mobileShaders@}; }
+
+inline std::map<std::string, std::string> GameAssets()
+{
+    return {@assetInitializers@};
+}
 
 #ifndef PG_PROJECT_STATIC_CATALOG
 inline void AppendSharedGameModules(std::vector<module::ModuleLoadCandidate>& modules, const auto& modulePath)

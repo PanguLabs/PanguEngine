@@ -95,6 +95,7 @@ function(_pangu_add_projects engineRoot selectedProject)
     endif()
     math(EXPR last "${count} - 1")
     foreach(index RANGE ${last})
+        string(JSON projectDescription GET "${projects}" ${index})
         foreach(
             field
             IN

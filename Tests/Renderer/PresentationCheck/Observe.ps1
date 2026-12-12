@@ -1,18 +1,20 @@
-param(
+﻿param(
     [Parameter(Mandatory)][string]$LogPath,
     [string]$AndroidSdk = $env:ANDROID_HOME,
     [string]$Serial,
     [string]$ProjectPackage,
-    [ValidateSet('clear', 'triangle', 'indexed-mesh', 'mesh-transform')][string]$Scene
+    [ValidateSet('clear', 'triangle', 'indexed-mesh', 'mesh-transform', 'retained-scene')][string]$Scene
 )
 
 $ErrorActionPreference = 'Stop'
 $adb = Join-Path $AndroidSdk 'platform-tools/adb.exe'
 $device = if ($Serial) { @('-s', $Serial) } else { @() }
 $package = if ($ProjectPackage) { $ProjectPackage } else { 'org.panguengine.presentationcheck' }
+if ($package -notmatch '^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$') { throw 'Invalid Android package name.' }
 $activity = "$package/android.app.NativeActivity"
-if ($Scene -and !$ProjectPackage) { throw '场景验收需要 -ProjectPackage 指定 OriginGame 的包名。' }
+if ($Scene -and !$ProjectPackage) { throw 'Use -ProjectPackage with -Scene.' }
 . (Join-Path $PSScriptRoot 'SurfaceFlinger.ps1')
+. (Join-Path $PSScriptRoot 'PresentationCapture.ps1')
 
 function Invoke-Device {
     $output = @(& $adb @device @args)
@@ -23,7 +25,7 @@ function Invoke-Device {
 function Wait-ActivityLog([string]$pattern) {
     $deadline = (Get-Date).AddSeconds(20)
     do {
-        $messages = @(Invoke-Device logcat -b main -b crash -d -v threadtime --pid=$activityPid -s 'PanguApplication:V' 'PanguFirstFrame:V' 'libc:E')
+        $messages = @(Invoke-Device logcat -b main -b crash -d -v threadtime --pid=$activityPid -s 'PanguApplication:V' 'PanguFirstFrame:V' 'The-Forge:V' 'libc:E')
         $messages | Set-Content -LiteralPath $LogPath -Encoding utf8
         if ($messages -match 'host-failed|vulkan-failed|Fatal signal') { throw "宿主失败，见 $LogPath" }
         if ($messages -match $pattern) { return }
@@ -60,9 +62,25 @@ function Wait-ActivityPresentation([int]$generation, $previous = $null) {
 }
 
 function Save-GeometryScreenshot([string]$path, [int]$generation) {
+    $nonce = [guid]::NewGuid().ToString('N')
+    Invoke-Device shell am start -W -n $activity -a org.panguengine.presentationcheck.CAPTURE --es capture $nonce | Out-Null
+    $deadline = [DateTime]::UtcNow.AddSeconds(4)
+    do {
+        $messages = @(Invoke-Device logcat -b main -d -v threadtime --pid=$activityPid -s 'PanguPresentationProbe:I')
+        $capture = ConvertFrom-PresentationCapture $messages $nonce
+        if ($capture) { break }
+        Start-Sleep -Milliseconds 50
+    } while ([DateTime]::UtcNow -lt $deadline)
+    if (!$capture) { throw 'The debug test Activity did not report PixelCopy. Check the probe APK and API level.' }
+    if (!(Test-PresentationCapture $capture $activityPid $generation $capture.Width $capture.Height)) {
+        "PixelCopy $($capture.Status), pid=$($capture.ProcessId), generation=$($capture.Generation)" |
+            Set-Content -LiteralPath "$path.capture" -Encoding utf8
+        return $false
+    }
+    $remote = "files/pangu-frame-$nonce.png"
     $info = New-Object System.Diagnostics.ProcessStartInfo
     $info.FileName = $adb
-    $info.Arguments = ($device + @('exec-out', 'screencap', '-p')) -join ' '
+    $info.Arguments = ($device + @('exec-out', 'run-as', $package, 'cat', $remote)) -join ' '
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
     $info.RedirectStandardOutput = $true
@@ -75,11 +93,19 @@ function Save-GeometryScreenshot([string]$path, [int]$generation) {
         if ($process.ExitCode -ne 0) { throw "屏幕截图失败，见 $path" }
     } finally { $process.Dispose() }
 
-    # 索引网格的期望值使用 sRGB，解码时应用设备截图内嵌的 ICC 配置。
+    # 使用探针从 Surface 拷贝的图像尺寸计算采样点。
     $bitmap = [System.Drawing.Bitmap]::new($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($path),
                                           $true)
     try {
+        if (!(Test-PresentationCapture $capture $activityPid $generation $bitmap.Width $bitmap.Height)) { return $false }
+        "PixelCopy pid=$($capture.ProcessId) generation=$generation size=$($bitmap.Width)x$($bitmap.Height) nonce=$nonce" |
+            Set-Content -LiteralPath "$path.capture" -Encoding utf8
         switch ($Scene) {
+            'retained-scene' {
+                $positions = @(@(28.5, 60), @(74, 60), @(46, 60), @(5.5, 10))
+                $expected = @('E82D1C', '36D28F', 'FFB433', '000000')
+                $tolerances = @(16, 16, 16, 4)
+            }
             'clear' {
                 $positions = @(@(25, 40), @(75, 60))
                 $expected = @('3F99C8', '3F99C8')
@@ -121,22 +147,31 @@ function Save-GeometryScreenshot([string]$path, [int]$generation) {
             '{0:X2}{1:X2}{2:X2}' -f $pixel.R, $pixel.G, $pixel.B
         })
         "$($bitmap.Width)x$($bitmap.Height) $($colors -join ' ')" | Set-Content -LiteralPath "$path.pixels" -Encoding utf8
-        for ($index = 0; $index -lt $expected.Length; ++$index) {
-            foreach ($offset in 0, 2, 4) {
-                $actual = [Convert]::ToInt32($colors[$index].Substring($offset, 2), 16)
-                $target = [Convert]::ToInt32($expected[$index].Substring($offset, 2), 16)
-                if ([Math]::Abs($actual - $target) -gt $tolerances[$index]) { return $false }
-            }
-        }
-        return $true
+        return (Test-PresentationPixels $colors $expected $tolerances)
     } finally { $bitmap.Dispose() }
 }
 
 if ($ProjectPackage) { Add-Type -AssemblyName System.Drawing }
 Invoke-Device shell pm path $package | Out-Null
+if ($ProjectPackage) {
+    $resolved = @(Invoke-Device shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER $package)
+    $component = $resolved | Where-Object { $_ -like "$package/*" } | Select-Object -Last 1
+    if ($component -ne "$package/org.panguengine.presentationcheck.PresentationProbeActivity" -and
+        $component -ne "$package/.PresentationProbeActivity") {
+        throw 'The installed Project APK requires -PpanguPresentationProbe=true and the agdkDebug variant for pixel observation.'
+    }
+    $activity = $component
+    Invoke-Device shell run-as $package pwd | Out-Null
+}
 Invoke-Device shell am force-stop $package | Out-Null
 $previousTriangle = $null
+$previousRetained = $null
+$retained = $Scene -eq 'retained-scene'
 try {
+    if ($retained) {
+        $previousRetained = [string](Invoke-Device shell getprop debug.pangu.retained_scene)
+        Invoke-Device shell setprop debug.pangu.retained_scene run
+    }
     if ($Scene -eq 'triangle') {
         $previousTriangle = [string](Invoke-Device shell getprop debug.pangu.origin_triangle)
         Invoke-Device shell setprop debug.pangu.origin_triangle initial
@@ -147,6 +182,14 @@ try {
     if ($activityPid -notmatch '^\d+$') { throw 'NativeActivity 进程启动失败。' }
     Wait-ActivityLog 'window-ready generation=1$'
     $firstPresentation = Wait-ActivityPresentation 1
+    if ($retained) {
+        Wait-ActivityLog 'TVB2 GPU mean size=\d+x\d+ quality=TVB2-1x samples=60'
+        $firstUploads = @(Get-Content -LiteralPath $LogPath | Select-String 'Scene mesh uploaded: scene=\d+ member=\S+' |
+            ForEach-Object { $_.Matches[0].Value } | Sort-Object)
+        if ($firstUploads.Count -ne 3 -or @($firstUploads | Select-Object -Unique).Count -ne 3) {
+            throw "Unexpected initial mesh uploads: $firstUploads"
+        }
+    }
     if (!$ProjectPackage) { Wait-ActivityLog 'vulkan-present-requests=120$' }
 
     Invoke-Device shell am start -W -a android.intent.action.MAIN -c android.intent.category.HOME | Out-Null
@@ -156,6 +199,24 @@ try {
     Invoke-Device shell am start -W -n $activity | Out-Null
     Wait-ActivityLog 'window-ready generation=2$'
     $null = Wait-ActivityPresentation 2 $firstPresentation
+    if ($retained) {
+        $resumedPid = [string](Invoke-Device shell pidof $package | Select-Object -First 1)
+        if ($resumedPid -ne $activityPid) { throw 'Activity did not resume in the original process' }
+        Invoke-Device shell setprop debug.pangu.retained_scene stop
+        Wait-ActivityLog 'host-closed$'
+
+        $log = Get-Content -LiteralPath $LogPath
+        $resumedUploads = @($log | Select-String 'Scene mesh uploaded: scene=\d+ member=\S+' |
+            ForEach-Object { $_.Matches[0].Value } | Sort-Object)
+        if ($resumedUploads.Count -ne 3 -or (Compare-Object -ReferenceObject $firstUploads -DifferenceObject $resumedUploads)) {
+            throw "Mesh resources changed across Surface retirement: $resumedUploads"
+        }
+        if (($log -join "`n") -notmatch '(?s)window-ready generation=1.*window-retired generation=1.*window-ready generation=2.*window-retired generation=2.*activity-destroyed.*host-closed') {
+            throw "Unexpected retained-scene Surface lifecycle; see $LogPath"
+        }
+        "Retained scene presented on both Surfaces with the original mesh registrations; host closed."
+        return
+    }
     if ($ProjectPackage) {
         Invoke-Device shell am start -W -a android.intent.action.MAIN -c android.intent.category.HOME | Out-Null
         Wait-ActivityLog 'window-retired generation=2$'
@@ -176,6 +237,10 @@ try {
 } finally {
     try { Invoke-Device shell am force-stop $package | Out-Null }
     finally {
+        if ($null -ne $previousRetained) {
+            $quoted = "'" + $previousRetained.Replace("'", "'\''") + "'"
+            Invoke-Device shell setprop debug.pangu.retained_scene $quoted
+        }
         if ($null -ne $previousTriangle) {
             $quoted = "'" + $previousTriangle.Replace("'", "'\''") + "'"
             Invoke-Device shell setprop debug.pangu.origin_triangle $quoted

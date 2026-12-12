@@ -2,22 +2,22 @@
 
 在 Android Studio 打开仓库的 `Templates/Android/`。本目录的 Gradle 包装器转发到同一个工程。命令示例从仓库根执行，要求 PowerShell、Python 3.11+、Android SDK 37、NDK r30 和 Gradle JDK；本机使用 Android Studio 随附的 JBR 25。[Android 工具链](../../../../wiki/foundation/android-toolchain.md)
 
-## OriginGame 四场景
+## OriginGame 五场景
 
 每个链接模式只需安装一次 OriginGame。下例使用 Monolithic；将 `$mode` 改为 `Modular` 可验证另一种模式。多台设备或同一设备有多个 ADB 连接时，安装前设置 `ANDROID_SERIAL`，或在观察脚本中指定 `-Serial`。
 
 ```powershell
 $mode = 'Monolithic'
 $project = (Resolve-Path Projects/OriginGame).Path
-.\Templates\Android\gradlew.bat -p Templates/Android :app:installAgdkDebug "-PpanguProject=$project" "-PpanguLinkMode=$mode"
+.\Templates\Android\gradlew.bat -p Templates/Android :app:installAgdkDebug "-PpanguProject=$project" "-PpanguLinkMode=$mode" -PpanguPresentationProbe=true
 $root = "$project/Build/Android/Gradle/$mode"
 $package = (Get-Content -Raw "$root/app/outputs/apk/agdk/debug/output-metadata.json" | ConvertFrom-Json).applicationId
-foreach ($scene in 'clear', 'triangle', 'indexed-mesh', 'mesh-transform') {
+foreach ($scene in 'clear', 'triangle', 'indexed-mesh', 'mesh-transform', 'retained-scene') {
     .\Tests\Renderer\PresentationCheck\Observe.ps1 -ProjectPackage $package -Scene $scene -LogPath "$root/$scene.log"
 }
 ```
 
-两代窗口分别保留 SurfaceFlinger 时间戳、PNG 截图和取色结果。清屏采样指定颜色；三角形在窗口恢复后换位、换色；索引网格检查红绿区域及黑色背景；变换场景检查网格运动及恢复前后的左右位置。省略 `-Scene` 可单独验收默认的移动四边形。APK 名如 `OriginGame-Monolithic-Debug.apk`，包名为 `org.panguengine.origingame`。
+两代窗口分别保留 SurfaceFlinger 时间戳、直接从当前 Surface 取得的 PixelCopy PNG、采集归属和取色结果。清屏采样指定颜色，三角形在窗口恢复后换位和换色，索引网格检查红绿区域及黑色背景，变换场景检查网格运动及恢复前后的左右位置。常驻场景检查前后实例的独占区、重叠区、背景像素和两代窗口间的几何复用。省略 `-Scene` 可单独验收默认的移动四边形。APK 名如 `OriginGame-Monolithic-Debug.apk`，包名为 `org.panguengine.origingame`。省略 `-PpanguPresentationProbe` 仍可从正常的 NativeActivity 启动这些场景。
 
 ## NativeActivity 生命周期与 Swappy
 

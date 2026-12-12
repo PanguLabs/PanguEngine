@@ -3,6 +3,7 @@
 #include "NativeSurface.h"
 
 #include <Error.h>
+#include <RenderScene.h>
 #include <RendererSession.h>
 #include <RendererTypes.h>
 #include <Result.h>
@@ -11,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <optional>
+#include <string>
 #include <thread>
 
 namespace pg::renderer::detail
@@ -91,6 +93,104 @@ TEST(Session, BusyAndRollback)
     EXPECT_TRUE(second.Session().Close());
     EXPECT_TRUE(second.Session().Close());
     EXPECT_EQ(Calls(second.Backend(), BackendCall::kClose), 1);
+}
+
+TEST(Session, InvalidSceneRejectsBeforeAcquireAndEmptyScenePresents)
+{
+    SessionRig rig;
+    auto& session = rig.Session();
+    ASSERT_TRUE(session.Open());
+    ASSERT_TRUE(session.Attach(kIdA, kWindow, kSize));
+    const RenderView view{.WorldToClip = {.Elements = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}}};
+    const SceneId missing{};
+    ExpectError(session.PresentScene(missing, view, kColor), RendererStage::kScene, RendererError::kInvalidReference);
+    EXPECT_EQ(Calls(rig.Backend(), BackendCall::kAcquire), 0);
+    const auto scene = session.CreateScene();
+    ASSERT_TRUE(scene);
+    EXPECT_EQ(session.PresentScene(*scene, view, kColor), FrameResult::kPresentRequested);
+    EXPECT_EQ(Calls(rig.Backend(), BackendCall::kPresent), 1);
+}
+
+TEST(SceneRecovery, DeviceRecoveryPreservesWorldSyncGate)
+{
+    SessionRig rig;
+    auto& session = rig.Session();
+    const RendererOpenDesc desc{.AssetFiles = {{"old", "Textures/old"}}};
+    ASSERT_TRUE(session.Open(desc));
+    const auto scene = session.CreateScene();
+    ASSERT_TRUE(scene);
+    const auto old = session.LoadTexture(*scene, "old");
+    ASSERT_TRUE(old);
+
+    rig.Backend().Controls().FailTextureMember = "Textures/old";
+    testing::internal::CaptureStderr();
+    ExpectError(session.Reopen(desc), RendererStage::kScene, RendererError::kInvalidAsset);
+    const auto diagnostic = testing::internal::GetCapturedStderr();
+    EXPECT_EQ(std::ranges::count(diagnostic, '\n'), 1);
+    EXPECT_TRUE(diagnostic.contains("Renderer recovery:"));
+    EXPECT_TRUE(diagnostic.contains("key=old member=Textures/old: invalid container or payload"));
+    ASSERT_TRUE(session.SetSceneSyncComplete(*scene, false));
+    ASSERT_TRUE(session.Release(*scene, *old));
+    ASSERT_TRUE(session.Reopen(desc));
+    ASSERT_TRUE(session.Attach(kIdA, kWindow, kSize));
+
+    const RenderView view{.WorldToClip = {.Elements = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}}};
+    ExpectError(session.PresentScene(*scene, view, kColor), RendererStage::kScene, RendererError::kSceneSyncIncomplete);
+    EXPECT_EQ(Calls(rig.Backend(), BackendCall::kAcquire), 0);
+    ASSERT_TRUE(session.SetSceneSyncComplete(*scene, true));
+    EXPECT_EQ(session.PresentScene(*scene, view, kColor), FrameResult::kPresentRequested);
+}
+
+TEST(SceneRecovery, DeviceLostDuringResourceLoadReportsOnceAndKeepsNativeError)
+{
+    SessionRig rig;
+    auto& session = rig.Session();
+    const RendererOpenDesc desc{
+        .ProjectName = "test",
+        .AssetRoot = "Assets",
+        .AssetFiles = {{"old", "Textures/wall.tex"}},
+    };
+    ASSERT_TRUE(session.Open(desc));
+    const auto scene = session.CreateScene();
+    ASSERT_TRUE(scene);
+    rig.Backend().FailNext(RendererStage::kScene, RendererError::kDeviceLost, kNativeFault);
+    testing::internal::CaptureStderr();
+    const auto failure = session.LoadTexture(*scene, "old");
+    const auto diagnostic = testing::internal::GetCapturedStderr();
+    ExpectError(failure, RendererStage::kScene, RendererError::kDeviceLost, kNativeFault);
+    EXPECT_EQ(std::ranges::count(diagnostic, '\n'), 1);
+    EXPECT_TRUE(
+        diagnostic.contains("Renderer load: project=test key=old member=Assets/Textures/wall.tex: device lost"));
+    EXPECT_EQ(rig.Backend().Observations().TextureReleases, 0U);
+    EXPECT_EQ(session.DeviceLostError(),
+              MakeRendererError(RendererStage::kScene, RendererError::kDeviceLost, kNativeFault));
+}
+
+TEST(SceneRecovery, CloseEndsProjectAssetLifetime)
+{
+    SessionRig rig;
+    auto& session = rig.Session();
+    const RendererOpenDesc firstProject{.AssetFiles = {{"old", "Textures/old"}}};
+    ASSERT_TRUE(session.Open(firstProject));
+    const auto oldScene = session.CreateScene();
+    ASSERT_TRUE(oldScene);
+    const auto old = session.LoadTexture(*oldScene, "old");
+    ASSERT_TRUE(old);
+
+    ASSERT_TRUE(session.Reopen(firstProject));
+    EXPECT_EQ(rig.Backend().Observations().TextureLoads, 2);
+    ASSERT_TRUE(session.CreateMaterial(*oldScene, *old));
+    ASSERT_TRUE(session.Close());
+
+    const RendererOpenDesc secondProject{.AssetFiles = {{"new", "Textures/new"}}};
+    ASSERT_TRUE(session.Open(secondProject));
+    const auto next = session.CreateScene();
+    ASSERT_TRUE(next);
+    ExpectError(session.LoadTexture(*next, "old"), RendererStage::kScene, RendererError::kInvalidReference);
+    ASSERT_TRUE(session.LoadTexture(*next, "new"));
+    ASSERT_TRUE(session.Reopen(secondProject));
+    EXPECT_EQ(rig.Backend().Observations().TextureLoads, 4);
+    ExpectError(session.DestroyScene(*oldScene), RendererStage::kScene, RendererError::kInvalidReference);
 }
 
 TEST(Session, IndexedMeshUsesEachSubmittedTransform)

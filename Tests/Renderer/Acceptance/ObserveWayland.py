@@ -76,6 +76,98 @@ def observe(args, runtime):
             stop_process(compositor)
 
 
+def verify_retained(sample, reject_captures, resize, control, read_log):
+    points = ((28.5, 60), (74, 60), (46, 60), (5.5, 10))
+    colors = ("e82d1c", "36d28f", "ffb433", "000000")
+    initial = (720, 480)
+    resized = (560, 360)
+    panel = (63.25, 50)
+
+    def moved_points(camera_x):
+        def project(scale_x, offset_x, offset_y, x, y):
+            clip_x = scale_x * x + offset_x + camera_x
+            clip_y = 0.45 * y + offset_y
+            return 50 * (1 + clip_x), 50 * (1 - clip_y)
+
+        # 从局部坐标独立投影新前景独占区、新重叠区、后景独占区、旧前景独占区与旧重叠区。
+        return (project(0.4, -0.45, 0.45, 0.2, 0.4),
+                project(0.4, -0.45, 0.45, 0.8, -0.7),
+                project(0.45, 0.2, 0, 0.28 / 0.45, -0.2 / 0.45),
+                project(0.4, -0.2, 0, -0.575, -0.2 / 0.45),
+                project(0.4, -0.2, 0, 0.3, -0.2 / 0.45))
+
+    def pixels(description, size, positions=points, expected=colors):
+        view, actual = wait_for(description, lambda: sample(size, positions, expected, 4), timeout=20)
+        print(f"{description}: {size[0]}x{size[1]} sway-view={view} sRGB {actual}", flush=True)
+        return view
+
+    def signal(name):
+        Path(name).touch()
+
+    def uploads():
+        return sorted(re.findall(r"Scene mesh uploaded: scene=(\d+) member=(\S+)", read_log()))
+
+    view = pixels("initial retained scene", initial)
+    timing = wait_for("60 stable GPU samples", lambda: re.search(
+        r"TVB2 GPU mean size=720x480 quality=TVB2-1x samples=60[^\n]+", read_log()), timeout=30)
+    print(timing.group(), flush=True)
+    reject_captures(initial, points, colors)
+    initial_uploads = uploads()
+    if len(initial_uploads) != 3 or len(set(initial_uploads)) != 3:
+        raise RuntimeError(f"Initial mesh registrations: {initial_uploads}")
+    resize()
+    if pixels("resized retained scene", resized) != view or uploads() != initial_uploads:
+        raise RuntimeError("Resize replaced the window or uploaded retained resources")
+    signal("reopen")
+    wait_for("device reopen", lambda: "scene reopened" in read_log())
+    if pixels("reopened retained scene", resized) != view or uploads() != sorted(initial_uploads * 2):
+        raise RuntimeError("Reopen replaced the window or did not restore the same mesh registrations")
+    signal("reopen-camera")
+    pixels("reopened shifted view", resized, ((3.5, 60), (49, 60), (21, 60), (5.5, 10)))
+    signal("reopen-camera-reset")
+    pixels("reopened original view", resized)
+
+    control("resize set width 720 px height 480 px")
+    pixels("original size restored", initial)
+
+    moved_original = moved_points(0)
+    moved_shifted = moved_points(-0.5)
+    moved_colors = ("36d28f", "36d28f", "36d28f", "000000", "1e5bde")
+    deleted_colors = ("000000", "1e5bde", "36d28f", "000000", "1e5bde")
+    signal("move")
+    pixels("moved tile front in original view", initial, moved_original, moved_colors)
+    signal("camera")
+    pixels("moved tile front in shifted view", initial, moved_shifted, moved_colors)
+    signal("small")
+    pixels("small direct raster in shifted view", initial, ((38.25, 50), panel), ("ffb433", "000000"))
+    Path("camera").unlink()
+    pixels("small direct raster in original view", initial, (panel, (62.25, 50), points[1], (37.25, 50)),
+           ("ffb433", "36d28f", "36d28f", "000000"))
+    Path("small").unlink()
+    pixels("restored moved tile front", initial, moved_original, moved_colors)
+    signal("delete-front")
+    pixels("World deletion reveals back in original view", initial, moved_original, deleted_colors)
+    signal("camera")
+    pixels("World deletion reveals back in shifted view", initial, moved_shifted, deleted_colors)
+    signal("reset-camera")
+    pixels("original view after deletion", initial, moved_original, deleted_colors)
+
+    stages = (
+        ("empty", (panel, points[1], points[2]), ("000000", "000000", "000000")),
+        ("bin-tail", ((86.5, 53.75), (95, 53.75)), ("ffb433", "000000")),
+        ("direct-scene", points, ("000000", "36d28f", "1e5bde", "000000")),
+        ("legacy-triangle", ((50, 50), (90, 10)), ("ff0000", "000000")),
+        ("legacy-mesh", ((75, 50), (50, 50)), ("00ff00", "000000")),
+    )
+    for action, positions, expected in stages:
+        signal(action)
+        pixels(action, initial, positions, expected)
+        if action in ("empty", "legacy-triangle"):
+            if sample(initial, points, colors, 4):
+                raise RuntimeError(f"Accepted {action} as retained geometry")
+            print(f"Rejected {action} as retained geometry", flush=True)
+
+
 def verify_window(args, tools, loader_debug):
     app_env = dict(tools)
     if args.loader_trace:
@@ -86,7 +178,8 @@ def verify_window(args, tools, loader_debug):
     triangle = target == "FirstTriangle"
     transformed = target == "MeshTransform"
     indexed = target == "IndexedMesh" or transformed
-    label = "indexed-mesh" if indexed else "first-triangle" if triangle else "first-frame"
+    retained = target == "ScenePresentation"
+    label = "scene" if retained else "indexed-mesh" if indexed else "first-triangle" if triangle else "first-frame"
     initial = (720, 480)
     resized = (560, 360)
     # stderr 由外层部署验收读取，用于核对应用实际加载的 Pangu 模块。
@@ -99,31 +192,77 @@ def verify_window(args, tools, loader_debug):
             command_line.extend(["--scene", args.scene])
         app = subprocess.Popen(command_line, env=app_env, stdout=stream, stderr=trace if args.loader_trace else None)
         try:
-            def sample(size, positions, expected, tolerance):
-                ensure_running(app)
-                if not args.shader_color and f"Adding Vulkan swapchain @ {size[0]}x{size[1]}" not in progress.read_text():
-                    return False
+            def view_for(pid):
                 tree = json.loads(command(["swaymsg", "-r", "-t", "get_tree"], tools))
-                view = next((w for w in windows(tree) if w.get("pid") == app.pid
-                             and w.get("app_id") == "PanguApplication"), None)
+                return next((w for w in windows(tree) if w.get("pid") == pid
+                             and w.get("app_id") == "PanguApplication"
+                             and (not retained or w.get("focused"))), None)
+
+            def capture(size, positions, source_pid):
+                view = view_for(source_pid)
                 if not view:
-                    return False
+                    return None
                 rect = view["rect"]
                 if (rect["width"], rect["height"]) != size:
-                    return False
+                    return None
                 width, height = size
                 geometry = f'{rect["x"]},{rect["y"]} {width}x{height}'
                 ppm = command(["grim", "-g", geometry, "-s", "1", "-t", "ppm", "-"], tools)
                 header = f"P6\n{width} {height}\n255\n".encode()
                 if not ppm.startswith(header) or len(ppm) != len(header) + width * height * 3:
-                    return False
+                    return None
+                if retained:
+                    confirmed = view_for(source_pid)
+                    if not confirmed or confirmed["id"] != view["id"] or confirmed["rect"] != rect:
+                        return None
                 colors = []
                 for x, y in positions:
                     offset = len(header) + (width * int(height * y / 100) + int(width * x / 100)) * 3
                     colors.append(ppm[offset:offset + 3])
+                return view["id"], view["pid"], colors
+
+            def match(frame, expected_pid, expected, tolerance):
+                if frame is None or frame[1] != expected_pid:
+                    return None
+                window, _, colors = frame
                 if all(abs(a - b) <= tolerance for color, wanted in zip(colors, expected, strict=True)
                        for a, b in zip(color, bytes.fromhex(wanted), strict=True)):
-                    return view["id"], " ".join(f"#{color.hex().upper()}" for color in colors)
+                    return window, " ".join(f"#{color.hex().upper()}" for color in colors)
+
+            def sample(size, positions, expected, tolerance):
+                ensure_running(app)
+                if not args.shader_color and f"Adding Vulkan swapchain @ {size[0]}x{size[1]}" not in progress.read_text():
+                    return None
+                return match(capture(size, positions, app.pid), app.pid, expected, tolerance)
+
+            def reject_captures(size, positions, expected):
+                with tempfile.TemporaryDirectory(prefix="other-window-", dir=".") as directory:
+                    cwd = Path(directory)
+                    (cwd / "observe-scenes").touch()
+                    if Path("reverse-order").exists():
+                        (cwd / "reverse-order").touch()
+                    other = subprocess.Popen([str(Path(args.executable).resolve()), *command_line[1:]],
+                                             cwd=cwd, env=app_env, stdout=subprocess.DEVNULL)
+                    try:
+                        def other_frame():
+                            ensure_running(other)
+                            frame = capture(size, positions, other.pid)
+                            return frame if match(frame, other.pid, expected, 4) else None
+
+                        frame = wait_for("matching pixels from a distinct Wayland window", other_frame)
+                        if match(frame, app.pid, expected, 4):
+                            raise RuntimeError("Accepted pixels captured from another Wayland test window")
+                        print("Rejected matching pixels captured from another Wayland test window", flush=True)
+                        (cwd / "stop").touch()
+                        if other.wait(timeout=10) != 0:
+                            raise RuntimeError("The other Wayland test window did not close normally")
+                        wait_for("retired Wayland window", lambda: view_for(other.pid) is None)
+                        missing = capture(size, positions, other.pid)
+                        if missing is not None or match(missing, app.pid, expected, 4):
+                            raise RuntimeError("Expected no capturable image from the retired Wayland test window")
+                        print("Rejected missing pixels after the other Wayland window retired", flush=True)
+                    finally:
+                        stop_process(other)
 
             def control(action):
                 reply = json.loads(command(["swaymsg", "-r", f"[pid={app.pid}] {action}"], tools))
@@ -132,6 +271,16 @@ def verify_window(args, tools, loader_debug):
 
             def resize():
                 control(f"resize set width {resized[0]} px height {resized[1]} px")
+
+            if retained:
+                verify_retained(sample, reject_captures, resize, control, progress.read_text)
+                wait_for("120 present requests", lambda: "scene present-request-progress=120\n" in progress.read_text())
+                Path("stop").touch()
+                if app.wait(timeout=10) != 0:
+                    raise RuntimeError(f"Scene project exited with {app.returncode}")
+                if not re.search(r"scene present-requests=[1-9]\d* skipped=\d+ failures=0", progress.read_text()):
+                    raise RuntimeError("Missing retained scene shutdown summary")
+                return
 
             if args.shader_color:
                 wanted = "ff0000" if args.shader_color == "Red" else "00ff00"

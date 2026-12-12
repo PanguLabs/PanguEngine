@@ -1,8 +1,13 @@
 #include "ForgeBackend.h"
+#include "../SceneDrawData.h"
+#include "ForgeSceneResources.h"
+#include "ForgeVisibilityBuffer2.h"
+#include "PanguForgeFileLoad.h"
 #include <PanguPlatform.h>
 
 #include "../FrameBackend.h"
 #include "../NativeSurface.h"
+#include "RenderScene.h"
 
 #include <Error.h>
 #include <RendererTypes.h>
@@ -20,6 +25,7 @@
 #include <memory>
 #include <optional>
 #include <print>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -41,17 +47,18 @@
 #elif PG_PLATFORM_LINUX
 #include <filesystem>
 #include <ranges>
-#include <span>
 #include <system_error>
 #endif
 
 #include <Common_3/Graphics/GraphicsConfig.h>
 #include <Common_3/Graphics/Interfaces/IGraphics.h>
+
 #include <Common_3/OS/Interfaces/IOperatingSystem.h>
 #include <Common_3/Resources/ResourceLoader/Interfaces/IResourceLoader.h>
 #include <Common_3/Resources/ResourceLoader/ThirdParty/OpenSource/tinyimageformat/tinyimageformat_base.h>
 #include <Common_3/Utilities/Interfaces/IFileSystem.h>
 #include <Common_3/Utilities/Interfaces/ILog.h> // IWYU pragma: keep
+#include <Common_3/Utilities/Log/Log.h>
 
 #if PG_PLATFORM_LINUX
 #include "SurfacePresentQueue.h"
@@ -64,6 +71,7 @@
 #include <libloaderapi.h>
 #include <minwindef.h>
 #include <stringapiset.h>
+#include <winerror.h>
 #include <winnls.h>
 #include <winuser.h>
 #endif
@@ -109,52 +117,17 @@ constexpr auto* kShaderSuffix = ".metal";
 constexpr auto* kShaderSuffix = "";
 #endif
 
-// 固定 Forge v1.63 的 FSL 头和变体记录。Vulkan 最多生成两套描述符索引变体。
-struct FslHeader
-{
-    std::array<char, 4> Magic;
-    std::uint32_t VariantCount;
-    std::array<std::uint32_t, 7> Metadata;
-};
-
-struct FslVariant
-{
-    std::uint64_t Hash;
-    std::uint64_t Offset;
-    std::uint64_t Size;
-};
-
-static_assert(sizeof(FslHeader) == 36 && sizeof(FslVariant) == 24);
-
 [[nodiscard]] bool ValidateShaderContainer(FileStream& stream, std::uint64_t requiredVariant) noexcept
 {
-    constexpr std::array kMagic{'@', 'F', 'S', 'L'};
-    constexpr auto kMaximumVariantCount = 2U;
     const auto fileSize = fsGetStreamFileSize(&stream);
-    FslHeader header{};
-    if (std::cmp_less(fileSize, sizeof(header)) ||
-        fsReadFromStream(&stream, &header, sizeof(header)) != sizeof(header) || header.Magic != kMagic ||
-        header.VariantCount == 0 || header.VariantCount > kMaximumVariantCount)
+    forge::FslHeader header{};
+    if (fileSize < 0 || fsReadFromStream(&stream, &header, sizeof(header)) != sizeof(header))
     {
         return false;
     }
-
-    const auto size = static_cast<std::uint64_t>(fileSize);
-    std::uint64_t nextPayload = sizeof(header) + (sizeof(FslVariant) * header.VariantCount);
-    bool found = header.VariantCount == 1;
-    for (std::uint32_t index = 0; index < header.VariantCount; ++index)
-    {
-        FslVariant variant{};
-        if (fsReadFromStream(&stream, &variant, sizeof(variant)) != sizeof(variant) || variant.Offset != nextPayload ||
-            variant.Offset > size || variant.Size == 0 || variant.Size > size - variant.Offset ||
-            variant.Size > std::numeric_limits<std::uint32_t>::max())
-        {
-            return false;
-        }
-        found |= variant.Hash == requiredVariant;
-        nextPayload = variant.Offset + variant.Size;
-    }
-    return found && nextPayload == size;
+    return forge::ValidateShaderVariants(
+        static_cast<std::uint64_t>(fileSize), header, requiredVariant, [&](forge::FslVariant& variant)
+        { return fsReadFromStream(&stream, &variant, sizeof(variant)) == sizeof(variant); });
 }
 
 struct GpuTriangleVertex
@@ -343,13 +316,23 @@ class ForgeBackend final : public FrameBackend
 {
 public:
     [[nodiscard]] Status Open(RendererOpenDesc desc) noexcept override;
+    [[nodiscard]] Status LoadMeshResource(MeshId id, std::string_view member,
+                                          std::string_view& failureDetail) noexcept override;
+    [[nodiscard]] Status LoadTextureResource(TextureId id, std::string_view member,
+                                             std::string_view& failureDetail) noexcept override;
+    [[nodiscard]] const SceneMeshLayout& MeshLayout(MeshId id) const noexcept override
+    {
+        return SceneResources.MeshLayout(id);
+    }
+    void ReleaseResource(MeshId id) noexcept override { SceneResources.Release(id, GraphicsQueue); }
+    void ReleaseResource(TextureId id) noexcept override { SceneResources.Release(id, GraphicsQueue); }
     [[nodiscard]] Status Attach(NativeSurface surface, PixelSize size) noexcept override;
-    [[nodiscard]] Status PrepareGeometry(FrameDraw draw) noexcept override;
     [[nodiscard]] Result<AcquireResult> Acquire() noexcept override;
     [[nodiscard]] Status Submit(LinearColor color, FrameDraw draw) noexcept override;
-    void PresentImage() noexcept override;
-    void RetireSurface() noexcept override;
-    void Close() noexcept override;
+    [[nodiscard]] Status CheckDevice(RendererStage stage) noexcept override;
+    [[nodiscard]] Status PresentImage() noexcept override;
+    [[nodiscard]] Status RetireSurface() noexcept override;
+    [[nodiscard]] Status Close() noexcept override;
 
 private:
     enum class RuntimeState : std::uint8_t
@@ -362,6 +345,8 @@ private:
     };
 
     [[nodiscard]] Status OpenRuntime(RendererOpenDesc desc) noexcept;
+    void WaitForCommandFence() noexcept override;
+    [[nodiscard]] Status PrepareGeometry(FrameDraw draw) noexcept override;
     [[nodiscard]] Status OpenCommands() noexcept;
     [[nodiscard]] bool ShaderBinaryAvailable(const char* name, std::uint64_t variant,
                                              bool directoryAvailable) const noexcept;
@@ -373,11 +358,17 @@ private:
     void RecordGeometry(const RenderTarget& target, FrameDraw draw) noexcept;
     void CloseTriangleResources() noexcept;
 
+    ForgeVisibilityBuffer2 ScenePipeline;
+    bool SceneShadersReady{};
+    bool SceneDirectoryAvailable{};
+    ForgeSceneResources SceneResources;
+    std::string AssetRoot;
     RuntimeState Runtime = RuntimeState::kClosed;
 #if defined(DIRECT3D12) || defined(METAL) || (defined(VULKAN) && !PG_PLATFORM_ANDROID)
     RendererContext* Context{};
 #endif
     Renderer* Device{};
+    bool DeviceLost{};
     Queue* GraphicsQueue{};
     CmdPool* CommandPool{};
     Cmd* Command{};
@@ -431,6 +422,18 @@ Status ForgeBackend::OpenRuntime(RendererOpenDesc desc) noexcept
     initLog(nullptr, DEFAULT_LOG_LEVEL); // NOLINT(misc-include-cleaner)
     Runtime = RuntimeState::kLog;
 
+    AssetRoot = std::move(desc.AssetRoot);
+    if (AssetRoot.size() + std::string_view{"/Textures/"}.size() >= FS_MAX_PATH)
+    {
+        return Failure(RendererStage::kOpen);
+    }
+#if !PG_PLATFORM_ANDROID
+    if (!AssetRoot.empty())
+    {
+        fsSetPathForResourceDir(pSystemFileIO, RD_MESHES, (AssetRoot + "/Meshes/").c_str());
+        fsSetPathForResourceDir(pSystemFileIO, RD_TEXTURES, (AssetRoot + "/Textures/").c_str());
+    }
+#endif
     ProjectName = std::move(desc.ProjectName);
     ShaderFiles = std::move(desc.ShaderFiles);
 #if !PG_PLATFORM_ANDROID
@@ -457,12 +460,16 @@ Status ForgeBackend::OpenRuntime(RendererOpenDesc desc) noexcept
         directory.at(shaderOffset + shaderDirectory.size()) = '\0';
         fsSetPathForResourceDir(pSystemFileIO, RD_SHADER_BINARIES, directory.data());
         ShaderDirectoryAvailable = true;
+        SceneDirectoryAvailable = shaderOffset + shaderDirectory.size() + shaderRelativeBytes -
+                                      kLongestShaderFile.size() + std::string_view{"TVBFullscreen.vert"}.size() <=
+                                  directory.size();
         TransformDirectoryAvailable = shaderOffset + shaderDirectory.size() + shaderRelativeBytes -
                                           kLongestShaderFile.size() + std::string_view{kTransformShaderFile}.size() <=
                                       directory.size();
     }
 #else
     TransformDirectoryAvailable = true;
+    SceneDirectoryAvailable = true;
     // Android 的打包应用由 Forge PathStatement 挂载 APK 内的资源目录。
     ShaderDirectoryAvailable = true;
 #endif
@@ -579,6 +586,10 @@ Status ForgeBackend::OpenCommands() noexcept
 
 Status ForgeBackend::Attach(NativeSurface surface, PixelSize size) noexcept
 {
+    if (const auto health = CheckDevice(RendererStage::kAttach); !health)
+    {
+        return health;
+    }
     const auto window = ForgeWindow(surface, size);
 #if PG_PLATFORM_LINUX
     if (window.type != WINDOW_HANDLE_TYPE_WAYLAND)
@@ -614,6 +625,10 @@ Status ForgeBackend::Attach(NativeSurface surface, PixelSize size) noexcept
         return Failure(RendererStage::kAttach);
     }
     addSwapChain(Device, &desc, &Chain);
+    if (const auto health = CheckDevice(RendererStage::kAttach); !health)
+    {
+        return health;
+    }
     if (Chain == nullptr || Chain->mImageCount == 0 || Chain->ppRenderTargets == nullptr)
     {
         return Failure(RendererStage::kAttach);
@@ -637,15 +652,64 @@ Status ForgeBackend::Attach(NativeSurface surface, PixelSize size) noexcept
     return {};
 }
 
-Result<AcquireResult> ForgeBackend::Acquire() noexcept
+Status ForgeBackend::CheckDevice(RendererStage stage) noexcept
 {
-    // 单个命令池及取图信号量在上一帧 GPU 提交完成后才能复用。
+#ifdef DIRECT3D12
+    if (Device == nullptr || Device->mDx.pDevice == nullptr)
+    {
+        return {};
+    }
+    constexpr NativeErrorSourceId kHResultSource{0x68726573756c74ULL};
+    const auto removed = Device->mDx.pDevice->GetDeviceRemovedReason();
+    if (FAILED(removed))
+    {
+        DeviceLost = true;
+        return std::unexpected(MakeRendererError(stage, RendererError::kDeviceLost,
+                                                 NativeErrorCode{.Source = kHResultSource, .Value = removed}));
+    }
+#elifdef VULKAN
+    // Forge 的 FenceStatus 合并了所有非成功结果，原生查询可保留 VK_ERROR_DEVICE_LOST。
+    if (CommandFence != nullptr)
+    {
+        const auto status = vkGetFenceStatus(Device->mVk.pDevice, CommandFence->mVk.pFence);
+        if (status == VK_ERROR_DEVICE_LOST)
+        {
+            DeviceLost = true;
+            return std::unexpected(MakeRendererError(stage, RendererError::kDeviceLost,
+                                                     NativeErrorCode{.Source = kVkResultSource, .Value = status}));
+        }
+    }
+#else
+    // Forge 未暴露 Metal 命令缓冲区的完成错误。
+    static_cast<void>(stage);
+#endif
+    return {};
+}
+
+void ForgeBackend::WaitForCommandFence() noexcept
+{
     FenceStatus fenceStatus = FENCE_STATUS_INCOMPLETE;
     getFenceStatus(Device, CommandFence, &fenceStatus);
     if (fenceStatus == FENCE_STATUS_INCOMPLETE)
     {
         waitForFences(Device, 1, &CommandFence);
     }
+}
+
+Result<AcquireResult> ForgeBackend::Acquire() noexcept
+{
+    if (const auto health = CheckDevice(RendererStage::kAcquire); !health)
+    {
+        return std::unexpected(health.error());
+    }
+    // 单个命令池及取图信号量在上一帧 GPU 提交完成后才能复用。
+    WaitForCommandFence();
+    if (const auto health = CheckDevice(RendererStage::kAcquire); !health)
+    {
+        return std::unexpected(health.error());
+    }
+    // 此处上一批命令已完成，读回后才能在下一批命令中重置查询。
+    ScenePipeline.ReadTiming(*Device, *GraphicsQueue);
     if (IsDetachRequested())
     {
         return AcquireResult::kReattach;
@@ -654,6 +718,10 @@ Result<AcquireResult> ForgeBackend::Acquire() noexcept
     // Forge 用索引表达可观察的取图结果。
     Image = Chain->mImageCount;
     acquireNextImage(Device, Chain, ImageAvailable, nullptr, &Image);
+    if (const auto health = CheckDevice(RendererStage::kAcquire); !health)
+    {
+        return std::unexpected(health.error());
+    }
 #ifdef VULKAN
     if (Image == std::numeric_limits<std::uint32_t>::max())
     {
@@ -764,19 +832,55 @@ void ForgeBackend::OpenLoader() noexcept
     ResourceLoaderReady = true;
 }
 
-[[nodiscard]] bool HasNativeBuffer(const Buffer* buffer) noexcept
+Status ForgeBackend::LoadMeshResource(MeshId id, std::string_view member, std::string_view& failureDetail) noexcept
 {
-    if (buffer == nullptr)
+    if (const auto health = CheckDevice(RendererStage::kScene); !health)
     {
-        return false;
+        return health;
     }
-#ifdef DIRECT3D12
-    return buffer->mDx.pResource != nullptr;
-#elifdef VULKAN
-    return buffer->mVk.pBuffer != VK_NULL_HANDLE && buffer->mVk.pAllocation != nullptr;
-#else
-    return buffer->pBuffer != nil;
-#endif
+    if (AssetRoot.empty() || AssetRoot.size() + member.size() + 2 > FS_MAX_PATH)
+    {
+        failureDetail = "invalid resource path";
+        return Failure(RendererStage::kScene, RendererError::kInvalidAsset);
+    }
+    OpenLoader();
+    const auto loaded = SceneResources.LoadMesh(id, member, GraphicsQueue, *Device);
+    if (const auto health = CheckDevice(RendererStage::kScene); !health)
+    {
+        return health;
+    }
+    if (loaded)
+    {
+        LOGF(LogLevel::eINFO, "Scene mesh uploaded: scene=%llu member=%.*s",
+             static_cast<unsigned long long>(id.Scene.Key.Generation), static_cast<int>(member.size()), member.data());
+    }
+    return loaded;
+}
+
+Status ForgeBackend::LoadTextureResource(TextureId id, std::string_view member,
+                                         std::string_view& failureDetail) noexcept
+{
+    if (const auto health = CheckDevice(RendererStage::kScene); !health)
+    {
+        return health;
+    }
+    if (AssetRoot.empty() || AssetRoot.size() + member.size() + 2 > FS_MAX_PATH)
+    {
+        failureDetail = "invalid resource path";
+        return Failure(RendererStage::kScene, RendererError::kInvalidAsset);
+    }
+    OpenLoader();
+    const auto loaded = SceneResources.LoadTexture(id, member, GraphicsQueue, *Device);
+    if (!loaded && GetRendererCause(loaded.error()) == RendererError::kDeviceLost)
+    {
+        DeviceLost = true;
+        return loaded;
+    }
+    if (const auto health = CheckDevice(RendererStage::kScene); !health)
+    {
+        return health;
+    }
+    return loaded;
 }
 
 Status ForgeBackend::OpenIndexedMesh(const IndexedQuad& quad) noexcept
@@ -898,6 +1002,68 @@ Status ForgeBackend::OpenTransformBuffer() noexcept
 
 Status ForgeBackend::PrepareGeometry(FrameDraw draw) noexcept
 {
+    if (draw.Scene != nullptr)
+    {
+        if (draw.Scene->Records.empty())
+        {
+            return {};
+        }
+        OpenLoader();
+        if (!SceneShadersReady)
+        {
+            constexpr std::span<const char* const> kFiles{kSceneShaders};
+#ifdef DIRECT3D12
+            const auto stages = kFiles;
+#else
+            const auto stages = kFiles.first(kFiles.size() - 2);
+#endif
+#ifdef VULKAN
+            const std::uint64_t variant = Device->pGpu->mDescriptorIndexingExtension;
+#else
+            const std::uint64_t variant = 0;
+#endif
+            for (const auto* name : stages)
+            {
+                if (!ShaderBinaryAvailable(name, variant, SceneDirectoryAvailable))
+                {
+                    return Failure(RendererStage::kSubmit, RendererError::kShaderUnavailable);
+                }
+            }
+#ifdef DIRECT3D12
+            if (Device->mDx.pGraphicsRootSignature == nullptr || Device->mDx.pComputeRootSignature == nullptr)
+            {
+                const RootSignatureDesc root{
+                    .pGraphicsFileName = Device->mDx.pGraphicsRootSignature == nullptr ? kGraphicsRootFile : nullptr,
+                    .pComputeFileName = Device->mDx.pComputeRootSignature == nullptr ? "compute.rootsig" : nullptr,
+                };
+                initRootSignature(Device, &root);
+                RootSignatureReady =
+                    Device->mDx.pGraphicsRootSignature != nullptr || Device->mDx.pComputeRootSignature != nullptr;
+            }
+            if (Device->mDx.pGraphicsRootSignature == nullptr || Device->mDx.pComputeRootSignature == nullptr)
+            {
+                return Failure(RendererStage::kSubmit, RendererError::kShaderUnavailable);
+            }
+#else
+            if (!RootSignatureReady)
+            {
+                const RootSignatureDesc root{};
+                initRootSignature(Device, &root);
+#ifdef VULKAN
+                RootSignatureReady = Device->mVk.pEmptyStaticSamplerDescriptorSet != nullptr;
+#else
+                RootSignatureReady = true;
+#endif
+                if (!RootSignatureReady)
+                {
+                    return Failure(RendererStage::kSubmit, RendererError::kShaderUnavailable);
+                }
+            }
+#endif
+            SceneShadersReady = true;
+        }
+        return ScenePipeline.Prepare(*Device, **Chain->ppRenderTargets, *draw.Scene, SceneResources);
+    }
     if (!draw.Indexed && TriangleBuffer == nullptr)
     {
         if (const auto status = OpenTriangleBuffer(); !status)
@@ -1021,6 +1187,10 @@ void ForgeBackend::RecordGeometry(const RenderTarget& target, FrameDraw draw) no
 
 Status ForgeBackend::Submit(LinearColor color, FrameDraw draw) noexcept
 {
+    if (const auto health = CheckDevice(RendererStage::kSubmit); !health)
+    {
+        return health;
+    }
     // Acquire 已按交换链公布的图像数校验索引。
     auto* const target = Chain->ppRenderTargets[Image]; // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic)
     if (target == nullptr)
@@ -1042,29 +1212,39 @@ Status ForgeBackend::Submit(LinearColor color, FrameDraw draw) noexcept
     }
     resetCmdPool(Device, CommandPool);
     beginCmd(Command);
+    // 时间戳包住两道交换链屏障及绘制，查询读回命令与 Present 位于区间之后。
+    ScenePipeline.BeginFrame(Command, *target, draw.Scene, color);
     RenderTargetBarrier barrier{};
     barrier.pRenderTarget = target;
     barrier.mCurrentState = RESOURCE_STATE_PRESENT;
     barrier.mNewState = RESOURCE_STATE_RENDER_TARGET;
     cmdResourceBarrier(Command, 0, nullptr, 0, nullptr, 1, &barrier);
 
-    BindRenderTargetsDesc bind{};
-    bind.mRenderTargetCount = 1;
-    auto& attachment = bind.mRenderTargets[0];
-    attachment.pRenderTarget = target;
-    attachment.mLoadAction = LOAD_ACTION_CLEAR;
-    attachment.mStoreAction = STORE_ACTION_STORE;
-    attachment.mClearValue = {.r = color.R, .g = color.G, .b = color.B, .a = color.A};
-    attachment.mOverrideClearValue = 1;
-    cmdBindRenderTargets(Command, &bind);
-    if (draw.Triangle != nullptr || draw.Indexed)
+    if (draw.Scene != nullptr && !draw.Scene->Records.empty())
     {
-        RecordGeometry(*target, draw);
+        ScenePipeline.Record(Command, target, color);
     }
-    cmdBindRenderTargets(Command, nullptr);
+    else
+    {
+        BindRenderTargetsDesc bind{};
+        bind.mRenderTargetCount = 1;
+        auto& attachment = bind.mRenderTargets[0];
+        attachment.pRenderTarget = target;
+        attachment.mLoadAction = LOAD_ACTION_CLEAR;
+        attachment.mStoreAction = STORE_ACTION_STORE;
+        attachment.mClearValue = {.r = color.R, .g = color.G, .b = color.B, .a = color.A};
+        attachment.mOverrideClearValue = 1;
+        cmdBindRenderTargets(Command, &bind);
+        if (draw.Triangle != nullptr || draw.Indexed)
+        {
+            RecordGeometry(*target, draw);
+        }
+        cmdBindRenderTargets(Command, nullptr);
+    }
 
     std::swap(barrier.mCurrentState, barrier.mNewState);
     cmdResourceBarrier(Command, 0, nullptr, 0, nullptr, 1, &barrier);
+    ScenePipeline.EndFrame(Command);
     endCmd(Command);
 
     std::array waits{ImageAvailable, QuadUploadReady};
@@ -1080,11 +1260,15 @@ Status ForgeBackend::Submit(LinearColor color, FrameDraw draw) noexcept
     };
     queueSubmit(GraphicsQueue, &submit);
     QuadUploadReady = nullptr;
-    return {};
+    return CheckDevice(RendererStage::kSubmit);
 }
 
-void ForgeBackend::PresentImage() noexcept
+Status ForgeBackend::PresentImage() noexcept
 {
+    if (const auto health = CheckDevice(RendererStage::kSubmit); !health)
+    {
+        return health;
+    }
     const QueuePresentDesc present{
         .pSwapChain = Chain,
         .ppWaitSemaphores = &ReadyToPresent.at(Image),
@@ -1093,16 +1277,24 @@ void ForgeBackend::PresentImage() noexcept
         .mSubmitDone = true,
     };
     queuePresent(GraphicsQueue, &present);
+    return CheckDevice(RendererStage::kSubmit);
 }
 
-void ForgeBackend::RetireSurface() noexcept
+Status ForgeBackend::RetireSurface() noexcept
 {
     if (Chain == nullptr)
     {
-        return;
+        return {};
     }
 
-    waitQueueIdle(GraphicsQueue);
+    Status health;
+    if (!DeviceLost)
+    {
+        waitQueueIdle(GraphicsQueue);
+        health = CheckDevice(RendererStage::kDrain);
+    }
+    ScenePipeline.Close(*Device);
+    SceneShadersReady = false;
     if (TransformPipeline != nullptr)
     {
         removePipeline(Device, std::exchange(TransformPipeline, nullptr));
@@ -1129,6 +1321,7 @@ void ForgeBackend::RetireSurface() noexcept
     {
         exitSemaphore(Device, std::exchange(ImageAvailable, nullptr));
     }
+    return health;
 }
 
 void ForgeBackend::CloseTriangleResources() noexcept
@@ -1172,17 +1365,22 @@ void ForgeBackend::CloseTriangleResources() noexcept
     }
 }
 
-void ForgeBackend::Close() noexcept
+Status ForgeBackend::Close() noexcept
 {
+    SceneResources.Clear(DeviceLost ? nullptr : GraphicsQueue);
+    auto health = DeviceLost ? Status{} : CheckDevice(RendererStage::kDrain);
     CloseTriangleResources();
+    if (!DeviceLost)
+    {
+        // Forge 资源加载器退出也会等待队列，须在销毁设备和 fence 前查询。
+        health = CheckDevice(RendererStage::kDrain);
+    }
+    AssetRoot.clear();
     ShaderDirectoryAvailable = false;
+    SceneDirectoryAvailable = false;
     ProjectName.clear();
     ShaderFiles.reset();
     TransformDirectoryAvailable = false;
-    if (CommandFence != nullptr)
-    {
-        exitFence(Device, std::exchange(CommandFence, nullptr));
-    }
     if (Command != nullptr)
     {
         exitCmd(Device, std::exchange(Command, nullptr));
@@ -1194,6 +1392,15 @@ void ForgeBackend::Close() noexcept
     if (GraphicsQueue != nullptr)
     {
         exitQueue(Device, std::exchange(GraphicsQueue, nullptr));
+    }
+    // D3D12 的 exitQueue 自带最后一次等待。探测时设备和 Vulkan fence 仍有效。
+    if (!DeviceLost)
+    {
+        health = CheckDevice(RendererStage::kDrain);
+    }
+    if (CommandFence != nullptr)
+    {
+        exitFence(Device, std::exchange(CommandFence, nullptr));
     }
     if (Device != nullptr)
     {
@@ -1234,6 +1441,8 @@ void ForgeBackend::Close() noexcept
     gWindow.handle.activity = nullptr;
 #endif
     Runtime = RuntimeState::kClosed;
+    DeviceLost = false;
+    return health;
 }
 } // namespace
 

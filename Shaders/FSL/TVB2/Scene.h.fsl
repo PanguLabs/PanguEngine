@@ -1,0 +1,126 @@
+#include "../../../Source/ThirdParty/TheForge/Repo/Common_3/Renderer/VisibilityBuffer2/Shaders/FSL/VisibilityBufferStructs.h.fsl"
+#include "../../../Source/ThirdParty/TheForge/Repo/Examples_3/Visibility_Buffer2/src/Shaders/FSL/TriangleBinning.h.fsl"
+
+STRUCT(SceneRecord)
+{
+    DATA(float4x4, world, None);
+    DATA(uint4, address, None);
+};
+STRUCT(SceneFrame)
+{
+    DATA(float4x4, worldToClip, None);
+    DATA(uint4, extent, None);
+    DATA(SceneRecord, records[256], None);
+};
+STRUCT(TriangleBatches)
+{
+    DATA(FilterBatchData, groups[2048], None);
+};
+#include "Scene.srt.h"
+
+// Vulkan 的 storage-buffer 数组由独立接口块构成；D3D12 按 ByteAddressBuffer 取同一个字。
+#if defined(VULKAN) || defined(METAL)
+#define SCENE_WORD(resources, batch, index) resources[batch][index]
+#else
+#define SCENE_WORD(resources, batch, index) LoadByte(resources[batch], (index) * 4u)
+#endif
+
+uint VertexIndex(uint batch, uint tri, uint lane)
+{
+    uint4 address = gFrame.records[batch].address;
+    uint index = address.x + 3u * tri + lane;
+    uint value;
+    BeginNonUniformResourceIndex(batch, 256);
+    value = SCENE_WORD(gIndices, batch, index);
+    EndNonUniformResourceIndex();
+    return value + address.y;
+}
+float4 ClipVertex(uint batch, uint index)
+{
+    uint base = index * 3u;
+    uint3 words;
+    BeginNonUniformResourceIndex(batch, 256);
+    words = uint3(SCENE_WORD(gPositions, batch, base), SCENE_WORD(gPositions, batch, base+1u), SCENE_WORD(gPositions, batch, base+2u));
+    EndNonUniformResourceIndex();
+    float3 local = asfloat(words);
+    return mul(gFrame.worldToClip, mul(gFrame.records[batch].world, float4(local, 1)));
+}
+float3 Screen(uint2 extent, float4 clip)
+{
+    return float3((clip.xy / clip.w * float2(0.5, -0.5) + 0.5) * float2(extent), clip.z / clip.w);
+}
+float3 Bary(float2 location, float2 a, float2 b, float2 c)
+{
+    float2 u = b - a, v = c - a, d = location - a;
+    float inv = 1.0 / (u.x * v.y - u.y * v.x);
+    float y = (d.x * v.y - d.y * v.x) * inv;
+    float z = (u.x * d.y - u.y * d.x) * inv;
+    return float3(1 - y - z, y, z);
+}
+uint PixelAddress(uint width, uint2 pixel)
+{
+    return pixel.y * width + pixel.x;
+}
+uint BinCount(uint4 extent)
+{
+    return extent.z * ((extent.y + BIN_SIZE - 1) / BIN_SIZE);
+}
+float3 PerspectiveWeights(uint2 extent, uint2 pixel, float4 a, float4 b, float4 c)
+{
+    float2 ndc = (float2(pixel) + 0.5) / float2(extent) * float2(2,-2) + float2(-1,1);
+    return Bary(float2(0,0), a.xy - ndc * a.w, b.xy - ndc * b.w, c.xy - ndc * c.w);
+}
+void WriteCoveredPixel(uint width, uint2 pixel, uint id, float depth)
+{
+    if (depth >= 0.0 && depth <= 1.0)
+    {
+        uint64_t packed = (uint64_t(asuint(depth)) << 32) | id;
+        AtomicMaxU64(gVisibility[PixelAddress(width, pixel)], packed);
+    }
+}
+
+// 在一个三角形与一个像素矩形的交集中，边方程和反向深度沿屏幕 X、Y 线性变化。
+void RasterBox(uint2 extent, int2 lo, int2 hi, uint id, float4 a, float4 b, float4 c)
+{
+    if (min(min(a.w,b.w),c.w) > 0)
+    {
+        float3 p = Screen(extent,a), q = Screen(extent,b), r = Screen(extent,c);
+        float3 e1 = q-p, e2 = r-p;
+        float inv = 1.0 / (e1.x * e2.y - e1.y * e2.x);
+        float2 dx = float2(e2.y,-e1.y) * inv;
+        float2 dy = float2(-e2.x,e1.x) * inv;
+        float2 origin = float2(lo) + 0.5 - p.xy;
+        float2 base = dx * origin.x + dy * origin.y;
+        for (int y=lo.y; y<=hi.y; ++y)
+        {
+            float2 row = base + float(y-lo.y) * dy;
+            for (int x=lo.x; x<=hi.x; ++x)
+            {
+                float2 weights = row + float(x-lo.x) * dx;
+                if (weights.x >= 0.0 && weights.y >= 0.0 && weights.x+weights.y <= 1.0)
+                {
+                    float depth = p.z + weights.x * e1.z + weights.y * e2.z;
+                    WriteCoveredPixel(extent.x,uint2(x,y),id,depth);
+                }
+            }
+        }
+    }
+    else
+    {
+        // 穿过相机平面的三角形使用齐次求交，负 w 的透视边界不适用于屏幕边方程。
+        for (int y=lo.y; y<=hi.y; ++y)
+        {
+            for (int x=lo.x; x<=hi.x; ++x)
+            {
+                uint2 pixel = uint2(x,y);
+                float3 bary = PerspectiveWeights(extent,pixel,a,b,c);
+                float w = dot(bary, float3(a.w,b.w,c.w));
+                if (bary.x >= 0.0 && bary.y >= 0.0 && bary.z >= 0.0 && w > 0.0)
+                {
+                    float depth = dot(bary, float3(a.z,b.z,c.z)) / w;
+                    WriteCoveredPixel(extent.x,pixel,id,depth);
+                }
+            }
+        }
+    }
+}

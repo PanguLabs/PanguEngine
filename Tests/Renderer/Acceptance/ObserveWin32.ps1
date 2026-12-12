@@ -1,7 +1,7 @@
-param(
+﻿param(
     [Parameter(Mandatory = $true)][string]$Executable,
     [Parameter(Mandatory = $true)][ValidateSet('Modular', 'Monolithic')][string]$LinkMode,
-    [ValidateSet('FirstFrame', 'FirstTriangle', 'IndexedMesh', 'MeshTransform')][string]$Target = 'FirstFrame',
+    [ValidateSet('FirstFrame', 'FirstTriangle', 'IndexedMesh', 'MeshTransform', 'ScenePresentation')][string]$Target = 'FirstFrame',
     [string]$Project,
     [string]$Scene,
     [string]$WorkingDirectory,
@@ -25,7 +25,11 @@ public static class RendererDesktop
     private struct Rect { public int Left, Top, Right, Bottom; }
 
     [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+    [DllImport("user32.dll")]
     private static extern bool GetClientRect(IntPtr window, out Rect bounds);
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr window, out Rect bounds);
     [DllImport("user32.dll")]
     private static extern IntPtr GetDC(IntPtr window);
     [DllImport("user32.dll")]
@@ -60,6 +64,20 @@ public static class RendererDesktop
     {
         Rect bounds;
         return GetClientRect(window, out bounds) ? String.Format("{0}x{1}", bounds.Right, bounds.Bottom) : "";
+    }
+
+    public static int[] WindowSize(IntPtr window)
+    {
+        Rect bounds;
+        if (!GetWindowRect(window, out bounds))
+            throw new InvalidOperationException("Could not read window dimensions");
+        return new int[] { bounds.Right - bounds.Left, bounds.Bottom - bounds.Top };
+    }
+
+    public static uint Owner(IntPtr window)
+    {
+        uint owner;
+        return GetWindowThreadProcessId(window, out owner) != 0 ? owner : 0;
     }
 
     public static string CaptureCenter(IntPtr window)
@@ -189,24 +207,107 @@ function Wait-For([scriptblock]$Observation, [string]$Condition) {
     throw "Timed out waiting for $Condition (client=$([RendererDesktop]::ClientSize($handle)), pixels=$sample, present-requests=$($run.Frames))"
 }
 
+function Get-WindowSample([IntPtr]$source, [int[]]$positions) {
+    $owner = [RendererDesktop]::Owner($source)
+    $pixels = if ($positions) { [RendererDesktop]::Capture($source, $positions, 400) }
+              elseif ($isIndexed) { [RendererDesktop]::CaptureIndexedMesh($source) }
+              else { [RendererDesktop]::CaptureTriangle($source) }
+    if (!$pixels -or $owner -eq 0 -or [RendererDesktop]::Owner($source) -ne $owner) { return }
+    return [pscustomobject]@{ Window = $source; Owner = $owner; Pixels = $pixels }
+}
+
+function Get-MatchingPixels($sample, [IntPtr]$expectedWindow, [uint32]$expectedProcess, [string[]]$expected) {
+    if (!$sample -or $sample.Window -ne $expectedWindow -or $sample.Owner -ne $expectedProcess) { return }
+    $actual = $sample.Pixels.Split(',')
+    if ($actual.Length -ne $expected.Length) { return }
+    for ($pixel = 0; $pixel -lt $expected.Length; ++$pixel) {
+        for ($channel = 1; $channel -lt 7; $channel += 2) {
+            $value = [Convert]::ToInt32($actual[$pixel].Substring($channel, 2), 16)
+            $expectedValue = [Convert]::ToInt32($expected[$pixel].Substring($channel, 2), 16)
+            if ([Math]::Abs($value - $expectedValue) -gt 4) { return }
+        }
+    }
+    return $sample.Pixels
+}
+
 function Read-TrianglePixels([string]$Phase, [string[]]$Expected, [int[]]$Positions) {
     $captureState = @{ Pixels = '' }
     Wait-For {
-        $captureState.Pixels = if ($Positions) { [RendererDesktop]::Capture($window, $Positions, 400) }
-                               elseif ($isIndexed) { [RendererDesktop]::CaptureIndexedMesh($window) }
-                               else { [RendererDesktop]::CaptureTriangle($window) }
-        $actual = $captureState.Pixels.Split(',')
-        if (!$captureState.Pixels -or $actual.Length -ne $Expected.Length) { return $false }
-        for ($pixel = 0; $pixel -lt $Expected.Length; ++$pixel) {
-            for ($channel = 1; $channel -lt 7; $channel += 2) {
-                $value = [Convert]::ToInt32($actual[$pixel].Substring($channel, 2), 16)
-                $expectedValue = [Convert]::ToInt32($Expected[$pixel].Substring($channel, 2), 16)
-                if ([Math]::Abs($value - $expectedValue) -gt 4) { return $false }
+        $captureState.Pixels = Get-MatchingPixels (Get-WindowSample $window $Positions) $window $run.App.Id $Expected
+        return [bool]$captureState.Pixels
+    } "$Phase triangle pixels"
+    if ($retained) { return "$Phase = $($captureState.Pixels)" }
+    return $captureState.Pixels
+}
+
+function Test-CaptureRejections([string[]]$colors, [int[]]$positions) {
+    $otherDirectory = Join-Path $WorkingDirectory ('OtherWindow-' + [Guid]::NewGuid().ToString('N'))
+    [IO.Directory]::CreateDirectory($otherDirectory) | Out-Null
+    [IO.File]::WriteAllText((Join-Path $otherDirectory 'observe-scenes'), '')
+    if (Test-Path -LiteralPath (Join-Path $WorkingDirectory 'reverse-order')) {
+        [IO.File]::WriteAllText((Join-Path $otherDirectory 'reverse-order'), '')
+    }
+    $other = [ObservedRenderer]::new($Executable, $frameLabel, ($launchArguments -join ' '), $otherDirectory)
+    try {
+        $state = @{ Frame = $null }
+        Wait-For {
+            $other.App.Refresh()
+            $handle = $other.App.MainWindowHandle
+            $state.Frame = Get-WindowSample $handle $positions
+            return [bool](Get-MatchingPixels $state.Frame $handle $other.App.Id $colors)
+        } 'same colors captured from a distinct Win32 test window'
+        if (Get-MatchingPixels $state.Frame $window $run.App.Id $colors) {
+            throw 'Accepted pixels captured from the other Win32 test window'
+        }
+        Write-Output 'Rejected matching pixels captured from another Win32 test window'
+        $retiredHandle = $state.Frame.Window
+        [IO.File]::WriteAllText((Join-Path $otherDirectory 'stop'), '')
+        if (!$other.App.WaitForExit(10000) -or $other.App.ExitCode -ne 0) {
+            throw 'The other Win32 test window did not close normally'
+        }
+        $missing = Get-WindowSample $retiredHandle $positions
+        if ($missing -or (Get-MatchingPixels $missing $window $run.App.Id $colors)) {
+            throw 'Expected no capturable image from the retired Win32 test window'
+        }
+        Write-Output 'Rejected missing pixels after the other Win32 window retired'
+    }
+    finally { $other.Dispose() }
+}
+
+function Get-MeshUploads([string]$Output) {
+    $uploads = @{}
+    foreach ($entry in [regex]::Matches($Output, 'Scene mesh uploaded: scene=([0-9]+) member=(.+)')) {
+        $asset = $entry.Groups[1].Value + ':' + $entry.Groups[2].Value.Trim()
+        $uploads[$asset] += 1
+    }
+    return $uploads
+}
+
+# CPU 按列主序独立计算投影。采样使用 1/400 客户区网格，避开 UV 分界和三角形边缘。
+function Get-SceneSample([double[]]$World, [double[]]$View, [double]$X, [double]$Y) {
+    $v = @($X, $Y, 0.0, 1.0)
+    foreach ($matrix in @(@{ M = $World }, @{ M = $View })) {
+        $next = @(0.0, 0.0, 0.0, 0.0)
+        for ($row = 0; $row -lt 4; ++$row) {
+            for ($column = 0; $column -lt 4; ++$column) {
+                $next[$row] += $matrix.M[$column * 4 + $row] * $v[$column]
             }
         }
-        return $true
-    } "$Phase triangle pixels"
-    return $captureState.Pixels
+        $v = $next
+    }
+    return @{
+        Screen = @([int][Math]::Round(200 * (1 + $v[0] / $v[3])), [int][Math]::Round(200 * (1 - $v[1] / $v[3])))
+        Depth = $v[2] / $v[3]
+    }
+}
+
+function Get-MovedScenePoints([double[]]$Moved, [double[]]$Front, [double[]]$Back, [double[]]$View) {
+    # 依次采集移动后的前景独占区、新重叠区、后景独占区，以及移动前的前景独占区和重叠区。
+    return (Get-SceneSample $Moved $View 0.2 0.4).Screen +
+           (Get-SceneSample $Moved $View 0.8 -0.7).Screen +
+           (Get-SceneSample $Back $View (0.28/0.45) (-0.2/0.45)).Screen +
+           (Get-SceneSample $Front $View -0.575 (-0.2/0.45)).Screen +
+           (Get-SceneSample $Front $View 0.3 (-0.2/0.45)).Screen
 }
 
 function Test-ShaderRejection([string]$Case, [string]$Shader, [scriptblock]$Change) {
@@ -238,7 +339,8 @@ $Executable = (Resolve-Path -LiteralPath $Executable).Path
 $isTriangle = $Target -eq 'FirstTriangle'
 $transform = $Target -eq 'MeshTransform'
 $isIndexed = $Target -eq 'IndexedMesh' -or $transform
-$frameLabel = if ($isTriangle) { 'first-triangle' } elseif ($isIndexed) { 'indexed-mesh' } else { 'first-frame' }
+$retained = $Target -eq 'ScenePresentation'
+$frameLabel = if ($retained) { 'scene' } elseif ($isTriangle) { 'first-triangle' } elseif ($isIndexed) { 'indexed-mesh' } else { 'first-frame' }
 [RendererDesktop]::UsePhysicalPixels()
 if ($isTriangle -and !$Project -and !$Scene) {
     Test-ShaderRejection 'MissingFragment' 'Graph.frag' { param($path) Remove-Item -LiteralPath $path }
@@ -264,7 +366,110 @@ try {
     Wait-For { $run.App.Refresh(); $run.App.MainWindowHandle -ne [IntPtr]::Zero } 'the Win32 window'
     $window = $run.App.MainWindowHandle
     $sizeA = [RendererDesktop]::ClientSize($window)
-    if ($ShaderColor) {
+    if ($retained) {
+        $identity = @(1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1)
+        $shifted = @(1,0,0,0, 0,1,0,0, 0,0,1,0, -0.5,0,0,1)
+        $front = @(0.4,0,0,0, 0,0.45,0,0, 0,0,1,0, -0.2,0,0.8,1)
+        $moved = @(0.4,0,0,0, 0,0.45,0,0, 0,0,1,0, -0.45,0.45,0.8,1)
+        $back = @(0.45,0,0,0, 0,0.45,0,0, 0,0,1,0, 0.2,0,0.3,1)
+        $panel = @(0.028,0,0,0, 0,0.014,0,0, 0,0,1,0, 0.25,0,0.8,1)
+        $frontOnly = Get-SceneSample $front $identity -0.575 (-0.2/0.45)
+        $backOnly = Get-SceneSample $back $identity (0.28/0.45) (-0.2/0.45)
+        $overlap = Get-SceneSample $front $identity 0.3 (-0.2/0.45)
+        $outside = Get-SceneSample $identity $identity -0.89 0.8
+        $panelSample = (Get-SceneSample $panel $identity (0.015/0.028) 0).Screen
+        $cameraSample = (Get-SceneSample $panel $shifted (0.015/0.028) 0).Screen
+        if ($overlap.Depth -le $backOnly.Depth) { throw 'Front sample must win reversed depth' }
+        $points = $frontOnly.Screen + $backOnly.Screen + $overlap.Screen + $outside.Screen
+        $sceneColors = @('#E82D1C','#36D28F','#FFB433','#000000')
+        Read-TrianglePixels 'frontOnly backOnly overlap outside' $sceneColors $points
+        Wait-For { (Get-MeshUploads $run.Output).Count -eq 3 } 'three initial mesh registrations'
+        $initialUploads = Get-MeshUploads $run.Output
+        $timingPattern = 'TVB2 GPU mean size=' + [regex]::Escape($sizeA) + ' quality=TVB2-1x samples=60[^\r\n]+'
+        Wait-For { $run.Output -match $timingPattern } '60 stable GPU samples'
+        $timing = [regex]::Match($run.Output, $timingPattern).Value
+        $adapter = [regex]::Match($timing, 'vendor=([0-9a-f]+) device=([0-9a-f]+)')
+        $hardware = 'VEN_' + $adapter.Groups[1].Value + '&DEV_' + $adapter.Groups[2].Value
+        $driver = @(Get-CimInstance Win32_VideoController | Where-Object { $_.PNPDeviceID -like "*$hardware*" })
+        if ($driver.Count -ne 1 -or !$driver[0].DriverVersion) {
+            throw "Could not identify selected adapter driver for $hardware"
+        }
+        Write-Output "$timing driver=$($driver[0].DriverVersion)"
+        Test-CaptureRejections $sceneColors $points
+        $dimensions = [RendererDesktop]::WindowSize($window)
+        if (![RendererDesktop]::SetWindowPos($window, [IntPtr]::Zero, 0, 0, 540, 360, 0x16)) {
+            throw 'Cannot resize retained scene window'
+        }
+        Wait-For { [RendererDesktop]::ClientSize($window) -ne $sizeA } 'resized retained scene client'
+        $resizedClient = [RendererDesktop]::ClientSize($window)
+        $beforeResize = $run.Frames
+        Wait-For { $run.Frames -ge ($beforeResize + 2) } 'retained scene presents after resize'
+        Read-TrianglePixels "resized retained scene $resizedClient" $sceneColors $points
+        $resizedUploads = Get-MeshUploads $run.Output
+        foreach ($asset in $initialUploads.Keys) {
+            if ($initialUploads[$asset] -ne 1 -or $resizedUploads[$asset] -ne 1) {
+                throw "Expected one upload through resize for $asset"
+            }
+        }
+        if ($resizedUploads.Count -ne $initialUploads.Count) { throw 'Unexpected mesh upload after resize' }
+        if (![RendererDesktop]::SetWindowPos($window, [IntPtr]::Zero, 0, 0, $dimensions[0], $dimensions[1], 0x16)) {
+            throw 'Cannot restore retained scene window dimensions'
+        }
+        Wait-For { [RendererDesktop]::ClientSize($window) -eq $sizeA } 'restored retained scene client'
+        [IO.File]::WriteAllText((Join-Path $WorkingDirectory 'reopen'), '')
+        Wait-For { $run.Output.Contains('scene reopened') } 'retained scene device reopening'
+        $afterReopen = $run.Frames
+        Wait-For { $run.Frames -ge ($afterReopen + 2) } 'retained scene presents on the reopened device'
+        Read-TrianglePixels 'reopened original view' $sceneColors $points
+        [IO.File]::WriteAllText((Join-Path $WorkingDirectory 'reopen-camera'), '')
+        $shiftedPoints = (Get-SceneSample $front $shifted -0.575 (-0.2/0.45)).Screen +
+                         (Get-SceneSample $back $shifted (0.28/0.45) (-0.2/0.45)).Screen +
+                         (Get-SceneSample $front $shifted 0.3 (-0.2/0.45)).Screen + $outside.Screen
+        Read-TrianglePixels 'reopened shifted view' $sceneColors $shiftedPoints
+        [IO.File]::WriteAllText((Join-Path $WorkingDirectory 'reopen-camera-reset'), '')
+        Read-TrianglePixels 'reopened original view restored' $sceneColors $points
+        $reopenedUploads = Get-MeshUploads $run.Output
+        foreach ($asset in $initialUploads.Keys) {
+            if ($reopenedUploads[$asset] -ne 2) { throw "Expected one upload per device for $asset" }
+        }
+        if ($reopenedUploads.Count -ne $initialUploads.Count) { throw 'Unexpected mesh registration after reopen' }
+        Write-Output "Mesh uploads per registration through resize and reopen: 1, 1, 2"
+        $movedPoints = Get-MovedScenePoints $moved $front $back $identity
+        $shiftedMovedPoints = Get-MovedScenePoints $moved $front $back $shifted
+        $movedColors = @('#36D28F','#36D28F','#36D28F','#000000','#1E5BDE')
+        $deletedColors = @('#000000','#1E5BDE','#36D28F','#000000','#1E5BDE')
+        [IO.File]::WriteAllText((Join-Path $WorkingDirectory 'move'), '')
+        Read-TrianglePixels 'moved tile front in original view' $movedColors $movedPoints
+        [IO.File]::WriteAllText((Join-Path $WorkingDirectory 'camera'), '')
+        Read-TrianglePixels 'moved tile front in shifted view' $movedColors $shiftedMovedPoints
+        [IO.File]::WriteAllText((Join-Path $WorkingDirectory 'small'), '')
+        Read-TrianglePixels 'small direct raster in shifted view' @('#FFB433','#000000') ($cameraSample + $panelSample)
+        Remove-Item -LiteralPath (Join-Path $WorkingDirectory 'camera')
+        Read-TrianglePixels 'small direct raster in original view' @('#FFB433','#36D28F','#36D28F','#000000') ($panelSample + @(249,200) + $backOnly.Screen + @(149,200))
+        Remove-Item -LiteralPath (Join-Path $WorkingDirectory 'small')
+        Read-TrianglePixels 'restored moved tile front' $movedColors $movedPoints
+        [IO.File]::WriteAllText((Join-Path $WorkingDirectory 'delete-front'), '')
+        Read-TrianglePixels 'World deletion reveals back in original view' $deletedColors $movedPoints
+        [IO.File]::WriteAllText((Join-Path $WorkingDirectory 'camera'), '')
+        Read-TrianglePixels 'World deletion reveals back in shifted view' $deletedColors $shiftedMovedPoints
+        [IO.File]::WriteAllText((Join-Path $WorkingDirectory 'reset-camera'), '')
+        Read-TrianglePixels 'original view after deletion' $deletedColors $movedPoints
+        [IO.File]::WriteAllText((Join-Path $WorkingDirectory 'empty'), '')
+        Read-TrianglePixels 'empty scene' @('#000000','#000000','#000000') ($panelSample + $backOnly.Screen + $overlap.Screen)
+        if (Get-MatchingPixels (Get-WindowSample $window $points) $window $run.App.Id $sceneColors) { throw 'Accepted an empty scene as retained geometry' }
+        Write-Output 'Rejected the empty scene as retained geometry'
+        [IO.File]::WriteAllText((Join-Path $WorkingDirectory 'bin-tail'), '')
+        Read-TrianglePixels 'bin triangle tail' @('#FFB433','#000000') @(346,215,380,215)
+        [IO.File]::WriteAllText((Join-Path $WorkingDirectory 'direct-scene'), '')
+        Read-TrianglePixels 'direct retained scene' @('#000000','#36D28F','#1E5BDE','#000000') $points
+        [IO.File]::WriteAllText((Join-Path $WorkingDirectory 'legacy-triangle'), '')
+        Read-TrianglePixels 'legacy triangle in TVB project' @('#FF0000','#000000') @(200,200,360,40)
+        if (Get-MatchingPixels (Get-WindowSample $window $points) $window $run.App.Id $sceneColors) { throw 'Accepted the wrong draw as retained geometry' }
+        Write-Output 'Rejected the wrong draw as retained geometry'
+        [IO.File]::WriteAllText((Join-Path $WorkingDirectory 'legacy-mesh'), '')
+        Read-TrianglePixels 'legacy indexed transform in TVB project' @('#00FF00','#000000') @(300,200,200,200)
+    }
+    elseif ($ShaderColor) {
         $wanted = @{ Red = '#FF0000'; Green = '#00FF00'; Blue = '#0000FF' }[$ShaderColor]
         $updatedColors = @($wanted, $wanted, '#000000', '#000000')
         Read-TrianglePixels 'project shader' $updatedColors
@@ -308,7 +513,7 @@ try {
         Write-Output "A: client $sizeA, center #3F99C8 (sRGB RGB8)"
     }
 
-    if (!$ProjectShaderFirstFrameOnly) {
+    if (!$retained -and !$ProjectShaderFirstFrameOnly) {
     # SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE
     if (-not [RendererDesktop]::SetWindowPos($window, [IntPtr]::Zero, 0, 0, 540, 360, 0x16)) {
         throw 'Cannot resize the Win32 window'
@@ -376,7 +581,9 @@ try {
         [int]$Matches[1] -lt 120) {
         throw "$Target failed acceptance (exit=$($run.App.ExitCode))"
     }
-    Write-Output "Normal exit 0 with $($Matches[1]) present requests and $($Matches[2]) skipped frames"
+    $presentCount = $Matches[1]
+    $skippedCount = $Matches[2]
+    Write-Output "Normal exit 0 with $presentCount present requests and $skippedCount skipped frames"
     if ($isTriangle -and !$ProjectShaderFirstFrameOnly) {
         $swapchains = [regex]::Matches($run.Output, 'Adding D3D12 swapchain @ (\d+x\d+)')
         if ($swapchains.Count -ne 2 -or $swapchains[0].Groups[1].Value -ne $sizeA -or

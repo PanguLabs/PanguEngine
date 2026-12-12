@@ -6,6 +6,7 @@
 #include <array>
 #include <compare>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -35,6 +36,11 @@ struct RendererOpenDesc
     std::string ProjectName{};
     // 空表是显式空集。独立应用省略选择，继续使用自身部署的文件。
     std::optional<std::vector<std::string>> ShaderFiles = std::nullopt;
+    // 桌面和 iOS 使用实际目录，Android 使用 APK 资源根。映射值含 Meshes/ 或 Textures/ 挂载前缀。
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    std::string AssetRoot{};
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    std::map<std::string, std::string> AssetFiles{};
 };
 
 struct LinearColor
@@ -101,6 +107,7 @@ enum class RendererStage : std::uint8_t
     kAcquire = 3,
     kSubmit = 4,
     kDrain = 7,
+    kScene = 8,
 };
 
 enum class RendererError : std::uint8_t
@@ -114,6 +121,14 @@ enum class RendererError : std::uint8_t
     kPresentationUnavailable = 9,
     kInvalidVertex = 10,
     kShaderUnavailable = 11,
+    kInvalidReference = 12,
+    kInvalidTransform = 13,
+    kAssetNotFound = 14,
+    kInvalidAsset = 15,
+    kAssetUploadFailed = 16,
+    kTextureExtentUnsupported = 17,
+    kSceneSyncIncomplete = 18,
+    kDeviceLost = 19,
 };
 
 inline constexpr ErrorDomainId kRendererErrorDomain = ErrorDomainId::Constant<0x70672e72656e64ULL>();

@@ -10,16 +10,8 @@ if(NOT EXISTS "${forgeCommon}/Application/Config.h")
     message(FATAL_ERROR "The Forge v1.63 is missing. Run git submodule update --init Source/ThirdParty/TheForge/Repo.")
 endif()
 
-include("../ApplyPatch.cmake")
-
-pangu_apply_third_party_patch(
-    SOURCE_DIR "${forgeRepo}"
-    RELATIVE_PATH Common_3/Application/Config.h
-    PATCH_FILE "${CMAKE_CURRENT_SOURCE_DIR}/Patch/0001-application-config.patch"
-    INPUT_SHA256 79309c1a024ea1fb54d056ad5f392fe25ae61adb2e997d801a8f48deb6f9e1a0
-    OUTPUT_SHA256 cfc00817f62a03d568edc01eb901ef11fc4103aab7f7fddd638abadbf8ac847d
-    OUTPUT_FILE "${CMAKE_CURRENT_BINARY_DIR}/PanguForgeConfig.h"
-)
+include("PrepareForgeSources.cmake")
+_pangu_prepare_forge_config("${CMAKE_CURRENT_BINARY_DIR}")
 
 set(forgeSources
     Graphics/GraphicsConfig.cpp
@@ -79,10 +71,12 @@ target_compile_options(
 
 set(forgeVulkanConfig "${CMAKE_CURRENT_SOURCE_DIR}/PanguForgeVulkanConfig.h")
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR (ANDROID AND NOT PANGU_ENGINE_PRODUCER))
+    set(forgeVulkanSource "${forgeCommon}/Graphics/Vulkan/Vulkan.c")
     set_property(
-        SOURCE "${forgeCommon}/Graphics/Vulkan/Vulkan.c"
+        SOURCE "${forgeVulkanSource}"
         APPEND PROPERTY COMPILE_OPTIONS -include "${forgeVulkanConfig}"
     )
+    target_sources(TheForge PRIVATE "${forgeVulkanSource}")
 endif()
 
 if(WIN32)

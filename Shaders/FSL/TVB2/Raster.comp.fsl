@@ -1,0 +1,51 @@
+#include "Scene.h.fsl"
+GroupShared(float4, sharedVertices[3]);
+#ifdef DIRECT3D12
+#define SYNC_VERTICES() GroupMemoryBarrierWithGroupSync()
+#else
+#define SYNC_VERTICES() GroupMemoryBarrier()
+#endif
+ROOT_SIGNATURE(ComputeRootSignature)
+NUM_THREADS(64,1,1)
+void CS_MAIN(SV_GroupThreadID(uint3) lane, SV_GroupID(uint3) groupId)
+{
+    INIT_MAIN;
+    uint bin = groupId.y * gFrame.extent.z + groupId.x;
+    uint2 sub = uint2((groupId.z >> 1u) & 1u, groupId.z & 1u);
+    uint2 start = groupId.xy * BIN_SIZE + sub * SUB_BIN_SIZE;
+    if (start.x >= gFrame.extent.x || start.y >= gFrame.extent.y)
+    {
+        RETURN();
+    }
+    uint2 stop = min(start + uint2(SUB_BIN_SIZE,SUB_BIN_SIZE), gFrame.extent.xy);
+    // 每组负责一个三角与子 bin 的交集。前三个 lane 各加载一个顶点，64 个 lane 各处理一行。
+    uint stride = min(gFrame.extent.w, 64u);
+    for (uint slot = groupId.z / 4u; slot < gBins[bin]; slot += stride)
+    {
+        uint id = gBins[BinCount(gFrame.extent) + bin * gFrame.extent.w + slot];
+        if (lane.x < 3u)
+        {
+            uint batch = GetBatchIdFromTriData(id);
+            uint tri = GetTriIndexFromTriData(id);
+            uint vertex = VertexIndex(batch, tri, lane.x);
+            float4 position = ClipVertex(batch, vertex);
+            sharedVertices[lane.x] = position;
+        }
+        SYNC_VERTICES();
+        float4 a = sharedVertices[0], b = sharedVertices[1], c = sharedVertices[2];
+        int2 lo = int2(start), hi = int2(stop) - 1;
+        if (min(min(a.w,b.w),c.w) > 0)
+        {
+            float2 p = Screen(gFrame.extent.xy,a).xy, q = Screen(gFrame.extent.xy,b).xy, r = Screen(gFrame.extent.xy,c).xy;
+            lo = int2(clamp(floor(min(min(p,q),r)),float2(start),float2(stop)));
+            hi = int2(clamp(ceil(max(max(p,q),r)),float2(start)-1.0,float2(hi)));
+        }
+        int y = int(start.y + lane.x);
+        if (y >= lo.y && y <= hi.y)
+        {
+            RasterBox(gFrame.extent.xy,int2(lo.x,y),int2(hi.x,y),id,a,b,c);
+        }
+        SYNC_VERTICES();
+    }
+    RETURN();
+}

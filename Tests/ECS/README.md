@@ -3,6 +3,7 @@
 ## 桌面运行
 
 - `PanguEcsWorldTests.*` 覆盖原生类型身份、显式组件绑定、推进、World 隔离和借用释放。
+- `PanguEcsWorldTests.WorldRenderScene.*` 使用替身 Renderer 后端，覆盖首次同步、部分更新、场景级绘制门控、实体代际复用和帧外 World 退休。测试也覆盖场景已销毁和设备已关闭时的退休。
 - `FlecsMissingComponentRegistration` 以隔离进程执行登记成功和遗漏登记对照，检查上游诊断及失败退出。Release 和 Debug 均可运行。
 - `ProjectContracts` 的 `EcsWorld` 从独立 Project 构建并运行 `MyGameEcsHost`，覆盖 Gameplay/Consumer 的组件和枚举绑定、推进、多宿主、单关与回滚。Modular 检查实际 flecs 导入、加载路径与 Gameplay 原生卸载顺序，Monolithic 检查最终链接的 Query 与 flecs。
 - 父 Scope、宿主整体关闭与外部 Pin 的回归在 `Tests/EngineHost` 和 `Tests/Module`。

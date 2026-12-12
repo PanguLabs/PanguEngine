@@ -89,6 +89,7 @@ public:
     [[nodiscard]] PG_APPLICATION_API Status RetireDrawable() noexcept;
 
 private:
+    friend class pg::app::GraphicsContext;
     [[nodiscard]] Status RunFrames(DesktopWindow& window, GameEntry& entry) noexcept;
     [[nodiscard]] Status SynchronizeDrawable(const Drawable& drawable) noexcept;
 
@@ -105,7 +106,7 @@ private:
 [[nodiscard]] PG_APPLICATION_API Status RunGraphicsApplication(GraphicsApplicationPlatform& platform,
                                                                GameEntry& entry) noexcept;
 #if PG_PLATFORM_ANDROID
-[[nodiscard]] PG_APPLICATION_API Status RunActivityEntry(const engine::EngineHost& host, module::ModuleId owner,
+[[nodiscard]] PG_APPLICATION_API Status RunActivityEntry(engine::EngineHost& host, module::ModuleId owner,
                                                          std::string_view project, std::string_view scene,
                                                          GraphicsApplicationPlatform& platform,
                                                          renderer::RendererOpenDesc desc) noexcept;
