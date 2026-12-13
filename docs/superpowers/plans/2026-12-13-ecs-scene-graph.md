@@ -305,3 +305,17 @@ macOS 的完整原 `PanguMetaProjectSwitch` 驱动随后在 872.84 秒退出 0�
 Android 真机最终通过 `adb install -r` 依次安装基于 `bfd12ff` 的 Modular 和 Monolithic APK。两者均由 NativeActivity 的 `scene` extra 选择 `Scenes/origin.scene.json`，在 Adreno 750 上观测到网格上传和连续的 SurfaceFlinger 呈现。保留的 Monolithic APK 的 SHA-256 为 `7ccf8c134b6d28b286ce100c2eb05782f349d1e2ca2e139fe365017d126a27e5`，与设备上的 `base.apk` 一致。两种 APK 中的 Recipe 均为 2459 字节，与桌面和 iOS 产物一致。设备验收原始摘要保存在本地 `Build/Android/Tests/SceneGraph.Device/acceptance-bfd12ff.md`。
 
 复验的完整日志保存在各自的 BuildRoot。Windows 和 Ubuntu 的汇总位于 `Tests/SceneGraph.Acceptance/`，Mac 的最终摘要及带 SHA-256 校验的证据位于 `~/PanguEngineBuild/macOS/Tests/AppleValidationResults/bfd12ff-final-evidence/`。Ubuntu 的两份历史目录完整备份在其 `Tests/` 下的 `Renderer.DesktopTriangle-legacy-20261213T102046-5LENcI/` 和 `Renderer.MeshTransformShaders-legacy-20261213T120300-CxeK8K/`。原始资源迁移发生回滚时，已移动的文件和归属记录按原路径恢复。需要重新创建的空生成目录使用宿主默认权限。
+
+### 2026-12-14 macOS 定向补验
+
+本轮使用 `main` 提交 `d02a4b1`，Git tree 为 `410ef8803a518b1d4b31787796efd2089562da05`。在 Mac 的共享源码挂载上执行 `cmake --preset macos-tests` 和 `cmake --build --preset macos-full --target PanguMetaToolHost`。正式单项使用 `ctest --preset macos-full -j 1 -R` 分别筛选，延长时限的单项由正式注册命令生成独立 CTest 入口。每项内部构建并行度为 2，三项串行执行。
+
+| 测试 | 本轮结果 |
+| --- | --- |
+| `PanguMetaProjectSwitch` | 正式 CTest 在 900 秒限制内通过，用例耗时 885.28 秒，包含两个预期失败的负例。 |
+| `DiagnosticsConfig.ConsumerMatrix` | 正式 CTest 在 121.51 秒失败，复现 Release / Assert ON 的 Engine 配置触及 120 秒内层限制。使用独立 APFS 夹具重跑，内层上限为 240 秒，CTest 上限为 960 秒。四种组合的 24 条子命令全部通过，最长 144.02 秒，总耗时 695.49 秒。 |
+| `Renderer.SceneAssetDeployment` | 原注册命令和严格 Git 版本锁下完整通过，耗时 1,879.72 秒，超过正式 1,800 秒上限。补验 CTest 上限为 3,000 秒，覆盖冷构建、部署迁移、冲突回滚及旧版清单启动。 |
+
+资源部署首次补验因 The Forge 的 CRLF 工作树被 Mac 上的 Git 判为修改，停在严格版本锁检查。确认子模块提交匹配后，为重试进程设置 `core.autocrlf=true`，并核验主仓库和子模块的归一化状态。诊断矩阵首次补验的临时夹具误用了符号链接，生成文件已移入证据目录。表内结果来自重新复制夹具后的隔离运行。
+
+时限调整仅作用于 Mac BuildRoot 中的补验入口和诊断驱动副本。本轮执行范围为表中三项，适用的正式 Full 结果见上文。注册命令、单项日志、子命令计时及 SHA-256 清单保存在 `~/PanguEngineBuild/macOS/Tests/AppleValidationResults/d02a4b1-timeout-recheck/`。
