@@ -55,6 +55,10 @@ public:
     [[nodiscard]] Status SetSceneSyncComplete(SceneId scene, bool complete) noexcept;
     // 仅清理逻辑实例。设备关闭后仍由最后一次 Open 的线程调用。
     [[nodiscard]] Status RetireSceneInstances(SceneId scene, std::span<const InstanceId> instances) noexcept;
+    // 清理所属场景资源。已失效的标识视为已清理，仍有使用者时返回 Busy。
+    [[nodiscard]] Status RetireSceneResource(SceneId scene, MeshId mesh) noexcept;
+    [[nodiscard]] Status RetireSceneResource(SceneId scene, TextureId texture) noexcept;
+    [[nodiscard]] Status RetireSceneResource(SceneId scene, MaterialId material) noexcept;
     [[nodiscard]] Status Release(SceneId scene, MeshId mesh) noexcept;
     [[nodiscard]] Status Release(SceneId scene, TextureId texture) noexcept;
     [[nodiscard]] Status Release(SceneId scene, MaterialId material) noexcept;
@@ -117,6 +121,8 @@ private:
     [[nodiscard]] Result<Id> LoadSceneFile(SceneId scene, std::string_view key, std::string_view prefix,
                                            Register registerFile, Load load) noexcept;
     [[nodiscard]] Status CanOperate(RendererStage stage) const noexcept;
+    template <typename Id>
+    [[nodiscard]] Status RetireResource(SceneId scene, Id id) noexcept;
     [[nodiscard]] Error ObserveDeviceError(Error error) noexcept;
     [[nodiscard]] Status CanRender(RendererStage stage) const noexcept;
     [[nodiscard]] Result<FrameResult> PresentFrame(LinearColor color, detail::FrameDraw draw) noexcept;

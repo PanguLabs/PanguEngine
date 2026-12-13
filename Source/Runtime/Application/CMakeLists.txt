@@ -9,8 +9,10 @@ add_library(
     PanguApplication
     ${moduleType}
     Private/ApplicationModule.cpp
+    Private/DocumentSceneFrame.cpp
     Private/GameEntry.cpp
     Private/GraphicsApplication.cpp
+    Private/SceneResourceBinding.cpp
     Private/WorldRenderScene.cpp
 )
 add_library(Pangu::Application ALIAS PanguApplication)

@@ -21,6 +21,7 @@
 #include <optional>
 #include <span>
 #include <thread>
+#include <type_traits>
 #include <utility>
 
 namespace pg::renderer
@@ -307,6 +308,51 @@ Status RendererSession::RetireSceneInstances(SceneId scene, std::span<const Inst
     }
     [[maybe_unused]] const bool reset = Scenes->SetSyncComplete(scene, true);
     return {};
+}
+
+template <typename Id>
+Status RendererSession::RetireResource(SceneId scene, Id id) noexcept
+{
+    {
+        const std::scoped_lock lock(PublicationMutex);
+        if (LastOwner != std::this_thread::get_id())
+        {
+            return Reject(RendererStage::kScene, RendererError::kWrongThread);
+        }
+        if (Owner == std::thread::id{})
+        {
+            return {};
+        }
+    }
+    if (id.Scene != scene)
+    {
+        return Reject(RendererStage::kScene, RendererError::kInvalidReference);
+    }
+    const auto released = Scenes->Release(scene, id);
+    if (!released)
+    {
+        return GetRendererCause(released.error()) == RendererError::kInvalidReference ? Status{} : released;
+    }
+    if constexpr (!std::is_same_v<Id, MaterialId>)
+    {
+        if (State == SessionState::kOpen)
+        {
+            Backend->ReleaseResource(id);
+        }
+    }
+    return {};
+}
+
+Status RendererSession::RetireSceneResource(SceneId scene, MeshId mesh) noexcept { return RetireResource(scene, mesh); }
+
+Status RendererSession::RetireSceneResource(SceneId scene, TextureId texture) noexcept
+{
+    return RetireResource(scene, texture);
+}
+
+Status RendererSession::RetireSceneResource(SceneId scene, MaterialId material) noexcept
+{
+    return RetireResource(scene, material);
 }
 
 Status RendererSession::Release(SceneId scene, MeshId mesh) noexcept

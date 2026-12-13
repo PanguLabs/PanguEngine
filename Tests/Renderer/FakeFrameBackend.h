@@ -281,6 +281,13 @@ class RendererSessionTestAccess final
 public:
     [[nodiscard]] static RenderSceneStore& Scenes(RendererSession& session) noexcept { return *session.Scenes; }
 
+    [[nodiscard]] static const BackendObservations& ObserveFakeBackend(const RendererSession& session) noexcept
+    {
+        // 调用者用 FakeFrameBackend 构造了此会话。
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-static-cast-downcast)
+        return static_cast<const FakeFrameBackend&>(*session.Backend).Observations();
+    }
+
     [[nodiscard]] static RendererSession Make(std::unique_ptr<FrameBackend> backend) noexcept
     {
         return RendererSession{std::move(backend)};

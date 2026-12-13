@@ -76,6 +76,8 @@ FirstFrame、Triangle、IndexedMesh、MeshTransform 的价值在于验证 PanguE
 
 首版的网格、纹理和材质在单个场景内共享。Project 显式声明 glTF 和 PNG，由 Forge 转换，部署后以逻辑路径加载与重载。World 部分同步失败时暂停该场景的全部视图，按最新 World 完成同步后恢复。受控设备重开失败时，游戏回调仍可更新逻辑场景并显式重试。文件输入、两种暂停的语义及 Windows、Android、Linux 真机验收见[首版场景渲染规格](../../docs/superpowers/specs/2026-12-11-renderer-retained-scene-tvb2-design.md)。
 
+文档场景由 Game 从部署的 Recipe 创建 World。Application 的 `WorldRenderScene::Sync` 读取已发布的 `SceneRenderable` 和 `World::Scenes().WorldTransform(...)`，把逻辑资源键转换为当前 RenderScene 的网格与材质。原有 `WorldMeshInstance` 仍可提供直接绘制描述，两种组件共存时同一实体只产生一个渲染实例。先移除已消失的实例，再释放最后一个使用者退出后的材质、纹理和网格。OriginGame 通过 Application 的 `DocumentSceneFrame` 在可恢复同步错误后等待下一帧重试。[桥接实现](../../Source/Runtime/Application/Private/WorldRenderScene.cpp) · [文档场景帧](../../Source/Runtime/Application/Private/DocumentSceneFrame.cpp) · [部署示例](../../Projects/OriginGame/Assets/Scenes/origin.scene.json)
+
 | 数据 | 建议的寿命契约（Draft） |
 | --- | --- |
 | 实例更新 | 在有效的 World 借用期内提取变换值和资源引用。同步返回后，调用方可复用输入存储；Renderer 持有后续绘制需要的实例状态。flecs 查询、迭代器及组件引用仅在相应借用期内有效。[World 借用契约](ecs.md) |

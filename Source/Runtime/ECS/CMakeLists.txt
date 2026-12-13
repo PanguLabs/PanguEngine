@@ -5,6 +5,15 @@ add_library(
     PanguECS
     ${moduleType}
     Private/EcsModule.cpp
+    Private/Content/PrefabComposition.cpp
+    Private/Content/SceneDocumentCodec.cpp
+    Private/Content/SceneRecipeCodec.cpp
+    Private/SceneContent.cpp
+    Private/SceneGraph.cpp
+    Private/SceneHierarchy.cpp
+    Private/SceneLoad.cpp
+    Private/SceneTransform.cpp
+    Private/SceneWorldPreparation.cpp
     Private/World.cpp
     Private/WorldAccess.cpp
 )
@@ -15,6 +24,8 @@ target_link_libraries(
     PUBLIC
         Pangu::EngineHost
         ThirdParty::Flecs
+    PRIVATE
+        ThirdParty::NlohmannJson
 )
 target_include_directories(PanguECS PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Public")
 set_property(

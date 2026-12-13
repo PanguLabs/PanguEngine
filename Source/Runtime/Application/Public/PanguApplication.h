@@ -82,6 +82,8 @@ public:
     // 清理现有会话后显式重开。成功后下一次 Present 重新挂接当前 Surface。
     // 保留场景逻辑引用。场景恢复失败后可在后续回调中维护场景并显式重试。
     [[nodiscard]] Status ReopenGraphics() noexcept;
+    // 场景的逻辑资源仍可维护，成功重开前不提交窗口绘制。
+    [[nodiscard]] bool IsGraphicsRecoveryPaused() const noexcept;
 
 private:
     friend class detail::GraphicsApplication;

@@ -12,6 +12,7 @@
 #include <array>
 #include <expected>
 #include <memory>
+#include <utility>
 
 namespace pg::ecs
 {
@@ -23,17 +24,20 @@ public:
     [[nodiscard]] static Status Build(module::ScopeBuildContext& context) noexcept
     {
         // 私有构造只有工厂可见，构造后立即转入独占所有权。
-        auto access = context.Own(std::unique_ptr<World>{new World()},
-                                  module::ScopeHooks<World>{.RequestStop = RequestStop, .PollStopped = PollStopped});
+        auto object = std::unique_ptr<World>{new World(context.Scope())};
+        auto& world = *object;
+        const auto access = context.Own(
+            std::move(object), module::ScopeHooks<World>{.RequestStop = RequestStop, .PollStopped = PollStopped});
         if (!access)
         {
             return std::unexpected(access.error());
         }
+        world.SetAdmission(access->Admission());
         return {};
     }
 
 private:
-    static void RequestStop(World& world) noexcept { world.Stopping = true; }
+    static void RequestStop(World& world) noexcept { world.RequestStop(); }
     // Scope 在停止后仍会等待全部 Borrow 释放。
     [[nodiscard]] static Status PollStopped(World& /*world*/, FailureContext& /*failure*/) noexcept { return {}; }
 };

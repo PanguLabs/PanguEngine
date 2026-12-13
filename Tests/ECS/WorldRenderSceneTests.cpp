@@ -1,9 +1,12 @@
 #include "FakeFrameBackend.h"
+#include "GraphicsApplication.h"
 #include "RenderSceneStore.h"
 #include "RendererDeclaration.h"
 
+#include <DocumentSceneFrame.h>
 #include <EcsModule.h>
 #include <EngineHost.h>
+#include <GameEntry.h>
 #include <HostOperation.h>
 #include <HostStartupConfig.h>
 #include <LogTypes.h>
@@ -18,6 +21,11 @@
 #include <RendererSession.h>
 #include <RendererTypes.h>
 #include <Result.h>
+#include <SceneBuiltinSchema.h>
+#include <SceneComponentBinding.h>
+#include <SceneContentTypes.h>
+#include <SceneGraph.h>
+#include <SceneTransform.h>
 #include <ScopeAccess.h>
 #include <ScopeBuildContext.h>
 #include <ScopeFactory.h>
@@ -32,6 +40,9 @@
 #include <format>
 #include <gtest/gtest.h>
 #include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -79,10 +90,16 @@ const module::ModuleDefinition* QueryTestRenderer() noexcept
                 renderer::detail::kRendererSessionDeclaration, service::Scope::kHost,
                 module::ScopeFactory{[](module::ScopeBuildContext& context) noexcept -> Status
                                      {
+                                         auto backend = std::make_unique<FakeFrameBackend>();
+                                         backend->Controls().MeshLayout = {
+                                             .IndexCount = 3,
+                                             .VertexCount = 3,
+                                             .Ranges = {{.IndexCount = 3}},
+                                         };
                                          // RendererSession 不可移动，须在分配时直接构造。
                                          // NOLINTNEXTLINE(modernize-make-unique)
-                                         auto session = std::unique_ptr<RendererSession>{new RendererSession(
-                                             RendererSessionTestAccess::Make(std::make_unique<FakeFrameBackend>()))};
+                                         auto session = std::unique_ptr<RendererSession>{
+                                             new RendererSession(RendererSessionTestAccess::Make(std::move(backend)))};
                                          const auto owned = context.Own(std::move(session));
                                          return owned ? Status{} : std::unexpected(owned.error());
                                      }});
@@ -95,6 +112,61 @@ struct SceneInstance
 {
     renderer::detail::RenderSlot Key;
     renderer::InstanceDesc Value;
+};
+
+renderer::RendererOpenDesc SceneAssets()
+{
+    renderer::RendererOpenDesc open;
+    open.AssetFiles = {
+        {"wall.bin", "Meshes/wall.bin"},
+        {"wall.tex", "Textures/wall.tex"},
+        {"Meshes/panel.gltf", "Meshes/panel.bin"},
+        {"Meshes/alternate.gltf", "Meshes/alternate.bin"},
+        {"Textures/panel.png", "Textures/panel.tex"},
+    };
+    return open;
+}
+
+[[nodiscard]] detail::Drawable FakeDrawable() noexcept
+{
+    return {
+        .Surface = renderer::NativeSurface{renderer::WaylandSurface{}},
+        .Size = {.Width = 64, .Height = 64},
+    };
+}
+
+// 测试通过真实 GraphicsApplication::Frame 调用 Game 使用的 Application 帧逻辑。
+class SceneFrameGame final
+{
+public:
+    SceneFrameGame(app::WorldRenderScene& bridge, ecs::World& world, renderer::SceneId scene) noexcept
+        : Bridge(&bridge)
+        , World(&world)
+        , Scene(scene)
+    {
+    }
+    [[nodiscard]] static Status Start(std::string_view /*project*/, std::string_view /*scene*/) noexcept { return {}; }
+    [[nodiscard]] Result<LoopControl> Frame(GraphicsContext& graphics) noexcept
+    {
+        return Document.Draw(graphics, *Bridge, *World, Scene, RequestReopen)
+            .transform(
+                [&](const auto& result)
+                {
+                    LastDraw = result;
+                    return LoopControl::kContinue;
+                });
+    }
+    void Stop() noexcept {}
+    void SetReopen(bool value) noexcept { RequestReopen = value; }
+    [[nodiscard]] auto Last() const noexcept { return LastDraw; }
+
+private:
+    app::WorldRenderScene* Bridge;
+    ecs::World* World;
+    renderer::SceneId Scene;
+    DocumentSceneFrame Document;
+    DocumentFrameResult LastDraw{.Frame = FrameResult::kSkipped};
+    bool RequestReopen{};
 };
 
 class WorldRenderScene : public testing::Test
@@ -132,7 +204,7 @@ protected:
         auto rendererBorrow = rendererAccess->TryBorrow();
         ASSERT_TRUE(rendererBorrow);
         Session = std::move(*rendererBorrow);
-        ASSERT_TRUE(Session->Open());
+        ASSERT_TRUE(Session->Open(SceneAssets()));
         ASSERT_TRUE(Session->Attach(renderer::SurfaceId{1}, renderer::NativeSurface{renderer::WaylandSurface{}},
                                     {.Width = 64, .Height = 64}));
         const auto scene = Session->CreateScene();
@@ -225,6 +297,241 @@ TEST_F(WorldRenderScene, InitialSyncAndRetirementOutsideFrame)
     EXPECT_FALSE(Bridge.TryBorrow());
     EXPECT_TRUE(Instances().empty());
     EXPECT_TRUE(Session->Release(Scene, Desc.Material));
+}
+
+TEST_F(WorldRenderScene, ManagedScene)
+{
+    const auto world = World.TryBorrow();
+    const auto bridge = Bridge.TryBorrow();
+    ASSERT_TRUE(world);
+    ASSERT_TRUE(bridge);
+    auto& graph = (*world)->Scenes();
+    const auto& native = (*world)->Native();
+    native.component<scene::SceneRenderable>();
+
+    const scene::ObjectKey root{.Placements = {}, .Node = {.Low = 1}};
+    const scene::ObjectKey child{.Placements = {}, .Node = {.Low = 2}};
+    const scene::AssetId asset{.Low = 1};
+    const scene::ComponentRecipe renderable{
+        .Id = scene::kSceneRenderableComponent,
+        .Fields =
+            {
+                {
+                    .Id = scene::kSceneMeshField,
+                    .Type = scene::kSceneResourceKeyType,
+                    .Data = scene::ResourceKey{"Meshes/panel.gltf"},
+                },
+                {
+                    .Id = scene::kSceneMaterialField,
+                    .Type = scene::kSceneResourceKeyType,
+                    .Data = scene::ResourceKey{"Textures/panel.png"},
+                },
+            },
+    };
+    const auto node = [&](const scene::ObjectKey& key, std::optional<scene::ObjectKey> parent, std::string matrix)
+    {
+        scene::FieldRecipe local{
+            .Id = scene::kSceneLocalTransformField, .Type = scene::kSceneAffineType, .Data = std::move(matrix)};
+        scene::ComponentRecipe spatial{
+            .Id = scene::kSceneSpatialComponent,
+            .Fields = {std::move(local)},
+        };
+        return scene::NodeRecipe{
+            .Key = key,
+            .SourceAsset = asset,
+            .Name = {},
+            .Parent = std::move(parent),
+            .Components = {std::move(spatial), renderable},
+        };
+    };
+    const auto loaded = graph.CommitAtSafePoint(scene::LoadScene{
+        .Recipe =
+            {
+                .Placement = {},
+                .Asset = asset,
+                .Anchor = {},
+                .Nodes =
+                    {
+                        node(root, {}, "[1,0,0,0,0,1,0,0,0,0,1,0,0.25,0,0,1]"),
+                        node(child, root, "[1,0,0,0,0,1,0,0,0,0,1,0,0.5,0,0,1]"),
+                    },
+            },
+        .Bindings = {},
+        .Instances = {},
+    });
+    ASSERT_TRUE(loaded);
+    ASSERT_TRUE(loaded->Instance);
+    // ASSERT_TRUE 已确保实例存在。
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
+    const auto instance = *loaded->Instance;
+    const auto actor = graph.Find(instance, child).and_then([&](auto ref) { return graph.Resolve(ref); });
+    ASSERT_TRUE(actor);
+    actor->set(WorldMeshInstance{Desc});
+
+    ASSERT_TRUE((*bridge)->Sync(**world, *Session));
+    const auto initial = Instances();
+    const auto firstVisibleCount = initial.size();
+    ASSERT_EQ(firstVisibleCount, 2U);
+    const auto& store = RendererSessionTestAccess::Scenes(*Session);
+    std::size_t meshRegistrationsInScene{};
+    store.Find(Scene)->Meshes.Visit([&](auto, const auto& mesh)
+                                    { meshRegistrationsInScene += mesh.Key == "Meshes/panel.gltf" ? 1U : 0U; });
+    EXPECT_EQ(meshRegistrationsInScene, 1U);
+    EXPECT_NE(initial.front().Value.Mesh, Desc.Mesh);
+    EXPECT_EQ(initial.front().Value.Mesh, initial.back().Value.Mesh);
+    EXPECT_EQ(initial.front().Value.Material, initial.back().Value.Material);
+    const auto* material = store.Find(Scene)->Materials.Find(initial.front().Value.Material.Key);
+    ASSERT_NE(material, nullptr);
+    const auto texture = material->Texture;
+    EXPECT_EQ(initial.front().Value.World.Elements.at(12), 0.25F);
+    EXPECT_EQ(initial.back().Value.World.Elements.at(12), 0.75F);
+    auto otherView = renderer::RenderView{};
+    otherView.WorldToClip.Elements.at(12) = 0.25F;
+    EXPECT_TRUE(Session->PresentScene(Scene, {}, {}));
+    EXPECT_TRUE(Session->PresentScene(Scene, otherView, {}));
+    EXPECT_EQ(Instances().back().Key, initial.back().Key);
+
+    auto bad = actor->get<scene::SceneRenderable>();
+    bad.Material.Value = "Textures/missing.png";
+    actor->set(std::move(bad));
+    EXPECT_FALSE((*bridge)->Sync(**world, *Session));
+    const auto gated = Session->PresentScene(Scene, otherView, {});
+    ASSERT_FALSE(gated);
+    EXPECT_EQ(renderer::GetRendererCause(gated.error()), RendererError::kSceneSyncIncomplete);
+    actor->set(scene::SceneRenderable{.Mesh = {"Meshes/panel.gltf"}, .Material = {"Textures/panel.png"}});
+    ASSERT_TRUE((*bridge)->Sync(**world, *Session));
+
+    ASSERT_TRUE(Session->Reopen(SceneAssets()));
+    ASSERT_TRUE(Session->Attach(renderer::SurfaceId{2}, renderer::NativeSurface{renderer::WaylandSurface{}},
+                                {.Width = 64, .Height = 64}));
+    ASSERT_TRUE((*bridge)->Sync(**world, *Session));
+    EXPECT_EQ(Instances().front().Value, initial.front().Value);
+    EXPECT_EQ(Instances().back().Key, initial.back().Key);
+    EXPECT_TRUE(Session->PresentScene(Scene, {}, {}));
+
+    const auto external = Session->AddInstance(Scene, initial.front().Value);
+    ASSERT_TRUE(external);
+    const auto unloaded = graph.CommitAtSafePoint(scene::Unload{.Instance = instance});
+    ASSERT_TRUE(unloaded);
+    ASSERT_EQ(unloaded->Kind, scene::OutcomeKind::kSucceeded);
+    const auto busy = (*bridge)->Sync(**world, *Session);
+    ASSERT_FALSE(busy);
+    EXPECT_EQ(renderer::GetRendererCause(busy.error()), RendererError::kBusy);
+    ASSERT_EQ(Instances().size(), 1U);
+    const auto releases = RendererSessionTestAccess::ObserveFakeBackend(*Session).TextureReleases;
+    ASSERT_TRUE(Session->RemoveInstance(Scene, *external));
+    ASSERT_TRUE((*bridge)->Sync(**world, *Session));
+    EXPECT_TRUE(Instances().empty());
+    EXPECT_FALSE(store.Find(Scene)->Meshes.Find(initial.front().Value.Mesh.Key));
+    EXPECT_FALSE(store.Find(Scene)->Materials.Find(initial.front().Value.Material.Key));
+    EXPECT_FALSE(store.Find(Scene)->Textures.Find(texture.Key));
+    EXPECT_EQ(RendererSessionTestAccess::ObserveFakeBackend(*Session).TextureReleases, releases + 1U);
+}
+
+TEST_F(WorldRenderScene, DocumentFrameSkipsFailedSyncAndUsesLatestWorldNextFrame)
+{
+    ASSERT_TRUE(Session->Detach(renderer::SurfaceId{1}));
+    const auto world = World.TryBorrow();
+    const auto bridge = Bridge.TryBorrow();
+    ASSERT_TRUE(world);
+    ASSERT_TRUE(bridge);
+    detail::GraphicsApplication graphics(*Session, SceneAssets());
+    auto game = std::make_unique<SceneFrameGame>(**bridge, **world, Scene);
+    const auto* observer = game.get();
+    GameEntry entry(std::move(game));
+    const auto drawable = FakeDrawable();
+    const auto& native = (*world)->Native();
+    native.component<scene::SceneRenderable>();
+    native.component<scene::SceneSpatial>();
+    const auto actor = native.entity();
+    actor.set(scene::SceneRenderable{.Mesh = {"Meshes/absent.gltf"}, .Material = {"Textures/panel.png"}});
+    const auto invalid = graphics.Frame(entry, drawable);
+    ASSERT_FALSE(invalid);
+    EXPECT_EQ(renderer::GetRendererCause(invalid.error()), RendererError::kInvalidReference);
+
+    actor.set(scene::SceneRenderable{.Mesh = {"Meshes/panel.gltf"}, .Material = {"Textures/panel.png"}});
+    ASSERT_TRUE(graphics.Frame(entry, drawable));
+    ASSERT_EQ(observer->Last().Frame, FrameResult::kPresentRequested);
+    ASSERT_EQ(Instances().size(), 1U);
+    const auto first = Instances().front();
+
+    const auto loadsBefore = RendererSessionTestAccess::ObserveFakeBackend(*Session).MeshLoads;
+    const auto releasesBefore = RendererSessionTestAccess::ObserveFakeBackend(*Session).MeshReleases;
+    actor.set(scene::SceneRenderable{.Mesh = {"Meshes/alternate.gltf"}, .Material = {"Textures/absent.png"}});
+    EXPECT_TRUE(graphics.Frame(entry, drawable));
+    EXPECT_EQ(observer->Last().Frame, FrameResult::kSkipped);
+    const auto* records = RendererSessionTestAccess::Scenes(*Session).Find(Scene);
+    EXPECT_FALSE(records->SyncComplete);
+    bool retainedUnusedMesh = false;
+    records->Meshes.Visit([&](auto, const auto& mesh)
+                          { retainedUnusedMesh = retainedUnusedMesh || mesh.Key == "Meshes/alternate.gltf"; });
+    EXPECT_FALSE(retainedUnusedMesh);
+    const auto& after = RendererSessionTestAccess::ObserveFakeBackend(*Session);
+    EXPECT_EQ(after.MeshLoads, loadsBefore + 1U);
+    EXPECT_EQ(after.MeshReleases, releasesBefore + 1U);
+    ASSERT_EQ(Instances().size(), 1U);
+    EXPECT_EQ(Instances().front().Value, first.Value);
+
+    scene::AffineTransform moved;
+    moved.Elements.at(12) = 0.6;
+    actor.set(scene::SceneSpatial{.Local = moved, .Origin = {}});
+    actor.set(scene::SceneRenderable{.Mesh = {"Meshes/alternate.gltf"}, .Material = {"Textures/panel.png"}});
+    ASSERT_TRUE(graphics.Frame(entry, drawable));
+    EXPECT_EQ(observer->Last().Frame, FrameResult::kPresentRequested);
+    ASSERT_EQ(Instances().size(), 1U);
+    EXPECT_EQ(Instances().front().Key, first.Key);
+    EXPECT_NE(Instances().front().Value.Mesh, first.Value.Mesh);
+    EXPECT_FLOAT_EQ(Instances().front().Value.World.Elements.at(12), 0.6F);
+}
+
+TEST_F(WorldRenderScene, DocumentFrameSupportsExplicitReopenAfterSceneRecoveryPause)
+{
+    ASSERT_TRUE(Session->Detach(renderer::SurfaceId{1}));
+    const auto world = World.TryBorrow();
+    const auto bridge = Bridge.TryBorrow();
+    ASSERT_TRUE(world);
+    ASSERT_TRUE(bridge);
+    auto assets = SceneAssets();
+    assets.AssetFiles.erase("Meshes/alternate.gltf");
+    detail::GraphicsApplication graphics(*Session, std::move(assets));
+    auto game = std::make_unique<SceneFrameGame>(**bridge, **world, Scene);
+    auto* observer = game.get();
+    GameEntry entry(std::move(game));
+    const auto drawable = FakeDrawable();
+    const auto& native = (*world)->Native();
+    native.component<scene::SceneRenderable>();
+    const auto actor = native.entity().set(scene::SceneRenderable{
+        .Mesh = {"Meshes/alternate.gltf"},
+        .Material = {"Textures/panel.png"},
+    });
+    ASSERT_TRUE(graphics.Frame(entry, drawable));
+    ASSERT_EQ(observer->Last().Frame, FrameResult::kPresentRequested);
+    ASSERT_EQ(Instances().size(), 1U);
+    const auto first = Instances().front();
+
+    observer->SetReopen(true);
+    EXPECT_TRUE(graphics.Frame(entry, drawable));
+    EXPECT_EQ(observer->Last().Frame, FrameResult::kSkipped);
+    EXPECT_TRUE(Session->RecoveryError());
+
+    actor.set(scene::SceneRenderable{.Mesh = {"Meshes/panel.gltf"}, .Material = {"Textures/panel.png"}});
+    ASSERT_TRUE(graphics.Frame(entry, drawable));
+    EXPECT_EQ(observer->Last().Frame, FrameResult::kSkipped);
+    ASSERT_EQ(Instances().size(), 1U);
+    const auto corrected = Instances().front();
+    EXPECT_NE(corrected.Value.Mesh, first.Value.Mesh);
+    EXPECT_TRUE(Session->RecoveryError());
+
+    observer->SetReopen(false);
+    ASSERT_TRUE(graphics.Frame(entry, drawable));
+    observer->SetReopen(true);
+    ASSERT_TRUE(graphics.Frame(entry, drawable));
+    EXPECT_TRUE(observer->Last().Reopened);
+    EXPECT_EQ(observer->Last().Frame, FrameResult::kPresentRequested);
+    EXPECT_FALSE(Session->RecoveryError());
+    ASSERT_EQ(Instances().size(), 1U);
+    EXPECT_EQ(Instances().front().Key, first.Key);
+    EXPECT_EQ(Instances().front().Value, corrected.Value);
 }
 
 TEST_F(WorldRenderScene, SyncIgnoresDisabledAndUnqueryableInstances)

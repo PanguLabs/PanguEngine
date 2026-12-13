@@ -3,13 +3,19 @@
 #include <PanguPlatform.h>
 
 #include <ApplicationModule.h>
+#include <DocumentSceneFrame.h>
 #include <EcsModule.h>
 #include <Error.h>
 #include <GameEntry.h>
 #include <ModuleDescriptor.h>
 #include <RegistrationContext.h>
+#include <RendererTypes.h>
+#include <ScopeAccess.h>
 #include <ScopeBuildContext.h>
 #include <ScopeIdentity.h>
+#include <World.h>
+#include <WorldAccess.h>
+#include <WorldRenderScene.h>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -72,6 +78,7 @@ enum class Scene : std::uint8_t
     kTriangle,
     kIndexedMesh,
     kMeshTransform,
+    kDocument,
 };
 
 bool HasSignal(const char* name) noexcept
@@ -105,6 +112,11 @@ public:
         {
             Selected = Scene::kIndexedMesh;
         }
+        else if (scene == "Scenes/origin.scene.json")
+        {
+            Selected = Scene::kDocument;
+            Label = "origin-scene";
+        }
         else if (!scene.empty() && scene != "mesh-transform")
         {
             std::println(stderr, "Unknown OriginGame scene {}", scene);
@@ -112,16 +124,40 @@ public:
         }
         return {};
     }
-    [[nodiscard]] bool UsesWorld() const noexcept { return Retained.has_value(); }
+    [[nodiscard]] bool UsesWorld() const noexcept { return Retained.has_value() || Selected == Scene::kDocument; }
     [[nodiscard]] Status BindWorld(const engine::EngineHost& host, module::ScopeHandle world) noexcept
     {
         if (Retained)
         {
             return Retained->BindWorld(host, world);
         }
+        if (Selected == Scene::kDocument)
+        {
+            const auto access = ecs::AcquireWorld(host, world);
+            if (!access)
+            {
+                return std::unexpected(access.error());
+            }
+            const auto bridge = app::WorldRenderScene::Acquire(host, world, kModuleId, kBridgeDeclaration);
+            if (!bridge)
+            {
+                return std::unexpected(bridge.error());
+            }
+            WorldAccess = *access;
+            BridgeAccess = *bridge;
+            Host = &host;
+        }
         return {};
     }
-    void Stop() noexcept { Retained.reset(); }
+    void Stop() noexcept
+    {
+        Retained.reset();
+        DocumentScene = {};
+        DocumentFrame = {};
+        WorldAccess = {};
+        BridgeAccess = {};
+        Host = nullptr;
+    }
     [[nodiscard]] const renderer::IndexedQuad* GetQuad() const noexcept
     {
         if (Retained)
@@ -136,7 +172,8 @@ public:
         {
             return Retained->Frame(graphics);
         }
-        const bool reopen = Observing && !Reopened && GetQuad() != nullptr && HasSignal("reopen");
+        const bool requestReopen = Observing && HasSignal("reopen");
+        bool reopen = requestReopen && !Reopened && GetQuad() != nullptr;
         if (reopen)
         {
             if (auto ready = graphics.ReopenGraphics(); !ready)
@@ -145,7 +182,14 @@ public:
             }
             Reopened = true;
         }
-        const auto frame = Draw(graphics);
+        const auto frame = Selected == Scene::kDocument ? DrawDocument(graphics, requestReopen)
+                                                              .transform(
+                                                                  [&](const app::DocumentFrameResult& drawn)
+                                                                  {
+                                                                      reopen = drawn.Reopened;
+                                                                      return drawn.Frame;
+                                                                  })
+                                                        : Draw(graphics);
         if (!frame)
         {
             return std::unexpected(frame.error());
@@ -188,7 +232,7 @@ private:
         return Observing && HasSignal("second-triangle");
 #endif
     }
-    [[nodiscard]] Result<app::FrameResult> Draw(app::GraphicsContext& graphics) const noexcept
+    [[nodiscard]] Result<app::FrameResult> Draw(app::GraphicsContext& graphics) noexcept
     {
         constexpr LinearColor kSky{.R = 0.05F, .G = 0.32F, .B = 0.58F, .A = 1.0F};
         switch (Selected)
@@ -201,8 +245,37 @@ private:
             return graphics.PresentIndexedMesh(kBackground);
         case Scene::kMeshTransform:
             return graphics.PresentIndexedMesh(kBackground, Transform());
+        case Scene::kDocument:
+            break;
         }
         std::unreachable();
+    }
+    [[nodiscard]] Result<app::DocumentFrameResult> DrawDocument(app::GraphicsContext& graphics, bool reopen) noexcept
+    {
+        const auto world = WorldAccess.TryBorrow();
+        if (!world)
+        {
+            return std::unexpected(world.error());
+        }
+        const auto bridge = BridgeAccess.TryBorrow();
+        if (!bridge)
+        {
+            return std::unexpected(bridge.error());
+        }
+        if (DocumentScene == renderer::SceneId{})
+        {
+            const auto scene = graphics.CreateScene();
+            if (!scene)
+            {
+                return std::unexpected(scene.error());
+            }
+            if (const auto bound = (*bridge)->Bind(*Host, *scene); !bound)
+            {
+                return std::unexpected(bound.error());
+            }
+            DocumentScene = *scene;
+        }
+        return DocumentFrame.Draw(graphics, **bridge, **world, DocumentScene, reopen);
     }
     [[nodiscard]] renderer::MeshTransform Transform() const noexcept
     {
@@ -238,6 +311,11 @@ private:
         return {.Elements = {0.4F, 0, 0, 0, 0, 0.4F, 0, 0, 0, 0, 1, 0, x, 0, 0, 1}};
     }
     std::optional<RetainedScene> Retained;
+    const engine::EngineHost* Host{};
+    module::ScopeAccess<ecs::World> WorldAccess;
+    module::ScopeAccess<app::WorldRenderScene> BridgeAccess;
+    renderer::SceneId DocumentScene;
+    app::DocumentSceneFrame DocumentFrame;
     Scene Selected{Scene::kMeshTransform};
     std::string_view Label{"indexed-mesh"};
     std::chrono::steady_clock::time_point Epoch{std::chrono::steady_clock::now()};

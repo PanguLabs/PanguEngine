@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "kind": "prefab",
+  "asset": "00000000000000000000000000002000",
+  "nodes": [
+    {
+      "id": "00000000000000000000000000002001",
+      "name": "Panel",
+      "parent": null,
+      "components": [
+        {
+          "id": "70672e7363656e650000000000000002",
+          "fields": [
+            {
+              "id": "00000000000000000000000000000001",
+              "value": {
+                "type": "70672e7363656e650000000000000002",
+                "json": "\"Meshes/wall.gltf\"",
+                "reference": null
+              }
+            },
+            {
+              "id": "00000000000000000000000000000002",
+              "value": {
+                "type": "70672e7363656e650000000000000002",
+                "json": "\"Textures/brick.png\"",
+                "reference": null
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "placements": [],
+  "overrides": []
+}

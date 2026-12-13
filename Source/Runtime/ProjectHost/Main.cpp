@@ -4,7 +4,9 @@
 #include <cstdlib>
 #include <filesystem>
 #include <span>
+#ifndef PG_PROJECT_EDITOR_SCENE
 #include <string_view>
+#endif
 
 #if PG_PLATFORM_WINDOWS
 // Windows 宽字符入口由 CRT 按固定名称查找。
@@ -25,11 +27,16 @@ int main(int argc, char** argv)
         {
             return EXIT_FAILURE;
         }
+#ifdef PG_PROJECT_EDITOR_SCENE
+        const bool sceneFlag = flag == "--play-scene";
+#else
+        const bool sceneFlag = flag == "--scene" && std::string_view{PG_PROJECT_HOST_KIND} == "Game";
+#endif
         if (flag == "--project" && project.empty())
         {
             project = args.front();
         }
-        else if (flag == "--scene" && scene.empty() && std::string_view{PG_PROJECT_HOST_KIND} == "Game")
+        else if (sceneFlag && scene.empty())
         {
             scene = args.front();
         }
@@ -40,5 +47,12 @@ int main(int argc, char** argv)
         }
         args = args.subspan(1);
     }
+#ifdef PG_PROJECT_EDITOR_SCENE
+    if (!scene.empty() && project.empty())
+    {
+        std::fputs("--play-scene requires --project\n", stderr);
+        return EXIT_FAILURE;
+    }
+#endif
     return pg::project::Launch(project, scene);
 }

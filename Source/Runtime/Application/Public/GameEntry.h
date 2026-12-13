@@ -11,6 +11,11 @@
 #include <string_view>
 #include <utility>
 
+namespace pg::scene
+{
+struct SceneRecipe;
+}
+
 namespace pg::app
 {
 inline constexpr module::DeclarationId kGameEntryDeclaration{
@@ -61,6 +66,11 @@ public:
     // Game 可实现 BindWorld。宿主须在借用期内调用 FinishWorld 退休该 World。
     // 可选的 UsesWorld() const noexcept 在 Start 完成后决定是否创建 World。
     [[nodiscard]] Status StartWorld(engine::EngineHost& host) noexcept;
+    // 显式 Recipe 总是创建 World。在 BindWorld 完成后加载，失败也由 FinishWorld 统一清理。
+    [[nodiscard]] Status StartWorld(engine::EngineHost& host, const scene::SceneRecipe& recipe) noexcept;
+    // 正式项目入口在 World 开放后调用 owner 声明的场景准备器，再加载文档。
+    [[nodiscard]] Status StartWorld(engine::EngineHost& host, module::ModuleId owner,
+                                    const scene::SceneRecipe* recipe) noexcept;
     [[nodiscard]] Status FinishWorld() noexcept;
     [[nodiscard]] Result<LoopControl> Frame(GraphicsContext& graphics) noexcept;
     void Stop() noexcept;
@@ -145,4 +155,8 @@ using GameLoop = Status(const engine::EngineHost&, GameEntry&, renderer::Rendere
 [[nodiscard]] PG_APPLICATION_API Status RunGame(engine::EngineHost& host, module::ModuleId owner,
                                                 std::string_view project, std::string_view scene, GameLoop& loop,
                                                 renderer::RendererOpenDesc desc = {}) noexcept;
+[[nodiscard]] PG_APPLICATION_API Status RunGame(engine::EngineHost& host, module::ModuleId owner,
+                                                std::string_view project, std::string_view scene, GameLoop& loop,
+                                                renderer::RendererOpenDesc desc,
+                                                const scene::SceneRecipe* recipe) noexcept;
 } // namespace pg::app

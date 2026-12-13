@@ -110,6 +110,11 @@ private:
                                                          std::string_view project, std::string_view scene,
                                                          GraphicsApplicationPlatform& platform,
                                                          renderer::RendererOpenDesc desc) noexcept;
+[[nodiscard]] PG_APPLICATION_API Status RunActivityEntry(engine::EngineHost& host, module::ModuleId owner,
+                                                         std::string_view project, std::string_view scene,
+                                                         GraphicsApplicationPlatform& platform,
+                                                         renderer::RendererOpenDesc desc,
+                                                         const scene::SceneRecipe* recipe) noexcept;
 #endif
 [[nodiscard]] PG_APPLICATION_API Status RunGameGraphics(const engine::EngineHost& host,
                                                         GraphicsApplicationPlatform& platform, GameEntry& entry,

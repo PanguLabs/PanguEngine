@@ -182,4 +182,6 @@ ProjectBehavior 复用启用测试目标的 Game Monolithic 消费图，直接�
 
 从仓库根显式运行 ProjectContracts，检查清单、源码与产物归属、原生依赖、插件隔离和版本锁。Game 入口、Editor 激活、构建复用和可搬移部署由 [项目集成桌面专项](BuildSystem/ProjectIntegration/Desktop/README.md) 验收，Android 打包见 [项目集成 Android 专项](BuildSystem/ProjectIntegration/Android/README.md)。独立 RpgGame 在其仓库维护产品身份与首帧启动断言。
 
+`SceneGraph.ProjectScene` 在桌面 Full 上构建并启动真实 Docking 部署包，验证 Cook 后的场景与无 GPU World、Editor 预览和试玩一致。用例记录桌面实际呈现结果。macOS 无渲染设备时验证包启动和 World 一致性。移动端的最终链接、包成员与设备运行分别记录。[ECS 桌面验收](ECS/README.md#桌面运行)
+
 用例目录保留完整 CTest 名称，例如 `Tests/PluginIntegration.BuildToolConfigure/`、`Tests/TestInfrastructure.Registration/` 和 `Tests/Renderer.ProjectShaders/`。目录名中无法直接作为文件名的字符替换为 `_`。同级 `.owner` 文件记录完整 CTest 名称，配置或发现时检查目录归属。BuildTools 的独立测试图位于 `Tests/<工具名>/`，各工具组在 `Tests/BuildTools.<工具名>.<组名>/` 写入 `ctest.log` 和 CTest 生成的 `result.xml`。

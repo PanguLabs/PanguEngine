@@ -7,6 +7,7 @@ add_executable(PanguEcsWorldTests EcsWorldTests.cpp)
 pangu_require_game_application()
 target_sources(PanguEcsWorldTests PRIVATE WorldRenderSceneTests.cpp)
 target_include_directories(PanguEcsWorldTests PRIVATE
+    "${PROJECT_SOURCE_DIR}/Source/Runtime/Application/Private"
     "${PROJECT_SOURCE_DIR}/Source/Runtime/Renderer/Private"
     "${PROJECT_SOURCE_DIR}/Tests/Renderer"
 )

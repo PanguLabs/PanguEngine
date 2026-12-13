@@ -55,6 +55,7 @@ public:
         }
     }
     void Close() noexcept { State.fetch_or(kClosed, std::memory_order_acq_rel); }
+    [[nodiscard]] bool IsOpen() const noexcept { return (State.load(std::memory_order_acquire) & kClosed) == 0; }
     [[nodiscard]] std::uint64_t Count() const noexcept { return State.load(std::memory_order_acquire) & kCountMask; }
 
 private:
@@ -76,6 +77,27 @@ struct ScopeObjectControl
 [[nodiscard]] PG_MODULE_API std::shared_ptr<ScopeObjectControl>
 MakeScopeObjectControl(std::shared_ptr<ScopeGate> module, std::shared_ptr<ScopeGate> scope, void* object) noexcept;
 } // namespace detail
+
+// 查询当前接纳状态，查询结果不会阻止 Scope 关闭或延长对象与 Module 的寿命。
+class ScopeAdmission final
+{
+public:
+    ScopeAdmission() = default;
+    [[nodiscard]] bool IsAccepting() const noexcept
+    {
+        return Control && Control->Module && Control->Module->IsOpen() && Control->Scope && Control->Scope->IsOpen() &&
+               Control->Gate.IsOpen();
+    }
+
+private:
+    template <class T>
+    friend class ScopeAccess;
+    explicit ScopeAdmission(std::shared_ptr<const detail::ScopeObjectControl> control) noexcept
+        : Control(std::move(control))
+    {
+    }
+    std::shared_ptr<const detail::ScopeObjectControl> Control;
+};
 
 // Owns only access protection, not the object. Release is safe on another thread.
 template <class T>
@@ -134,6 +156,7 @@ class ScopeAccess final
 {
 public:
     ScopeAccess() = default;
+    [[nodiscard]] ScopeAdmission Admission() const noexcept { return ScopeAdmission(Control); }
     [[nodiscard]] pg::Result<ScopeBorrow<T>> TryBorrow() const noexcept
     {
         const auto denied = [] { return std::unexpected(MakeModuleError(ModuleError::kNotReady)); };

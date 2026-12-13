@@ -56,6 +56,7 @@ add_subdirectory(Meta/Fixtures)
 add_subdirectory(Module)
 add_subdirectory(EngineHost)
 add_subdirectory(ECS)
+add_subdirectory(SceneGraph)
 add_subdirectory(Renderer)
 add_subdirectory(Meta)
 add_subdirectory(BuildSystem/PluginIntegration)
@@ -92,6 +93,16 @@ pangu_add_build_tools_tests(
     BUILD_TARGETS
         PanguBuildTool
     TEST_REGEX "^PluginCli$"
+)
+pangu_add_build_tools_tests(
+    TOOL_NAME PanguBuildTool
+    SOURCE_DIR "${PROJECT_SOURCE_DIR}/BuildTools/PanguBuildTool"
+    GROUP SceneCook
+    BOUNDARY system
+    TIER precommit
+    BUILD_TARGETS
+        PanguBuildTool
+    TEST_REGEX "^SceneCook$"
 )
 
 pangu_add_build_tools_tests(

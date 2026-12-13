@@ -78,6 +78,7 @@ target_sources(
         Private/ProjectManifest.cpp
         Private/RenderAssetDeployment.cpp
         Private/RenderAssetPayload.cpp
+        Private/SceneCook.cpp
 )
 target_link_libraries(
     PanguBuildTool
@@ -91,6 +92,19 @@ target_compile_options(PanguBuildTool PRIVATE -fno-exceptions)
 set(PANGU_VALIDATED_STANDALONE_HOST ON)
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../Source/ThirdParty/NlohmannJson"
     "${CMAKE_CURRENT_BINARY_DIR}/ThirdParty/NlohmannJson")
+set(sceneSource "${CMAKE_CURRENT_SOURCE_DIR}/../../Source/Runtime/ECS")
+add_library(
+    PanguSceneCookCore
+    STATIC
+    "${sceneSource}/Private/Content/PrefabComposition.cpp"
+    "${sceneSource}/Private/Content/SceneDocumentCodec.cpp"
+    "${sceneSource}/Private/Content/SceneRecipeCodec.cpp"
+)
+target_include_directories(PanguSceneCookCore PRIVATE "${sceneSource}/Public" "${sceneSource}/Private/Content")
+target_compile_options(PanguSceneCookCore PRIVATE -fno-exceptions)
+target_link_libraries(PanguSceneCookCore PRIVATE ThirdParty::NlohmannJson)
+target_include_directories(PanguBuildTool PRIVATE "${sceneSource}/Public" "${sceneSource}/Private/Content")
+target_link_libraries(PanguBuildTool PRIVATE PanguSceneCookCore)
 add_executable(PanguProjectBuildLauncher Private/ProjectBuildLauncher.cpp)
 target_link_libraries(PanguBuildTool PRIVATE ThirdParty::NlohmannJson)
 target_link_libraries(PanguProjectBuildLauncher PRIVATE ThirdParty::NlohmannJson)

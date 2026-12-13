@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "components": [
+    {
+      "id": "10000000000000000000000000000001",
+      "fields": [
+        {
+          "id": "10000000000000000000000000000003",
+          "type": "10000000000000000000000000000002",
+          "kind": "requiredReference",
+          "targetComponent": null,
+          "mustBePresent": true
+        }
+      ]
+    }
+  ]
+}

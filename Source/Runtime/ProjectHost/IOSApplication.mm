@@ -1,3 +1,4 @@
+#include "GameSceneRecipe.h"
 #include "GraphicsApplication.h"
 #include "MobileGameConfig.h"
 #include "ProjectHost.h"
@@ -12,7 +13,9 @@
 #include <cmath>
 #include <cstdint>
 #include <expected>
+#include <filesystem>
 #include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -20,7 +23,6 @@
 #include <GeneratedModuleCatalog.h>
 #else
 #include <dlfcn.h>
-#include <filesystem>
 #endif
 
 #import <Metal/Metal.h>
@@ -32,6 +34,31 @@ namespace
 {
 using namespace pg;
 using app::detail::GraphicsApplication;
+
+[[nodiscard]] Result<std::string> SelectedScene()
+{
+    NSArray<NSString*>* const args = NSProcessInfo.processInfo.arguments;
+    std::string selection;
+    for (NSUInteger index = 1; index < args.count; ++index)
+    {
+        if (![args[index] isEqualToString:@"--scene"])
+        {
+            continue;
+        }
+        ++index;
+        if (!selection.empty() || index == args.count || args[index].length == 0)
+        {
+            return project::SceneRecipeError();
+        }
+        const char* const text = args[index].UTF8String;
+        if (text == nullptr)
+        {
+            return project::SceneRecipeError();
+        }
+        selection = text;
+    }
+    return selection;
+}
 
 #ifndef PG_PROJECT_STATIC_CATALOG
 // dyld 已链接各项目模块，按 Query 地址定位实际镜像，兼容构建目录和搬移后的 App。
@@ -54,6 +81,26 @@ class IOSGame final
 public:
     [[nodiscard]] Status Start()
     {
+        const auto selected = SelectedScene();
+        if (!selected)
+        {
+            return std::unexpected(selected.error());
+        }
+        NSString* const directory = [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"CompiledAssets"];
+        const char* const path = directory.UTF8String;
+        if (path == nullptr)
+        {
+            return project::SceneRecipeError();
+        }
+        const std::string assetRoot{path};
+        auto assets = app::detail::GameAssets();
+        const auto recipe = project::ReadGameSceneRecipe(
+            assets, *selected, [&](const std::string& member)
+            { return project::ReadGameSceneFile(std::filesystem::path{assetRoot} / member); });
+        if (!recipe)
+        {
+            return std::unexpected(recipe.error());
+        }
         std::vector<module::ModuleLoadCandidate> modules;
 #ifdef PG_PROJECT_STATIC_CATALOG
         for (const auto& entry : module::GeneratedStaticModuleCatalog().Entries)
@@ -73,14 +120,15 @@ public:
         {
             return std::unexpected(game.error());
         }
-        if (auto status = (*game)->Start(app::detail::kGameName, {}); !status)
+        if (auto status = (*game)->Start(app::detail::kGameName, *selected); !status)
         {
             return status;
         }
         Entry = std::move(*game);
-        if (auto status = Entry->StartWorld(Host); !status)
+        const auto world = Entry->StartWorld(Host, app::detail::kGameModule, *recipe ? &recipe->value() : nullptr);
+        if (!world)
         {
-            return status;
+            return world;
         }
         const auto access = renderer::AcquireRenderer(Host);
         if (!access)
@@ -93,16 +141,13 @@ public:
             return std::unexpected(session.error());
         }
         Renderer = std::move(*session);
-        Graphics.emplace(
-            *Renderer,
-            renderer::RendererOpenDesc{
-                .Quad = Entry->GetQuad(),
-                .ProjectName = std::string{app::detail::kGameName},
-                .ShaderFiles = app::detail::GameShaders(),
-                .AssetRoot =
-                    [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"CompiledAssets"].UTF8String,
-                .AssetFiles = app::detail::GameAssets(),
-            });
+        Graphics.emplace(*Renderer, renderer::RendererOpenDesc{
+                                        .Quad = Entry->GetQuad(),
+                                        .ProjectName = std::string{app::detail::kGameName},
+                                        .ShaderFiles = app::detail::GameShaders(),
+                                        .AssetRoot = assetRoot,
+                                        .AssetFiles = std::move(assets),
+                                    });
         return Graphics->Open();
     }
 
@@ -136,7 +181,11 @@ public:
             Entry.Release();
         }
         const auto stopped = Host.GetState() == engine::HostState::kReady ? project::CloseProjectHost(Host) : Status{};
-        return retired ? (closed ? stopped : closed) : retired;
+        if (!retired)
+        {
+            return retired;
+        }
+        return closed ? stopped : closed;
     }
 
 private:

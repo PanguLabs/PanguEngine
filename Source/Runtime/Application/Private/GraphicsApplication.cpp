@@ -288,6 +288,7 @@ Result<renderer::SceneId> GraphicsContext::CreateScene() noexcept { return App.S
 
 Status GraphicsContext::SyncWorldScene(WorldRenderScene& bridge, ecs::World& world) noexcept
 {
+    // 同步在场景级提交。随后不同视图的呈现共用同一份结果。
     return bridge.Sync(world, App.Session);
 }
 
@@ -348,4 +349,6 @@ Result<FrameResult> GraphicsContext::PresentScene(renderer::SceneId scene, const
 }
 
 Status GraphicsContext::ReopenGraphics() noexcept { return App.Reopen(); }
+
+bool GraphicsContext::IsGraphicsRecoveryPaused() const noexcept { return App.Session.RecoveryError().has_value(); }
 } // namespace pg::app

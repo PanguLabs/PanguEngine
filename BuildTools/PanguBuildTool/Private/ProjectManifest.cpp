@@ -4,10 +4,13 @@
 #include "PathEncoding.h"
 #include "PluginJson.h"
 #include "PluginManifest.h"
+#include "SceneContentIdentity.h"
 
 // toml++ 通过公开的聚合头提供解析接口，include-cleaner 无法识别该边界。
 #include <toml++/toml.h> // IWYU pragma: keep
 
+#include <PortableAssetPath.h>
+#include <SceneContentTypes.h>
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -30,6 +33,10 @@ namespace pg::build::project
 namespace
 {
 namespace fs = std::filesystem;
+using asset::detail::FoldName;
+using asset::detail::IsPortableAssetComponent;
+using asset::detail::IsReservedDeviceName;
+using asset::detail::IsValidUtf8;
 using plugin::AppendQuoted;
 using plugin::PathToUtf8;
 
@@ -49,68 +56,13 @@ struct ProjectManifest
     std::vector<PluginRequest> EditorPlugins;
     std::vector<std::string> Meshes;
     std::vector<std::string> BaseColorTextures;
+    std::vector<SceneAssetEntry> SceneAssets;
+    std::optional<std::string> SceneSchema;
 };
 
 [[nodiscard]] std::unexpected<std::string> Failure(const fs::path& path, std::string_view reason)
 {
     return std::unexpected(PathToUtf8(path, true) + ": " + std::string(reason));
-}
-
-[[nodiscard]] bool IsContinuationByte(unsigned char byte) { return byte >= 0x80 && byte <= 0xbf; }
-
-[[nodiscard]] bool IsValidUtf8(std::string_view text)
-{
-    while (!text.empty())
-    {
-        const auto lead = static_cast<unsigned char>(text.front());
-        text.remove_prefix(1);
-        if (lead < 0x80)
-        {
-            continue;
-        }
-        if (lead < 0xc2 || lead > 0xf4)
-        {
-            return false;
-        }
-        std::size_t remaining = lead < 0xe0 ? 1 : 2;
-        if (lead >= 0xf0)
-        {
-            remaining = 3;
-        }
-        if (text.size() < remaining || !std::ranges::all_of(text.substr(0, remaining), IsContinuationByte))
-        {
-            return false;
-        }
-        const auto second = static_cast<unsigned char>(text.front());
-        // 排除过长编码、代理码点和 U+10FFFF 以上的值。
-        if ((lead == 0xe0 && second < 0xa0) || (lead == 0xed && second > 0x9f) || (lead == 0xf0 && second < 0x90) ||
-            (lead == 0xf4 && second > 0x8f))
-        {
-            return false;
-        }
-        text.remove_prefix(remaining);
-    }
-    return true;
-}
-
-[[nodiscard]] std::string FoldName(std::string value)
-{
-    std::ranges::transform(
-        value, value.begin(),
-        [](char letter) { return letter >= 'A' && letter <= 'Z' ? static_cast<char>(letter + ('a' - 'A')) : letter; });
-    return value;
-}
-
-[[nodiscard]] bool IsReservedDeviceName(std::string_view value)
-{
-    // 即使在区分大小写的文件系统上，也排除 Windows 设备名。
-    const auto folded = FoldName(std::string(value));
-    constexpr auto kReserved = std::to_array<std::string_view>({
-        "con",  "prn",  "aux",  "nul",  "conin$", "conout$", "com1", "com2", "com3", "com4",
-        "com5", "com6", "com7", "com8", "com9",   "lpt1",    "lpt2", "lpt3", "lpt4", "lpt5",
-        "lpt6", "lpt7", "lpt8", "lpt9", "com¹",   "com²",    "com³", "lpt¹", "lpt²", "lpt³",
-    });
-    return std::ranges::contains(kReserved, folded);
 }
 
 [[nodiscard]] bool IsSafeName(std::string_view value)
@@ -189,20 +141,6 @@ ParsePluginRequests(toml::node_view<const toml::node> node, // NOLINT(misc-inclu
         requests.push_back(std::move(parsed));
     }
     return requests;
-}
-
-[[nodiscard]] bool IsPortableAssetComponent(const fs::path& component)
-{
-    const auto name = PathToUtf8(component);
-    auto stem = std::string_view(name).substr(0, name.find('.'));
-    if (const auto end = stem.find_last_not_of(' '); end != std::string_view::npos)
-    {
-        stem = stem.substr(0, end + 1);
-    }
-    // 即使在 POSIX 宿主上，也按 Windows 路径组件规则验证部署键。
-    return !name.empty() && !name.ends_with('.') && !name.ends_with(' ') &&
-           name.find_first_of("<>:\"|?*") == std::string::npos &&
-           std::ranges::none_of(name, [](unsigned char value) { return value < ' '; }) && !IsReservedDeviceName(stem);
 }
 
 [[nodiscard]] unsigned int CombiningClass(char32_t codepoint)
@@ -415,6 +353,89 @@ struct AssetField
     std::string_view OutputExtension;
 };
 
+[[nodiscard]] std::expected<fs::path, std::string> ParseAssetKey(const toml::node& entry, AssetField field,
+                                                                 const fs::path& manifest)
+{
+    const auto input = entry.value<std::string>();
+    if (!input)
+    {
+        return AssetFailure(manifest, field.Name, entry, "must be a string");
+    }
+    auto key = asset::NormalizeAssetPath(*input, field.InputExtension);
+    if (key)
+    {
+        return std::move(*key);
+    }
+    switch (key.error())
+    {
+    case asset::AssetPathError::kCMakeList:
+        return Failure(manifest, std::string(field.Name) + ": " + *input +
+                                     " cannot be an independent CMake build output: semicolons and unequal "
+                                     "square bracket counts in path components cannot round-trip in file lists");
+    case asset::AssetPathError::kExtension:
+        return Failure(manifest, std::string(field.Name) + ": " + *input + " must have extension " +
+                                     std::string(field.InputExtension));
+    case asset::AssetPathError::kNotPortable:
+        break;
+    }
+    return Failure(manifest, std::string(field.Name) + ": " + *input + " must be a portable path relative to Assets");
+}
+
+[[nodiscard]] std::expected<void, std::string> CheckAssetSource(const fs::path& key, const fs::path& manifest,
+                                                                AssetField field, const toml::node& entry,
+                                                                bool requireFile)
+{
+    const auto assetRoot = manifest.parent_path() / "Assets";
+    std::error_code error;
+    const auto canonicalRoot = fs::weakly_canonical(assetRoot, error);
+    if (error)
+    {
+        return AssetFailure(manifest, field.Name, entry, error.message());
+    }
+    if (!requireFile)
+    {
+        const auto projectRoot = fs::canonical(manifest.parent_path(), error);
+        const auto contentRoot = canonicalRoot.lexically_relative(projectRoot);
+        if (error || contentRoot.empty() || contentRoot == "." || *contentRoot.begin() == "..")
+        {
+            return AssetFailure(manifest, field.Name, entry, "Assets must resolve inside the project root");
+        }
+    }
+    const auto canonicalPath = fs::weakly_canonical(assetRoot / key, error);
+    if (error)
+    {
+        return AssetFailure(manifest, field.Name, entry, error.message());
+    }
+    const auto containedPath = canonicalPath.lexically_relative(canonicalRoot);
+    if (containedPath.empty() || containedPath == "." || *containedPath.begin() == "..")
+    {
+        return AssetFailure(manifest, field.Name, entry, "must resolve inside Assets");
+    }
+    if (requireFile && !fs::is_regular_file(canonicalPath, error))
+    {
+        return AssetFailure(manifest, field.Name, entry, "must resolve to a regular file");
+    }
+    return {};
+}
+
+[[nodiscard]] std::expected<void, std::string> ClaimAssetPath(const fs::path& path, const fs::path& manifest,
+                                                              AssetField field, const toml::node& entry,
+                                                              AssetOutputs& outputs,
+                                                              AssetDirectorySpellings& directories)
+{
+    if (const auto checked = directories.AddParents(path); !checked)
+    {
+        return Failure(manifest, std::string(field.Name) + ": " + entry.value<std::string>().value_or(std::string{}) +
+                                     " " + checked.error());
+    }
+    if (!std::ranges::all_of(path, IsPortableAssetComponent) || !outputs.Add(path))
+    {
+        return Failure(manifest, std::string(field.Name) + ": " + entry.value<std::string>().value_or(std::string{}) +
+                                     " produces an invalid or conflicting output path");
+    }
+    return {};
+}
+
 [[nodiscard]] std::expected<std::vector<std::string>, std::string>
 ParseAssetPaths(toml::node_view<const toml::node> node, AssetField field, const fs::path& manifest,
                 AssetOutputs& outputs)
@@ -429,78 +450,113 @@ ParseAssetPaths(toml::node_view<const toml::node> node, AssetField field, const 
     {
         return AssetFailure(manifest, field.Name, *node.node(), "must be an array of strings");
     }
-    const auto assetRoot = manifest.parent_path() / "Assets";
     // 一个挂载根内的每级目录都要能在大小写敏感和不敏感的目标卷保留同一拼写。
     AssetDirectorySpellings directories;
     assets.reserve(array->size());
     for (const auto& entry : *array)
     {
-        const auto input = entry.value<std::string>();
-        if (!input)
+        const auto key = ParseAssetKey(entry, field, manifest);
+        if (!key)
         {
-            return AssetFailure(manifest, field.Name, entry, "must be a string");
+            return std::unexpected(key.error());
         }
-        auto normalized = *input;
-        std::ranges::replace(normalized, '\\', '/');
-        if (normalized.contains('\0'))
-        {
-            return AssetFailure(manifest, field.Name, entry, "must be a portable path relative to Assets");
-        }
-        const fs::path relative{std::u8string(normalized.begin(), normalized.end())};
-        if (relative.has_root_path() ||
-            !std::ranges::all_of(relative, [](const auto& component)
-                                 { return component == "." || IsPortableAssetComponent(component); }))
-        {
-            return Failure(manifest,
-                           std::string(field.Name) + ": " + *input + " must be a portable path relative to Assets");
-        }
-        const auto key = relative.lexically_normal();
-        // Ninja 图通过 CMake 文件列表传递每个输出，目录组件也会单独参与部署。
-        if (!plugin::IsCMakeFileListPath(key))
-        {
-            return Failure(manifest, std::string(field.Name) + ": " + *input +
-                                         " cannot be an independent CMake build output: semicolons and unequal "
-                                         "square bracket counts in path components cannot round-trip in file lists");
-        }
-        if (key.extension() != field.InputExtension)
-        {
-            return Failure(manifest, std::string(field.Name) + ": " + *input + " must have extension " +
-                                         std::string(field.InputExtension));
-        }
-        auto output = key;
+        auto output = *key;
         output.replace_extension(field.OutputExtension);
-        if (const auto checked = directories.AddParents(output); !checked)
+        if (const auto claimed = ClaimAssetPath(output, manifest, field, entry, outputs, directories); !claimed)
         {
-            return Failure(manifest, std::string(field.Name) + ": " + *input + " " + checked.error());
+            return std::unexpected(claimed.error());
         }
-        if (!std::ranges::all_of(output, IsPortableAssetComponent) || !outputs.Add(output))
+        if (const auto source = CheckAssetSource(*key, manifest, field, entry, true); !source)
         {
-            return Failure(manifest,
-                           std::string(field.Name) + ": " + *input + " produces an invalid or conflicting output path");
+            return std::unexpected(source.error());
         }
-        std::error_code error;
-        const auto canonicalRoot = fs::weakly_canonical(assetRoot, error);
-        if (error)
-        {
-            return AssetFailure(manifest, field.Name, entry, error.message());
-        }
-        const auto canonicalPath = fs::weakly_canonical(assetRoot / key, error);
-        if (error)
-        {
-            return AssetFailure(manifest, field.Name, entry, error.message());
-        }
-        const auto containedPath = canonicalPath.lexically_relative(canonicalRoot);
-        if (containedPath.empty() || *containedPath.begin() == "..")
-        {
-            return AssetFailure(manifest, field.Name, entry, "must resolve inside Assets");
-        }
-        if (!fs::is_regular_file(canonicalPath, error))
-        {
-            return AssetFailure(manifest, field.Name, entry, "must resolve to a regular file");
-        }
-        assets.push_back(PathToUtf8(key, true));
+        assets.push_back(PathToUtf8(*key, true));
     }
     return assets;
+}
+
+struct SceneAssetClaims
+{
+    std::set<scene::AssetId> Ids;
+    AssetOutputs Sources;
+    AssetOutputs Outputs;
+    AssetDirectorySpellings SourceDirectories;
+    AssetDirectorySpellings OutputDirectories;
+};
+
+[[nodiscard]] std::expected<std::string, std::string>
+ReadSceneAssetKey(const toml::node& path, AssetField field, const fs::path& manifest, SceneAssetClaims& claims)
+{
+    const auto key = ParseAssetKey(path, field, manifest);
+    if (!key)
+    {
+        return std::unexpected(key.error());
+    }
+    if (auto claimed = ClaimAssetPath(*key, manifest, field, path, claims.Sources, claims.SourceDirectories); !claimed)
+    {
+        return std::unexpected(std::move(claimed).error());
+    }
+    // 清单阶段验证路径归属。Cook 只打开请求根和组合实际读取的依赖。
+    if (auto source = CheckAssetSource(*key, manifest, field, path, false); !source)
+    {
+        return std::unexpected(std::move(source).error());
+    }
+    return PathToUtf8(*key, true);
+}
+
+[[nodiscard]] std::expected<void, std::string> ParseSceneAssets(toml::node_view<const toml::node> node,
+                                                                scene::DocumentKind kind, const fs::path& manifest,
+                                                                SceneAssetClaims& claims,
+                                                                std::vector<SceneAssetEntry>& assets)
+{
+    if (!node)
+    {
+        return {};
+    }
+    const bool isScene = kind == scene::DocumentKind::kScene;
+    const AssetField field{
+        .Name = isScene ? "assets.scenes" : "assets.prefabs",
+        .InputExtension = isScene ? ".scene.json" : ".prefab.json",
+        .OutputExtension = ".recipe",
+    };
+    const auto* array = node.as_array();
+    if (array == nullptr)
+    {
+        return AssetFailure(manifest, field.Name, *node.node(), "must be an array of {id, path} tables");
+    }
+    for (const auto& entry : *array)
+    {
+        const auto* table = entry.as_table();
+        const auto idText = Field(table, "id").value<std::string>();
+        const auto path = Field(table, "path");
+        scene::AssetId id;
+        if (table == nullptr || table->size() != 2 || !idText || !scene::detail::ParseSceneId(*idText, id) ||
+            !claims.Ids.insert(id).second || !path)
+        {
+            return AssetFailure(manifest, field.Name, entry, "must declare a unique nonzero 32-digit hex id and path");
+        }
+        auto key = ReadSceneAssetKey(*path.node(), field, manifest, claims);
+        if (!key)
+        {
+            return std::unexpected(std::move(key).error());
+        }
+        std::string member;
+        if (isScene)
+        {
+            const auto relative = key->starts_with("Scenes/") ? *key : "Scenes/" + *key;
+            auto output = fs::path{std::u8string(relative.begin(), relative.end())};
+            output.replace_extension(field.OutputExtension);
+            if (auto claimed =
+                    ClaimAssetPath(output, manifest, field, *path.node(), claims.Outputs, claims.OutputDirectories);
+                !claimed)
+            {
+                return std::unexpected(std::move(claimed).error());
+            }
+            member = PathToUtf8(output, true);
+        }
+        assets.push_back({.Id = id, .Kind = kind, .Key = *std::move(key), .Member = std::move(member)});
+    }
+    return {};
 }
 
 [[nodiscard]] std::expected<ProjectManifest, std::string> ParseManifest(const fs::path& path)
@@ -591,6 +647,27 @@ ParseAssetPaths(toml::node_view<const toml::node> node, AssetField field, const 
     {
         return std::unexpected(std::move(textures).error());
     }
+    SceneAssetClaims sceneClaims;
+    std::vector<SceneAssetEntry> sceneAssets;
+    for (const auto& [key, kind] :
+         {std::pair{"scenes", scene::DocumentKind::kScene}, std::pair{"prefabs", scene::DocumentKind::kPrefab}})
+    {
+        if (auto read = ParseSceneAssets(Field(assets.as_table(), key), kind, path, sceneClaims, sceneAssets); !read)
+        {
+            return std::unexpected(std::move(read).error());
+        }
+    }
+    std::optional<std::string> sceneSchema;
+    if (const auto schema = Field(assets.as_table(), "sceneSchema"))
+    {
+        const AssetField field{.Name = "assets.sceneSchema", .InputExtension = ".json", .OutputExtension = {}};
+        auto key = ReadSceneAssetKey(*schema.node(), field, path, sceneClaims);
+        if (!key)
+        {
+            return std::unexpected(std::move(key).error());
+        }
+        sceneSchema = *std::move(key);
+    }
     return ProjectManifest{
         .Path = path,
         .Name = *std::move(name),
@@ -600,6 +677,8 @@ ParseAssetPaths(toml::node_view<const toml::node> node, AssetField field, const 
         .EditorPlugins = *std::move(editorPlugins),
         .Meshes = *std::move(meshes),
         .BaseColorTextures = *std::move(textures),
+        .SceneAssets = std::move(sceneAssets),
+        .SceneSchema = std::move(sceneSchema),
     };
 }
 
@@ -707,6 +786,33 @@ void AppendRequests(std::string& output, std::span<const PluginRequest> requests
     output += ']';
 }
 
+void AppendSceneAssets(std::string& output, std::span<const SceneAssetEntry> assets, scene::DocumentKind kind)
+{
+    output += '[';
+    for (const auto& asset : assets)
+    {
+        if (asset.Kind != kind)
+        {
+            continue;
+        }
+        if (output.back() != '[')
+        {
+            output += ',';
+        }
+        output += R"({"id":)";
+        AppendQuoted(output, scene::detail::WriteId(asset.Id));
+        output += R"(,"path":)";
+        AppendQuoted(output, asset.Key);
+        if (!asset.Member.empty())
+        {
+            output += R"(,"member":)";
+            AppendQuoted(output, asset.Member);
+        }
+        output += '}';
+    }
+    output += ']';
+}
+
 [[nodiscard]] std::string ToJson(std::span<const ProjectManifest> projects)
 {
     std::string output{"["};
@@ -741,6 +847,18 @@ void AppendRequests(std::string& output, std::span<const PluginRequest> requests
         AppendStrings(output, project.Meshes);
         output += R"(,"baseColorTextures":)";
         AppendStrings(output, project.BaseColorTextures);
+        if (!project.SceneAssets.empty())
+        {
+            output += R"(,"scenes":)";
+            AppendSceneAssets(output, project.SceneAssets, scene::DocumentKind::kScene);
+            output += R"(,"prefabs":)";
+            AppendSceneAssets(output, project.SceneAssets, scene::DocumentKind::kPrefab);
+        }
+        if (project.SceneSchema)
+        {
+            output += R"(,"sceneSchema":)";
+            AppendQuoted(output, *project.SceneSchema);
+        }
         output += "}}";
     }
     return output + ']';
@@ -761,6 +879,26 @@ std::expected<void, std::string> AssetDirectorySpellings::AddParents(const fs::p
         }
     }
     return {};
+}
+
+std::expected<SceneAssetManifest, std::string> ReadSceneAssetManifest(const fs::path& manifest)
+{
+    std::error_code error;
+    auto path = fs::absolute(manifest, error).lexically_normal();
+    if (error)
+    {
+        return Failure(manifest, error.message());
+    }
+    auto project = ParseManifest(path);
+    if (!project)
+    {
+        return std::unexpected(std::move(project).error());
+    }
+    return SceneAssetManifest{
+        .Path = std::move(path),
+        .Assets = std::move(project->SceneAssets),
+        .Schema = std::move(project->SceneSchema),
+    };
 }
 
 std::expected<std::string, std::string> DiscoverProjectsJson(const fs::path& engineRoot,

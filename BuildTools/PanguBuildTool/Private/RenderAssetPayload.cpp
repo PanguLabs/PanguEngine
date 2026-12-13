@@ -1,4 +1,5 @@
 #include "RenderAssetPayload.h"
+#include "SceneCook.h"
 
 #include <algorithm>
 #include <array>
@@ -97,6 +98,10 @@ bool HasKtxPayload(std::ifstream& input, std::uintmax_t size)
 
 bool HasCompleteRenderAssetPayload(const std::filesystem::path& candidate, std::string_view kind)
 {
+    if (kind == "scene")
+    {
+        return HasValidSceneRecipe(candidate);
+    }
     std::error_code error;
     const auto size = std::filesystem::file_size(candidate, error);
     std::ifstream input(candidate, std::ios::binary);

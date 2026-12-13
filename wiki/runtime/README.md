@@ -15,6 +15,10 @@ ECS 的桌面运行和移动链接覆盖见[最终验收](../../docs/superpowers
 
 图形与渲染功能的取舍见[渲染接入原则](rendering.md)。
 
+每个 World 通过 `World::Scenes()` 提交场景请求。SceneGraph 采用原生 flecs 实体、组件与关系，按 Scene 实例管理归属、空间挂接与卸载。运行时接口与使用约束见 [ECS 与 flecs 集成](ecs.md)，设计理由见 [ADR-0025](../decisions/0025-ecs-scene-graph.md)。
+
+Prefab 更新按稳定身份保留各次放置的显式字段覆盖。源删除后的冲突可保存在编辑文档中，开始新试玩或交付 Cook 产物前须解决。[ADR-0026](../decisions/0026-prefab-instance-overrides.md) · [SceneGraph 规格中的 Prefab 章节](../../docs/superpowers/specs/2026-12-12-ecs-scene-graph-design.md#prefab-实例化源更新与覆盖)
+
 ## C++ 最佳实践对 Runtime 的指导（SHOULD；非 API 冻结）
 
 - 数据布局、Typed Query、Event / Command / Message 的通用建议见 [C++ 规范第 8 节](../foundation/cpp-guidelines.md#8-ecsdata-oriented-与-event-driven)；确定性与调度建议见[第 9 节](../foundation/cpp-guidelines.md#9-determinismscheduling-与-thread-safety)。具体 flecs Query、消息语义及 Scheduler API 仍待领域规范确定。

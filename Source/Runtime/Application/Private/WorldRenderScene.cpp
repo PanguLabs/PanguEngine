@@ -1,3 +1,4 @@
+#include "SceneResourceBinding.h"
 #include <WorldRenderScene.h>
 
 #include <Error.h>
@@ -11,6 +12,8 @@
 #include <RendererSession.h>
 #include <RendererTypes.h>
 #include <Result.h>
+#include <SceneComponentBinding.h>
+#include <SceneGraph.h>
 #include <ScopeAccess.h>
 #include <ScopeBuildContext.h>
 #include <ScopeFactory.h>
@@ -25,7 +28,9 @@
 #include <map>
 #include <memory>
 #include <print>
+#include <set>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace pg::app
@@ -55,6 +60,12 @@ void ReportFailure(Status& outcome, renderer::SceneId scene, std::uint64_t entit
 }
 } // namespace
 
+WorldRenderScene::WorldRenderScene(module::ScopeHandle scope) noexcept
+    : Scope(scope)
+    , Resources(std::make_unique<detail::SceneResourceBinding>())
+{
+}
+
 WorldRenderScene::~WorldRenderScene() = default;
 
 Status WorldRenderScene::Declare(module::RegistrationContext& registration, module::DeclarationId declaration) noexcept
@@ -73,6 +84,7 @@ Status WorldRenderScene::Declare(module::RegistrationContext& registration, modu
                     return std::unexpected(world.error());
                 }
                 (*world)->Native().component<WorldMeshInstance>();
+                (*world)->Native().component<scene::SceneRenderable>();
                 const auto owned = context.Own(
                     std::unique_ptr<WorldRenderScene>{new WorldRenderScene(context.Scope())},
                     module::ScopeHooks<WorldRenderScene>{
@@ -145,14 +157,23 @@ Status WorldRenderScene::Sync(ecs::World& world, renderer::RendererSession& sess
         return ready;
     }
 
-    std::map<std::uint64_t, renderer::InstanceDesc> desired;
-    world.Native().each<const WorldMeshInstance>(
+    std::map<std::uint64_t, std::variant<renderer::InstanceDesc, const scene::SceneRenderable*>> desired;
+    const auto& native = world.Native();
+    native.each<const WorldMeshInstance>(
         [&](flecs::entity entity, const WorldMeshInstance& mesh)
         {
             // 单组件遍历包括停用行和不参与查询的表，保持原查询的可见性语义。
             if (entity.enabled() && !entity.has(EcsNotQueryable) && entity.enabled<WorldMeshInstance>())
             {
                 desired.try_emplace(entity.id(), mesh.Value);
+            }
+        });
+    native.each<const scene::SceneRenderable>(
+        [&](flecs::entity entity, const scene::SceneRenderable& renderable)
+        {
+            if (entity.enabled() && !entity.has(EcsNotQueryable) && entity.enabled<scene::SceneRenderable>())
+            {
+                desired.insert_or_assign(entity.id(), &renderable);
             }
         });
 
@@ -173,8 +194,33 @@ Status WorldRenderScene::Sync(ecs::World& world, renderer::RendererSession& sess
         }
         it = Instances.erase(it);
     }
-    for (const auto& [entity, value] : desired)
+    for (const auto& [entity, source] : desired)
     {
+        renderer::InstanceDesc value;
+        if (const auto* manual = std::get_if<renderer::InstanceDesc>(&source))
+        {
+            value = *manual;
+        }
+        else
+        {
+            const auto& renderable = *std::get<const scene::SceneRenderable*>(source);
+            const auto resolved = world.Scenes()
+                                      .WorldTransform(native.entity(entity))
+                                      .and_then([&](const auto& transform)
+                                                { return Resources->Resolve(session, Scene, renderable, transform); });
+            if (!resolved)
+            {
+                const auto error = resolved.error();
+                std::println(stderr, "WorldRenderScene entity={} mesh={} material={} domain={:x} code={}", entity,
+                             renderable.Mesh.Value, renderable.Material.Value, error.Domain().Value(), error.Code());
+                if (outcome)
+                {
+                    outcome = std::unexpected(error);
+                }
+                continue;
+            }
+            value = *resolved;
+        }
         const auto existing = Instances.find(entity);
         if (existing == Instances.end())
         {
@@ -198,6 +244,18 @@ Status WorldRenderScene::Sync(ecs::World& world, renderer::RendererSession& sess
                 ReportFailure(outcome, Scene, entity, value, updated.error());
             }
         }
+    }
+    std::set<renderer::MeshId> meshes;
+    std::set<renderer::MaterialId> materials;
+    for (const auto& entry : Instances)
+    {
+        meshes.insert(entry.second.Value.Mesh);
+        materials.insert(entry.second.Value.Material);
+    }
+    const auto swept = Resources->Sweep(session, Scene, meshes, materials);
+    if (outcome && !swept)
+    {
+        return swept;
     }
     return outcome ? session.SetSceneSyncComplete(Scene, true) : outcome;
 }
@@ -224,6 +282,10 @@ Status WorldRenderScene::Detach(renderer::RendererSession& session) noexcept
         return retired;
     }
     Instances.clear();
+    if (const auto swept = Resources->Sweep(session, Scene, {}, {}); !swept)
+    {
+        return swept;
+    }
     Scene = {};
     WorldAccess = {};
     SessionAccess = {};

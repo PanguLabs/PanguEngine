@@ -4,7 +4,7 @@
 #include "PluginJson.h"
 #include "ProjectManifest.h"
 #include "RenderAssetDeployment.h"
-#include "RenderAssetPayload.h"
+#include "SceneCook.h"
 #include <PanguPlatform.h>
 
 #include <cstddef>
@@ -215,6 +215,51 @@ int main(int argc, char** argv)
     {
         return RunLayout(arguments);
     }
+    if (argc >= 2 && PathToUtf8(arguments.at(1)) == "scene-cook")
+    {
+        const auto options = ReadLayoutOptions(arguments, {"--project", "--scene", "--output", "--depfile"},
+                                               {"--dep-target", "--published-recipe"});
+        if (!options)
+        {
+            return 2;
+        }
+        const auto result = pg::build::CookScene({
+            .Project = options->at("--project"),
+            .Scene = PathToUtf8(options->at("--scene"), true),
+            .Output = options->at("--output"),
+            .Depfile = options->at("--depfile"),
+            .DependencyTarget =
+                options->contains("--dep-target") ? options->at("--dep-target") : std::filesystem::path{},
+            .PublishedRecipe =
+                options->contains("--published-recipe") ? options->at("--published-recipe") : std::filesystem::path{},
+        });
+        if (!result)
+        {
+            std::cerr << result.error() << '\n';
+            return 1;
+        }
+        return 0;
+    }
+    if (argc >= 2 && PathToUtf8(arguments.at(1)) == "render-asset-publish-scene")
+    {
+        const auto options = ReadLayoutOptions(arguments, {"--root", "--state", "--key", "--id"});
+        if (!options)
+        {
+            return 2;
+        }
+        const auto result = pg::build::PublishSceneAssetCache({
+            .Root = options->at("--root"),
+            .State = options->at("--state"),
+            .Member = options->at("--key"),
+            .Id = PathToUtf8(options->at("--id")),
+        });
+        if (!result)
+        {
+            std::cerr << result.error() << '\n';
+            return 1;
+        }
+        return 0;
+    }
     if (argc >= 2 && PathToUtf8(arguments.at(1)) == "render-asset-destination")
     {
         const auto options = ReadLayoutOptions(arguments, {"--root", "--key", "--outputs", "--candidate", "--kind"});
@@ -223,13 +268,8 @@ int main(int argc, char** argv)
             return 2;
         }
         const auto kind = PathToUtf8(options->at("--kind"));
-        if (!pg::build::HasCompleteRenderAssetPayload(options->at("--candidate"), kind))
-        {
-            std::cerr << "Incomplete Forge " << kind << " payload for " << PathToUtf8(options->at("--key")) << '\n';
-            return 1;
-        }
-        const auto checked = pg::build::CheckRenderAssetDestination(options->at("--root"), options->at("--key"),
-                                                                    options->at("--outputs"));
+        const auto checked = pg::build::CheckRenderAssetDestination(
+            options->at("--root"), options->at("--key"), options->at("--outputs"), options->at("--candidate"), kind);
         if (!checked)
         {
             std::cerr << checked.error() << '\n';
@@ -252,15 +292,41 @@ int main(int argc, char** argv)
         }
         return 0;
     }
-    if (argc >= 2 && PathToUtf8(arguments.at(1)) == "render-asset-preflight")
+    if (argc >= 2 && PathToUtf8(arguments.at(1)) == "render-asset-retire-set")
     {
-        const auto options = ReadLayoutOptions(arguments, {"--root", "--outputs", "--verified"});
+        const auto options =
+            ReadLayoutOptions(arguments, {"--root", "--owned", "--copies", "--records", "--backup", "--mode"});
         if (!options)
         {
             return 2;
         }
-        const auto result = pg::build::PreflightRenderAssetDeployment(options->at("--root"), options->at("--outputs"),
-                                                                      options->at("--verified"));
+        const auto retired = pg::build::RetireRenderAssetSet({
+            .Root = options->at("--root"),
+            .Owned = options->at("--owned"),
+            .Copies = options->at("--copies"),
+            .Records = options->at("--records"),
+            .Backup = options->at("--backup"),
+            .Mode = PathToUtf8(options->at("--mode")),
+        });
+        if (!retired)
+        {
+            std::cerr << retired.error() << '\n';
+            return 1;
+        }
+        return 0;
+    }
+    if (argc >= 2 && PathToUtf8(arguments.at(1)) == "render-asset-preflight")
+    {
+        const auto options =
+            ReadLayoutOptions(arguments, {"--root", "--outputs", "--verified"}, {"--retirements", "--raw-probe"});
+        if (!options)
+        {
+            return 2;
+        }
+        const auto result = pg::build::PreflightRenderAssetDeployment(
+            options->at("--root"), options->at("--outputs"), options->at("--verified"),
+            options->contains("--retirements") ? options->at("--retirements") : std::filesystem::path{},
+            options->contains("--raw-probe") ? options->at("--raw-probe") : std::filesystem::path{});
         if (!result)
         {
             std::cerr << result.error() << '\n';

@@ -13,6 +13,7 @@ function(pangu_add_render_assets projectTarget projectRoot projectJson)
     )
     set(inputs)
     set(outputs)
+    set(assetDependencies)
     set(assetMap "{}")
     set(assetInitializers "")
     foreach(field IN ITEMS meshes baseColorTextures)
@@ -105,14 +106,52 @@ function(pangu_add_render_assets projectTarget projectRoot projectJson)
                 VERBATIM
             )
             list(APPEND outputs "${output}")
+            list(APPEND assetDependencies "${output}")
             list(APPEND inputs "${relative}")
         endforeach()
     endforeach()
+    string(JSON sceneCount ERROR_VARIABLE missing LENGTH "${projectJson}" assets scenes)
+    if(NOT missing AND sceneCount GREATER 0)
+        set(manifest "${ARGV3}")
+        set(driver "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/CookSceneAsset.cmake")
+        get_property(tool GLOBAL PROPERTY PANGU_BUILD_TOOL_EXECUTABLE)
+        math(EXPR last "${sceneCount}-1")
+        foreach(i RANGE 0 ${last})
+            string(JSON key GET "${projectJson}" assets scenes ${i} path)
+            string(JSON member GET "${projectJson}" assets scenes ${i} member)
+            set(output "${root}/${member}")
+            string(SHA256 id "${member}")
+            set(stamp "${state}/${id}.stamp")
+            set(depfile "${state}/${id}.d")
+            add_custom_command(
+                # Ninja 在命令前创建输出父目录。实际 Recipe 由 depfile 追踪，
+                # 固定目录的完成戳允许发布器先清退已获准迁移的旧路径。
+                OUTPUT
+                    "${stamp}"
+                COMMAND
+                    "${CMAKE_COMMAND}" "-Dtool=${tool}" "-Dmanifest=${manifest}" "-Dkey=${key}" "-Droot=${root}"
+                    "-Drelative=${member}" "-Dstate=${state}" -P "${driver}"
+                DEPENDS
+                    "${manifest}"
+                    "${tool}"
+                    "${driver}"
+                    "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/StageProjectShaders.cmake"
+                DEPFILE "${depfile}"
+                COMMENT "Cooking scene ${key}"
+                VERBATIM
+            )
+            string(JSON assetMap SET "${assetMap}" "${key}" "\"${member}\"")
+            string(APPEND assetInitializers "\n        {\"${key}\", \"${member}\"},")
+            list(APPEND outputs "${output}")
+            list(APPEND assetDependencies "${stamp}")
+            list(APPEND inputs "${member}")
+        endforeach()
+    endif()
     if(outputs)
         string(APPEND assetInitializers "\n    ")
         list(JOIN inputs "\n" index)
         file(CONFIGURE OUTPUT "${state}/Outputs.txt" CONTENT "@index@\n" @ONLY NEWLINE_STYLE LF)
-        add_custom_target("${projectTarget}_RenderAssets" DEPENDS ${outputs})
+        add_custom_target("${projectTarget}_RenderAssets" DEPENDS ${assetDependencies})
         add_dependencies("${projectTarget}" "${projectTarget}_RenderAssets")
     endif()
     set_property(
@@ -123,12 +162,14 @@ function(pangu_add_render_assets projectTarget projectRoot projectJson)
                 "${outputs}"
     )
     set_property(TARGET "${projectTarget}" PROPERTY PANGU_ASSET_MAP "${assetMap}")
+    set_property(TARGET "${projectTarget}" PROPERTY PANGU_COMPILED_ASSET_DEPENDS "${assetDependencies}")
     set_property(TARGET "${projectTarget}" PROPERTY PANGU_ASSET_INITIALIZERS "${assetInitializers}")
 endfunction()
 
 # 用同一份编译文件列表发布开发目录、移动资源和可搬移的包。归属记录按目的地隔离。
 function(pangu_render_asset_stage_script projectTarget destination label output)
     get_property(assetFiles TARGET "${projectTarget}" PROPERTY PANGU_COMPILED_ASSET_FILES)
+    get_property(assetDependencies TARGET "${projectTarget}" PROPERTY PANGU_COMPILED_ASSET_DEPENDS)
     get_property(compiledRoot TARGET "${projectTarget}" PROPERTY PANGU_COMPILED_ASSET_ROOT)
     get_property(assetTool GLOBAL PROPERTY PANGU_BUILD_TOOL_EXECUTABLE)
     set(state "${PANGU_PROJECT_OWNER_BUILD}/Generated/AssetDeployment/${label}")
@@ -158,12 +199,16 @@ function(pangu_render_asset_stage_script projectTarget destination label output)
     configure_file("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/StageRuntimeFiles.cmake.in" "${state}/Copy.cmake" @ONLY)
     configure_file("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/StageRenderAssets.cmake.in" "${state}/Stage.cmake" @ONLY)
     if(label STREQUAL Development)
+        set(validator)
+        if(assetFiles)
+            set(validator "${assetTool}")
+        endif()
         add_custom_command(
             OUTPUT "${state}/Stage.stamp"
             COMMAND "${CMAKE_COMMAND}" -P "${state}/Stage.cmake"
             COMMAND "${CMAKE_COMMAND}" -E touch "${state}/Stage.stamp"
             DEPENDS "${state}/Stage.cmake" "${state}/Copy.cmake" "${state}/Outputs.txt"
-                "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/StageProjectShaders.cmake" ${assetFiles}
+                "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/StageProjectShaders.cmake" ${validator} ${assetDependencies}
             DEPFILE "${state}/Stage.d"
             VERBATIM
         )

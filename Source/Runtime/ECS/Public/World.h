@@ -3,8 +3,11 @@
 #include <ModuleDeclaration.h>
 #include <PanguECSExport.h>
 #include <Result.h>
+#include <SceneGraph.h>
+#include <ScopeIdentity.h>
 #include <cstddef>
 #include <flecs.h>
+#include <memory>
 
 namespace pg::ecs
 {
@@ -47,13 +50,19 @@ public:
 
     // 先释放原生 Query 和其他临时对象，再释放 Borrow。原生 World 仍由 Scope 拥有。
     [[nodiscard]] flecs::world& Native() noexcept;
-    // 成功返回 false 表示收到 quit。推进和回调期间禁止重入 Scope 或 Host 关闭。
+    [[nodiscard]] scene::SceneGraph& Scenes() noexcept;
+    // 在原生遍历外推进，在系统结束后处理场景请求。成功返回 false 表示收到 quit。
+    // 推进和回调期间禁止重入 Scope 或 Host 关闭。
     [[nodiscard]] Result<bool> Progress(double deltaSeconds) noexcept;
 
 private:
     friend class detail::WorldFactory;
-    World() noexcept;
+    explicit World(module::ScopeHandle scope) noexcept;
+    void SetAdmission(module::ScopeAdmission admission) noexcept;
+    void RequestStop() noexcept;
+    // 原生 World 及其组件 hook 清理完成后才释放 provider 代码。
+    std::unique_ptr<scene::detail::SceneComponentRegistry> SceneComponents;
     flecs::world NativeWorld;
-    bool Stopping{};
+    scene::SceneGraph Scene;
 };
 } // namespace pg::ecs

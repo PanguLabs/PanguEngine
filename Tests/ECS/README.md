@@ -3,7 +3,8 @@
 ## 桌面运行
 
 - `PanguEcsWorldTests.*` 覆盖原生类型身份、显式组件绑定、推进、World 隔离和借用释放。
-- `PanguEcsWorldTests.WorldRenderScene.*` 使用替身 Renderer 后端，覆盖首次同步、部分更新、场景级绘制门控、实体代际复用和帧外 World 退休。测试也覆盖场景已销毁和设备已关闭时的退休。
+- `PanguEcsWorldTests.WorldRenderScene.*` 使用替身 Renderer 后端，覆盖首次同步、共享逻辑资源、最终变换、部分更新、场景级绘制门控、实体代际复用和帧外 World 退休。测试也覆盖跨视图使用同一同步结果、资源释放失败后的重试、设备重开和关闭。通过 OriginGame 使用的文档帧路径验证部分同步失败和设备恢复暂停后从最新 World 继续。
+- `SceneGraph.ProjectScene` 构建独立 Docking 工程，从隔离的实际部署包加载并呈现一帧。移开夹具的源 Assets 后，对照 Game、无 GPU World 和 Editor 的预览及试玩中七个稳定节点的字段、引用和变换。Windows 和 Linux 需要桌面窗口与 GPU。macOS 若报告无渲染设备，仍在启动阶段校验部署包和 World。
 - `FlecsMissingComponentRegistration` 以隔离进程执行登记成功和遗漏登记对照，检查上游诊断及失败退出。Release 和 Debug 均可运行。
 - `ProjectContracts` 的 `EcsWorld` 从独立 Project 构建并运行 `MyGameEcsHost`，覆盖 Gameplay/Consumer 的组件和枚举绑定、推进、多宿主、单关与回滚。Modular 检查实际 flecs 导入、加载路径与 Gameplay 原生卸载顺序，Monolithic 检查最终链接的 Query 与 flecs。
 - 父 Scope、宿主整体关闭与外部 Pin 的回归在 `Tests/EngineHost` 和 `Tests/Module`。
@@ -14,6 +15,7 @@
 cmake --fresh --preset windows-tests -DPANGU_LINK_MODE=Modular -DPANGU_ENGINE_ALLOW_LOCAL_OVERRIDE=OFF
 cmake --build --preset windows-full
 ctest --preset windows-full -R '^(PanguEcsWorldTests\.|FlecsMissingComponentRegistration$)' --no-tests=error --output-on-failure
+ctest --preset windows-full -R '^SceneGraph[.]ProjectScene$' --no-tests=error --output-on-failure
 ctest --preset windows-full -L '^area\.(engine-host|module)$' --no-tests=error --output-on-failure
 cmake -Dcase=EcsWorld -DPANGU_LINK_MODE=Modular -P Tests/BuildSystem/ProjectContracts/Run.cmake
 cmake -Dcase=EcsWorld -DPANGU_LINK_MODE=Monolithic -P Tests/BuildSystem/ProjectContracts/Run.cmake

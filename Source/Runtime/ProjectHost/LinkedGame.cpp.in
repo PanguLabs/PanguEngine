@@ -10,6 +10,7 @@ ProjectSelection LinkedGameSelection()
         .ModuleText = "@projectGameModule@",
         .ShaderRoot = {},
         .ShaderFiles =@shaderInitializers@,
+        // 与部署清单使用相同的逻辑键和 Cook 成员映射。
         .AssetRoot = "CompiledAssets",
         .AssetFiles = {@assetInitializers@},
         .Owner = @projectGameModule@::kModuleId,

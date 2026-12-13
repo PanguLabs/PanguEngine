@@ -129,6 +129,15 @@ include(cmake/PanguProjects.cmake)
 if(APPLE)
     _pangu_enable_apple_graphics_languages()
 endif()
+if((WIN32 OR LINUX OR (APPLE AND NOT IOS)) AND NOT ANDROID)
+    if(PANGU_TARGET_KIND STREQUAL "Editor" OR (BUILD_TESTING AND PANGU_BUILD_ENGINE_TESTS))
+        pangu_add_owned_subdirectory(
+            SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Source/Editor/SceneEditing"
+            OWNER engine
+            RELATIVE_BINARY_DIR Source/Editor/SceneEditing
+        )
+    endif()
+endif()
 if(PANGU_LINK_MODE STREQUAL "Modular" AND NOT (ANDROID OR IOS))
     pangu_add_engine_host()
     add_custom_target("Pangu${PANGU_TARGET_KIND}" ALL DEPENDS PanguProjectHost)

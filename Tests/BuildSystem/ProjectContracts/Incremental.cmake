@@ -23,6 +23,11 @@ file(
 file(COPY "${PANGU_ENGINE_SOURCE_DIR}/BuildTools/PanguBuildTool" DESTINATION "${mirror}/BuildTools")
 set(platformHeader "Source/Runtime/Foundation/Public/PanguPlatform.h")
 file(COPY "${PANGU_ENGINE_SOURCE_DIR}/${platformHeader}" DESTINATION "${mirror}/Source/Runtime/Foundation/Public")
+set(cookSource "Source/Runtime/ECS")
+file(COPY "${PANGU_ENGINE_SOURCE_DIR}/${cookSource}/Private/Content" DESTINATION "${mirror}/${cookSource}/Private")
+foreach(header IN ITEMS SceneBuiltinSchema.h SceneContentTypes.h SceneTransform.h)
+    file(COPY "${PANGU_ENGINE_SOURCE_DIR}/${cookSource}/Public/${header}" DESTINATION "${mirror}/${cookSource}/Public")
+endforeach()
 foreach(dependency IN ITEMS TomlPlusPlus NlohmannJson)
     if(dependency STREQUAL "TomlPlusPlus")
         set(includeDir include)
@@ -122,7 +127,8 @@ if(CMAKE_HOST_WIN32)
     set(executableSuffix .exe)
 endif()
 set(tool "${binary}/BuildTools/PanguBuildTool/PanguBuildTool${executableSuffix}")
-foreach(toolInput IN ITEMS BuildTools/PanguBuildTool/Private/PluginJson.cpp "${platformHeader}")
+foreach(toolInput IN ITEMS BuildTools/PanguBuildTool/Private/PluginJson.cpp "${platformHeader}"
+        "${cookSource}/Private/Content/SceneDocumentCodec.cpp")
     file(
         TIMESTAMP "${tool}"
         before

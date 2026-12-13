@@ -4,6 +4,7 @@
 #include <PanguPlatform.h>
 
 #ifdef PG_PROJECT_GRAPHICS_HOST
+#include "GameSceneRecipe.h"
 #include "PlatformGame.h"
 #include <GameEntry.h>
 #include <RendererTypes.h>
@@ -12,9 +13,32 @@
 #endif
 #ifdef PG_PROJECT_HAS_APPLICATION
 #include <ApplicationModule.h>
-#include <EcsModule.h>
 #include <RendererModule.h>
+#endif
+#if defined(PG_PROJECT_HAS_APPLICATION) || defined(PG_PROJECT_EDITOR_SCENE)
+#include <EcsModule.h>
 #include <array>
+#endif
+#ifdef PG_PROJECT_EDITOR_SCENE
+#include <EcsError.h>
+#include <HostOperation.h>
+#include <LogConfig.h>
+#include <ModuleError.h>
+#include <PortableAssetPath.h>
+#include <SceneBuiltinSchema.h>
+#include <SceneContent.h>
+#include <SceneContentTypes.h>
+#include <SceneGraph.h>
+#include <ScenePlaySession.h>
+#include <SceneWorkspace.h>
+#include <World.h>
+#include <algorithm>
+#include <chrono>
+#include <ios>
+#include <map>
+#include <set>
+#include <thread>
+#include <utility>
 #endif
 
 #include <EngineHost.h>
@@ -98,17 +122,16 @@ std::optional<module::ModuleId> ParseId(std::string_view text)
 }
 
 #ifndef PG_PROJECT_STATIC_CATALOG
-bool FindDevelopmentManifest(const fs::path& manifest, fs::path& path, std::string& project)
+// toml++ 通过聚合头公开这些类型。
+// NOLINTBEGIN(misc-include-cleaner)
+using ProjectSource = toml::parse_result;
+using ProjectTable = toml::table;
+// NOLINTEND(misc-include-cleaner)
+
+bool FindDevelopmentManifest(const fs::path& manifest, const ProjectTable& document, fs::path& path,
+                             std::string& project)
 {
-    // toml++ 通过聚合头公开解析接口。
-    // NOLINTNEXTLINE(misc-include-cleaner)
-    const auto document = toml::parse_file(manifest.u8string());
-    if (!document)
-    {
-        std::cerr << "Invalid project: " << Utf8(manifest) << '\n';
-        return false;
-    }
-    const auto name = document.table().at_path("project.name").value<std::string>();
+    const auto name = document.at_path("project.name").value<std::string>();
     if (!name || name->empty() || *name == "." || *name == ".." || name->find_first_of("/\\:") != std::string::npos)
     {
         std::cerr << "Invalid project: " << Utf8(manifest) << '\n';
@@ -162,7 +185,7 @@ fs::path PackageManifest()
 }
 #endif
 
-bool IsPackageMember(const fs::path& package, const fs::path& relative)
+bool IsPackageMember(const fs::path& package, const fs::path& relative, bool allowRoot = true)
 {
     if (relative.empty() || relative.has_root_path())
     {
@@ -176,7 +199,7 @@ bool IsPackageMember(const fs::path& package, const fs::path& relative)
     }
     const auto root = fs::canonical(package, error);
     const auto member = absolute.lexically_relative(root);
-    return !error && !member.empty() && *member.begin() != "..";
+    return !error && !member.empty() && *member.begin() != ".." && (allowRoot || member != ".");
 }
 
 bool ReadProjectRun(const fs::path& path, const fs::path& manifest, std::string_view expectedName,
@@ -341,6 +364,206 @@ bool ReadProjectRun(const fs::path& path, const fs::path& manifest, std::string_
 
 #endif
 
+#ifdef PG_PROJECT_EDITOR_SCENE
+[[nodiscard]] std::optional<scene::FieldSchema> ReadEditorSchema(const ProjectTable& document, const fs::path& assets)
+{
+    const auto node = document.at_path("assets.sceneSchema");
+    if (!node)
+    {
+        return scene::BuiltinSceneSchema();
+    }
+    const auto key = asset::NormalizeAssetPath(node.value_or(std::string{}), ".json");
+    if (!key || !IsPackageMember(assets, *key))
+    {
+        std::cerr << "Invalid assets.sceneSchema\n";
+        return std::nullopt;
+    }
+    const auto path = assets / *key;
+    const auto text = Utf8(*key);
+    std::error_code error;
+    if (!fs::is_regular_file(path, error))
+    {
+        std::cerr << "Invalid scene schema: " << text << '\n';
+        return std::nullopt;
+    }
+    const auto size = fs::file_size(path, error);
+    if (error || size > scene::kMaxSceneSourceBytes)
+    {
+        std::cerr << "Invalid scene schema size: " << text << '\n';
+        return std::nullopt;
+    }
+    std::string bytes(static_cast<std::size_t>(size), '\0');
+    std::ifstream input(path, std::ios::binary);
+    if (!input.read(bytes.data(), static_cast<std::streamsize>(bytes.size())) ||
+        input.peek() != std::char_traits<char>::eof() || input.bad())
+    {
+        std::cerr << "Could not read scene schema: " << text << '\n';
+        return std::nullopt;
+    }
+    auto schema = scene::DecodeProjectSceneSchema(bytes);
+    if (!schema)
+    {
+        std::cerr << "Invalid scene schema: " << text << ' ' << scene::FormatContentIssue(schema.error()) << '\n';
+        return std::nullopt;
+    }
+    return std::move(*schema);
+}
+
+[[nodiscard]] std::optional<scene::AssetId> RegisterEditorScenes(const ProjectTable& document, const fs::path& assets,
+                                                                 const fs::path& selected,
+                                                                 editor::SceneWorkspace& workspace,
+                                                                 std::map<scene::AssetId, std::string>& sourcePaths)
+{
+    std::set<std::string> keys;
+    std::optional<scene::AssetId> root;
+    for (const auto kind : std::array{scene::DocumentKind::kScene, scene::DocumentKind::kPrefab})
+    {
+        const bool isScene = kind == scene::DocumentKind::kScene;
+        const auto entries = document.at_path(isScene ? "assets.scenes" : "assets.prefabs");
+        if (!entries)
+        {
+            continue;
+        }
+        const auto* array = entries.as_array();
+        if (array == nullptr)
+        {
+            return std::nullopt;
+        }
+        for (const auto& entry : *array)
+        {
+            const auto* table = entry.as_table();
+            if (table == nullptr || table->size() != 2)
+            {
+                return std::nullopt;
+            }
+            const auto text = table->at_path("id").value<std::string>();
+            const auto key = asset::NormalizeAssetPath(table->at_path("path").value_or(std::string{}),
+                                                       isScene ? ".scene.json" : ".prefab.json");
+            const auto id = text ? scene::ParseAssetId(*text) : std::nullopt;
+            if (!id || !key || !IsPackageMember(assets, *key))
+            {
+                return std::nullopt;
+            }
+            const auto logical = Utf8(*key);
+            if (!sourcePaths.try_emplace(*id, logical).second || !keys.insert(logical).second ||
+                !workspace.Register(*id, assets / *key, kind))
+            {
+                return std::nullopt;
+            }
+            if (isScene && *key == selected)
+            {
+                root = *id;
+            }
+        }
+    }
+    return root;
+}
+
+void ReportEditorScene(const scene::SceneReport& report, const std::map<scene::AssetId, std::string>& paths)
+{
+    const auto pathOf = [&](scene::AssetId asset) -> std::string_view
+    {
+        const auto found = paths.find(asset);
+        return found == paths.end() ? std::string_view{} : std::string_view{found->second};
+    };
+    for (const auto& issue : report.Issues)
+    {
+        std::cerr << "Editor scene issue "
+                  << scene::FormatContentIssue(issue, pathOf(issue.Document), pathOf(issue.SourceAsset)) << '\n';
+    }
+    if (report.Failure)
+    {
+        std::cerr << "Editor scene failed: domain=" << report.Failure->Domain().Value()
+                  << " code=" << report.Failure->Code() << '\n';
+    }
+    if (report.CleanupFailure)
+    {
+        std::cerr << "Editor scene cleanup failed: domain=" << report.CleanupFailure->Domain().Value()
+                  << " code=" << report.CleanupFailure->Code() << '\n';
+    }
+}
+
+[[nodiscard]] Status RunEditorScene(engine::EngineHost& host, module::ModuleId project, const fs::path& manifest,
+                                    const ProjectTable& source, const fs::path& sceneKey)
+{
+    const auto projectRoot = manifest.has_parent_path() ? manifest.parent_path() : fs::path{"."};
+    const auto assets = projectRoot / "Assets";
+    const auto invalid = std::unexpected(ecs::MakeEcsError(ecs::EcsError::kInvalidSceneRecipe));
+    if (!IsPackageMember(projectRoot, "Assets", false))
+    {
+        std::cerr << "Assets must resolve inside the project root\n";
+        return invalid;
+    }
+    auto schema = ReadEditorSchema(source, assets);
+    if (!schema)
+    {
+        return invalid;
+    }
+    const auto key = asset::NormalizeAssetPath(Utf8(sceneKey), ".scene.json");
+    editor::SceneWorkspace workspace(std::move(*schema));
+    std::map<scene::AssetId, std::string> sourcePaths;
+    const auto root = key ? RegisterEditorScenes(source, assets, *key, workspace, sourcePaths) : std::nullopt;
+    if (!root)
+    {
+        std::cerr << "Invalid source scene selection: " << Utf8(sceneKey) << '\n';
+        return invalid;
+    }
+    editor::ScenePlaySession session;
+    scene::SceneReport report;
+    const auto preview = session.OpenPreview(host, workspace, *root, report, project);
+    const auto requested = preview ? session.RequestPlay() : preview;
+    const auto running = requested ? session.PumpPlay(report) : requested;
+    if (!report.Issues.empty() || !running)
+    {
+        ReportEditorScene(report, sourcePaths);
+    }
+    auto sceneStatus = running;
+    if (sceneStatus)
+    {
+        const auto play = session.PlayWorld().TryBorrow();
+        if (!play)
+        {
+            sceneStatus = std::unexpected(play.error());
+        }
+        else
+        {
+            constexpr double kFrameSeconds = 1.0 / 60.0;
+            const auto tick = (*play)->Progress(kFrameSeconds);
+            if (!tick)
+            {
+                sceneStatus = std::unexpected(tick.error());
+            }
+        }
+    }
+    engine::HostOperationReport close;
+    // 到达默认关闭预算后，未退休的 Scope 由 EngineHost 的 Shutdown 接手。
+    constexpr auto kStopWait = log::LogConfig{}.DefaultWait;
+    constexpr std::chrono::milliseconds kStopPoll{1};
+    const auto deadline = std::chrono::steady_clock::now() + kStopWait;
+    auto closed = session.ClosePreview(close);
+    while (!closed && closed.error() == module::MakeModuleError(module::ModuleError::kBusy))
+    {
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= deadline)
+        {
+            break;
+        }
+        std::this_thread::sleep_until(std::min(now + kStopPoll, deadline));
+        closed = session.ClosePreview(close);
+    }
+    if (!closed)
+    {
+        std::cerr << "Editor scene cleanup failed: domain=" << closed.error().Domain().Value()
+                  << " code=" << closed.error().Code() << '\n';
+    }
+    if (sceneStatus && closed)
+    {
+        std::cout << "Editor scene play completed: " << Utf8(*key) << '\n';
+    }
+    return sceneStatus ? closed : sceneStatus;
+}
+#endif
+
 #ifdef PG_PROJECT_GRAPHICS_HOST
 [[nodiscard]] Status RunSelectedGame(engine::EngineHost& host, const ProjectSelection& selection, const fs::path& scene)
 {
@@ -348,8 +571,14 @@ bool ReadProjectRun(const fs::path& path, const fs::path& manifest, std::string_
     {
         return {};
     }
-    const auto sceneText = scene.u8string();
-    const std::string sceneUtf8{sceneText.begin(), sceneText.end()};
+    const auto sceneUtf8 = Utf8(scene);
+    const auto recipe =
+        ReadGameSceneRecipe(selection.AssetFiles, sceneUtf8, [&](const std::string& member)
+                            { return ReadGameSceneFile(NativePath(selection.AssetRoot) / NativePath(member)); });
+    if (!recipe)
+    {
+        return std::unexpected(recipe.error());
+    }
     const auto game = app::RunGame(host, selection.Owner, selection.Name, sceneUtf8, app::detail::RunPlatformGame,
                                    {
                                        .ShaderRoot = selection.ShaderRoot,
@@ -357,7 +586,8 @@ bool ReadProjectRun(const fs::path& path, const fs::path& manifest, std::string_
                                        .ShaderFiles = selection.ShaderFiles,
                                        .AssetRoot = selection.AssetRoot,
                                        .AssetFiles = selection.AssetFiles,
-                                   });
+                                   },
+                                   *recipe ? &recipe->value() : nullptr);
     if (!game)
     {
         const auto cause = game.error();
@@ -394,11 +624,20 @@ int Launch(const std::filesystem::path& manifest, [[maybe_unused]] const std::fi
     }
 #else
     ProjectSelection selection;
+    std::optional<ProjectSource> source;
     if (!manifest.empty())
     {
+        // toml++ 通过聚合头公开解析接口。
+        // NOLINTNEXTLINE(misc-include-cleaner)
+        source.emplace(toml::parse_file(manifest.u8string()));
+        if (!*source)
+        {
+            std::cerr << "Invalid project: " << Utf8(manifest) << '\n';
+            return EXIT_FAILURE;
+        }
         fs::path path;
         std::string project;
-        if (!FindDevelopmentManifest(manifest, path, project) ||
+        if (!FindDevelopmentManifest(manifest, source->table(), path, project) ||
             !ReadProjectRun(path, manifest, project, modules, selection))
         {
             return EXIT_FAILURE;
@@ -436,6 +675,13 @@ int Launch(const std::filesystem::path& manifest, [[maybe_unused]] const std::fi
         residentQueries = queries;
     }
 #endif
+#ifdef PG_PROJECT_EDITOR_SCENE
+    const std::array sceneQueries{ecs::QueryEcsModule};
+    if (!scene.empty() && residentQueries.empty())
+    {
+        residentQueries = sceneQueries;
+    }
+#endif
     const auto run = [&](engine::EngineHost& host) -> Status
     {
         const auto snapshots = host.InspectModules();
@@ -459,6 +705,12 @@ int Launch(const std::filesystem::path& manifest, [[maybe_unused]] const std::fi
         {
             return std::unexpected(snapshots.error());
         }
+#ifdef PG_PROJECT_EDITOR_SCENE
+        if (!scene.empty() && source)
+        {
+            return RunEditorScene(host, selection.Owner, manifest, source->table(), scene);
+        }
+#endif
         return {};
     };
     const auto result = RunProjectHost(modules, residentQueries, run);

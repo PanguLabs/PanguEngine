@@ -33,6 +33,8 @@
 | [0022](0022-retire-engine-source-embedding.md) | 退役完整 Engine 源码嵌入 | Accepted（替代 ADR-0014 和 ADR-0021 的嵌入条款） | [Build System](../foundation/build-system.md) |
 | [0023](0023-visibility-buffer-2.md) | 正式场景渲染管线采用 Visibility Buffer 2.0 | Accepted | [渲染接入规范](../runtime/rendering.md) |
 | [0024](0024-retained-render-scene.md) | Renderer 跨帧维护场景实例并按视图渲染 | Accepted | [渲染接入规范](../runtime/rendering.md) |
+| [0025](0025-ecs-scene-graph.md) | 用原生 flecs 表达 SceneGraph，按 Scene 实例卸载 | Accepted（首版已实施） | [World 与 SceneGraph](../runtime/ecs.md) |
+| [0026](0026-prefab-instance-overrides.md) | Prefab 源更新保留显式实例覆盖，删除冲突须在发布前解决 | Accepted（首版已实施） | [SceneGraph 规格中的 Prefab 章节](../../docs/superpowers/specs/2026-12-12-ecs-scene-graph-design.md#prefab-实例化源更新与覆盖) |
 
 ## 推荐格式
 

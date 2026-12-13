@@ -9,6 +9,7 @@
 #include <ScopeIdentity.h>
 #include <cstdint>
 #include <map>
+#include <memory>
 
 namespace pg::engine
 {
@@ -32,6 +33,11 @@ class RendererSession;
 
 namespace pg::app
 {
+namespace detail
+{
+class SceneResourceBinding;
+}
+
 // Application 的 World 工厂先登记组件。跨模块消费方在所属 World 显式绑定后使用强类型 API。
 struct WorldMeshInstance
 {
@@ -60,10 +66,7 @@ public:
     [[nodiscard]] Status Detach(renderer::RendererSession& session) noexcept;
 
 private:
-    explicit WorldRenderScene(module::ScopeHandle scope) noexcept
-        : Scope(scope)
-    {
-    }
+    explicit WorldRenderScene(module::ScopeHandle scope) noexcept;
 
     struct Instance
     {
@@ -76,6 +79,7 @@ private:
     module::ScopeAccess<ecs::World> WorldAccess;
     module::ScopeAccess<renderer::RendererSession> SessionAccess;
     std::map<std::uint64_t, Instance> Instances;
+    std::unique_ptr<detail::SceneResourceBinding> Resources;
     bool Stopping{};
 };
 } // namespace pg::app

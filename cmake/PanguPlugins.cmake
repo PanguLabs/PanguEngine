@@ -75,13 +75,17 @@ function(pangu_discover_plugins)
     # 只追踪当前工具的固定源码输入；不遍历插件的源码文件。
     _pangu_build_tool_source_dir(toolRoot)
     file(REAL_PATH "${toolRoot}/../../Source/Runtime/Foundation/Public/PanguPlatform.h" platformHeader)
+    file(REAL_PATH "${toolRoot}/../../Source/Runtime/Foundation/Public/PortableAssetPath.h" assetPathHeader)
+    get_filename_component(sceneSource "${toolRoot}/../../Source/Runtime/ECS" ABSOLUTE)
     set(thirdParty "${toolRoot}/../../Source/ThirdParty/TomlPlusPlus")
     file(REAL_PATH "${thirdParty}" thirdParty)
+    file(REAL_PATH "${toolRoot}/../../Source/ThirdParty/NlohmannJson" jsonSource)
     set(toolInputs
         "${toolRoot}/CMakeLists.txt"
         "${toolRoot}/Private/Main.cpp"
         "${toolRoot}/Private/BuildLayout.h"
         "${platformHeader}"
+        "${assetPathHeader}"
         "${toolRoot}/Private/BuildLayout.cpp"
         "${toolRoot}/Private/PathEncoding.h"
         "${toolRoot}/Private/PluginDiscovery.cpp"
@@ -92,8 +96,32 @@ function(pangu_discover_plugins)
         "${toolRoot}/Private/PluginPathInputs.h"
         "${toolRoot}/Private/PluginManifest.cpp"
         "${toolRoot}/Private/PluginManifest.h"
+        "${toolRoot}/Private/ProjectManifest.cpp"
+        "${toolRoot}/Private/ProjectManifest.h"
+        "${toolRoot}/Private/RenderAssetDeployment.cpp"
+        "${toolRoot}/Private/RenderAssetDeployment.h"
+        "${toolRoot}/Private/RenderAssetPayload.cpp"
+        "${toolRoot}/Private/RenderAssetPayload.h"
+        "${toolRoot}/Private/SceneCook.cpp"
+        "${toolRoot}/Private/SceneCook.h"
+        "${sceneSource}/Public/SceneBuiltinSchema.h"
+        "${sceneSource}/Public/SceneContentTypes.h"
+        "${sceneSource}/Public/SceneTransform.h"
+        "${sceneSource}/Private/Content/PrefabComposition.cpp"
+        "${sceneSource}/Private/Content/PrefabComposition.h"
+        "${sceneSource}/Private/Content/SceneBuiltinValues.h"
+        "${sceneSource}/Private/Content/SceneContentIdentity.h"
+        "${sceneSource}/Private/Content/SceneContentUtf8.h"
+        "${sceneSource}/Private/Content/SceneDocumentCodec.cpp"
+        "${sceneSource}/Private/Content/SceneDocumentCodec.h"
+        "${sceneSource}/Private/Content/SceneIssueFormat.h"
+        "${sceneSource}/Private/Content/SceneJson.h"
+        "${sceneSource}/Private/Content/SceneRecipeCodec.cpp"
+        "${sceneSource}/Private/Content/SceneRecipeCodec.h"
         "${thirdParty}/CMakeLists.txt"
         "${thirdParty}/Repo/include/toml++/toml.h"
+        "${jsonSource}/CMakeLists.txt"
+        "${jsonSource}/Repo/single_include/nlohmann/json.hpp"
     )
     if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
         list(APPEND toolInputs "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/Platform/Linux/Toolchain.cmake")

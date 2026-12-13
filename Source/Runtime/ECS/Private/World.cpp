@@ -1,25 +1,40 @@
 #include <World.h>
 
+#include "SceneGraphState.h"
+
 #include <EcsError.h>
 #include <Result.h>
+#include <SceneGraph.h>
+#include <ScopeAccess.h>
+#include <ScopeIdentity.h>
 #include <cmath>
 #include <expected>
 #include <flecs.h>
 #include <limits>
+#include <memory>
+#include <utility>
 
 namespace pg::ecs
 {
-World::World() noexcept = default;
+World::World(module::ScopeHandle scope) noexcept
+    : SceneComponents(std::make_unique<scene::detail::SceneComponentRegistry>())
+    , Scene(scope, NativeWorld, *SceneComponents)
+{
+}
 World::~World() noexcept = default;
 
 // NOLINTNEXTLINE(misc-include-cleaner) 上游公共头 flecs.h 提供 world，但未标注其重导出关系。
 flecs::world& World::Native() noexcept { return NativeWorld; }
+scene::SceneGraph& World::Scenes() noexcept { return Scene; }
+
+void World::SetAdmission(module::ScopeAdmission admission) noexcept { Scene.SetAdmission(std::move(admission)); }
+void World::RequestStop() noexcept { Scene.Retire(); }
 
 Result<bool> World::Progress(double deltaSeconds) noexcept
 {
-    if (Stopping)
+    if (const auto admission = Scene.CheckAdmission(); !admission)
     {
-        return std::unexpected(MakeEcsError(EcsError::kWorldStopping));
+        return std::unexpected(admission.error());
     }
     if (!std::isfinite(deltaSeconds) || deltaSeconds <= 0.0 || deltaSeconds > std::numeric_limits<ecs_ftime_t>::max())
     {
@@ -32,6 +47,18 @@ Result<bool> World::Progress(double deltaSeconds) noexcept
     {
         return std::unexpected(MakeEcsError(EcsError::kInvalidDeltaTime));
     }
-    return NativeWorld.progress(delta);
+    if (const auto safe = Scene.CheckSafePoint(); !safe)
+    {
+        return std::unexpected(safe.error());
+    }
+    Scene.Progressing = true;
+    const bool running = NativeWorld.progress(delta);
+    Scene.Progressing = false;
+    // 即使系统调用 quit，本轮 flecs 遍历已经结束，仍需处理安全点。
+    if (Scene.CheckSafePoint())
+    {
+        Scene.FlushPending();
+    }
+    return running;
 }
 } // namespace pg::ecs

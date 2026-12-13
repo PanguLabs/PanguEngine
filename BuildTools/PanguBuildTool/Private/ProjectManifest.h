@@ -1,10 +1,12 @@
 #pragma once
 
+#include <SceneContentTypes.h>
 #include <expected>
 #include <filesystem>
 #include <map>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace pg::build::project
 {
@@ -16,6 +18,24 @@ public:
 private:
     std::map<std::u32string, std::string> Spellings;
 };
+
+struct SceneAssetEntry
+{
+    scene::AssetId Id;
+    scene::DocumentKind Kind;
+    std::string Key;
+    std::string Member;
+};
+
+struct SceneAssetManifest
+{
+    std::filesystem::path Path;
+    std::vector<SceneAssetEntry> Assets;
+    std::optional<std::string> Schema;
+};
+
+[[nodiscard]] std::expected<SceneAssetManifest, std::string>
+ReadSceneAssetManifest(const std::filesystem::path& manifest);
 
 [[nodiscard]] std::expected<std::string, std::string>
 DiscoverProjectsJson(const std::filesystem::path& engineRoot,

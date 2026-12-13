@@ -44,3 +44,22 @@ pangu_register_test(
     REQUIRES
         subprocess
 )
+pangu_register_test(
+    NAME SceneCook
+    COMMAND
+        "${CMAKE_COMMAND}"
+        "-DPANGU_TOOL_EXE=$<TARGET_FILE:PanguBuildTool>"
+        "-DPANGU_TEST_ROOT=${PANGU_TEST_ARTIFACT_ROOT}/SceneCook/路径 空格"
+        "-DPANGU_ENGINE_ROOT=${PANGU_ENGINE_ROOT}"
+        "-DPANGU_TEST_NINJA=${CMAKE_MAKE_PROGRAM}"
+        -P
+        "${CMAKE_CURRENT_SOURCE_DIR}/SceneCookTests.cmake"
+    BOUNDARY system
+    AREA build
+    TIER precommit
+    TYPES regression
+    BUILD_TARGETS
+        PanguBuildTool
+    REQUIRES
+        subprocess
+)

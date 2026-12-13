@@ -10,11 +10,19 @@
 #include <PanguApplication.h>
 #include <RendererTypes.h>
 #include <Result.h>
+#include <SceneContent.h>
+#include <SceneGraph.h>
+#include <SceneWorldPreparation.h>
 #include <ScopeAccess.h>
+#include <World.h>
+#include <WorldAccess.h>
 
+#include <cstdio>
 #include <expected>
+#include <print>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace pg::app
 {
@@ -27,7 +35,18 @@ Status GameEntry::Start(std::string_view project, std::string_view scene) noexce
 
 Status GameEntry::StartWorld(engine::EngineHost& host) noexcept
 {
-    if (!Implementation->UsesWorld())
+    return StartWorld(host, module::ModuleId(), nullptr);
+}
+
+Status GameEntry::StartWorld(engine::EngineHost& host, const scene::SceneRecipe& recipe) noexcept
+{
+    return StartWorld(host, module::ModuleId(), &recipe);
+}
+
+Status GameEntry::StartWorld(engine::EngineHost& host, module::ModuleId owner,
+                             const scene::SceneRecipe* recipe) noexcept
+{
+    if (recipe == nullptr && !Implementation->UsesWorld())
     {
         return {};
     }
@@ -48,7 +67,47 @@ Status GameEntry::StartWorld(engine::EngineHost& host) noexcept
     {
         return std::unexpected(world.error());
     }
-    return Implementation->BindWorld(host, *world);
+    const auto bound = Implementation->BindWorld(host, *world);
+    if (!bound)
+    {
+        return bound;
+    }
+    if (const auto prepared = scene::PrepareSceneWorld(host, owner, *world); !prepared)
+    {
+        return prepared;
+    }
+    if (recipe == nullptr)
+    {
+        return {};
+    }
+    const auto externals = scene::ResolveSceneBindings(host, owner, *world, *recipe);
+    if (!externals)
+    {
+        return std::unexpected(externals.error());
+    }
+    const auto access = ecs::AcquireWorld(host, *world);
+    if (!access)
+    {
+        return std::unexpected(access.error());
+    }
+    const auto borrowed = access->TryBorrow();
+    if (!borrowed)
+    {
+        return std::unexpected(borrowed.error());
+    }
+    std::vector<scene::InstanceBinding> published;
+    scene::SceneReport content;
+    const auto loaded = scene::LoadSceneRecipe((*borrowed)->Scenes(), *recipe, published, content, *externals);
+    if (!loaded)
+    {
+        for (const auto& issue : content.Issues)
+        {
+            std::println(stderr, "Game scene issue {}", scene::FormatContentIssue(issue));
+        }
+        std::println(stderr, "Game scene {:016x}{:016x} could not load: domain={:x} code={}", content.Asset.High,
+                     content.Asset.Low, loaded.error().Domain().Value(), loaded.error().Code());
+    }
+    return loaded;
 }
 
 Status GameEntry::FinishWorld() noexcept
@@ -89,7 +148,7 @@ Result<module::ScopeBorrow<GameEntry>> detail::BorrowGameEntry(const engine::Eng
 namespace
 {
 Status WithGameEntry(engine::EngineHost& host, module::ModuleId owner, std::string_view project, std::string_view scene,
-                     const auto& loop) noexcept
+                     const scene::SceneRecipe* recipe, const auto& loop) noexcept
 {
     const auto entry = detail::BorrowGameEntry(host, owner);
     if (!entry)
@@ -100,7 +159,7 @@ Status WithGameEntry(engine::EngineHost& host, module::ModuleId owner, std::stri
     {
         return started;
     }
-    const auto world = (*entry)->StartWorld(host);
+    const auto world = (*entry)->StartWorld(host, owner, recipe);
     const auto result = world ? loop(**entry) : world;
     const auto retired = (*entry)->FinishWorld();
     (*entry)->Stop();
@@ -111,7 +170,13 @@ Status WithGameEntry(engine::EngineHost& host, module::ModuleId owner, std::stri
 Status RunGame(engine::EngineHost& host, module::ModuleId owner, std::string_view project, std::string_view scene,
                GameLoop& loop, renderer::RendererOpenDesc desc) noexcept
 {
-    return WithGameEntry(host, owner, project, scene,
+    return RunGame(host, owner, project, scene, loop, std::move(desc), nullptr);
+}
+
+Status RunGame(engine::EngineHost& host, module::ModuleId owner, std::string_view project, std::string_view scene,
+               GameLoop& loop, renderer::RendererOpenDesc desc, const scene::SceneRecipe* recipe) noexcept
+{
+    return WithGameEntry(host, owner, project, scene, recipe,
                          [&](GameEntry& entry) { return loop(host, entry, std::move(desc)); });
 }
 
@@ -120,7 +185,14 @@ Status detail::RunActivityEntry(engine::EngineHost& host, module::ModuleId owner
                                 std::string_view scene, GraphicsApplicationPlatform& platform,
                                 renderer::RendererOpenDesc desc) noexcept
 {
-    return WithGameEntry(host, owner, project, scene,
+    return RunActivityEntry(host, owner, project, scene, platform, std::move(desc), nullptr);
+}
+
+Status detail::RunActivityEntry(engine::EngineHost& host, module::ModuleId owner, std::string_view project,
+                                std::string_view scene, GraphicsApplicationPlatform& platform,
+                                renderer::RendererOpenDesc desc, const scene::SceneRecipe* recipe) noexcept
+{
+    return WithGameEntry(host, owner, project, scene, recipe,
                          [&](GameEntry& entry) { return RunGameGraphics(host, platform, entry, std::move(desc)); });
 }
 #endif

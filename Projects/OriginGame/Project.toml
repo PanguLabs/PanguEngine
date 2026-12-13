@@ -8,3 +8,5 @@ editor = "OriginEditor"
 [assets]
 meshes = ["Meshes/wall.gltf", "Meshes/right-panel.gltf"]
 baseColorTextures = ["Textures/brick.png", "Textures/tile.png"]
+scenes = [{id = "00000000000000000000000000001000", path = "Scenes/origin.scene.json"}]
+prefabs = [{id = "00000000000000000000000000002000", path = "Prefabs/panel.prefab.json"}]

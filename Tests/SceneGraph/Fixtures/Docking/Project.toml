@@ -1,0 +1,12 @@
+[project]
+name = "Docking"
+
+[modules]
+game = "OriginGame"
+
+[assets]
+scenes = [{id = "00000000000000000000000000000100", path = "Scenes/dock.scene.json"}]
+prefabs = [
+    {id = "00000000000000000000000000000200", path = "Prefabs/ship.prefab.json"},
+    {id = "00000000000000000000000000000300", path = "Prefabs/engine.prefab.json"},
+]
