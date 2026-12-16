@@ -13,6 +13,7 @@ add_library(
     Private/GameEntry.cpp
     Private/GraphicsApplication.cpp
     Private/SceneResourceBinding.cpp
+    Private/WorldInput.cpp
     Private/WorldRenderScene.cpp
 )
 add_library(Pangu::Application ALIAS PanguApplication)

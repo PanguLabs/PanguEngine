@@ -2,11 +2,7 @@ set(editorGraph "${source}/Build/Windows/Editor/Modular/Release")
 set(editorProducer "${testRoot}/EditorProducer")
 set(editorHost "${editorProducer}/Bin/PanguEditor.exe")
 set(projectManifest "${source}/Project.toml")
-execute_process(COMMAND "${CMAKE_COMMAND}" -S "${source}" -B "${editorGraph}" -G Ninja
-    "-DPANGU_ENGINE_SOURCE_DIR=${engineSource}" "-DPANGU_ENGINE_BUILD_ROOT=${editorProducer}"
-    "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}" "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
-    -DCMAKE_BUILD_TYPE=Release ${platformArgs} -DPANGU_TARGET_KIND=Editor -DPANGU_LINK_MODE=Modular
-    "-DPANGU_ENGINE_ALLOW_LOCAL_OVERRIDE=${PANGU_ENGINE_ALLOW_LOCAL_OVERRIDE}" COMMAND_ERROR_IS_FATAL ANY)
+pangu_test_configure_scene_project("${source}" "${editorGraph}" "${editorProducer}" Editor Modular)
 execute_process(COMMAND "${CMAKE_COMMAND}" --build "${editorGraph}" --parallel "${PANGU_TEST_BUILD_JOBS}"
     --target OriginGameForEditor COMMAND_ERROR_IS_FATAL ANY)
 

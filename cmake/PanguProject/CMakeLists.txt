@@ -76,7 +76,10 @@ foreach(target IN LISTS selected)
 endforeach()
 set(projectShaderRoot "${PANGU_PROJECT_OWNER_BUILD}/CompiledShaders")
 file(GLOB projectShaderInputs CONFIGURE_DEPENDS "${PANGU_PROJECT_OWNER_SOURCE}/Shaders/FSL/*")
-if(PANGU_TARGET_KIND STREQUAL Game)
+if(WIN32 AND PANGU_TARGET_KIND STREQUAL Editor AND PANGU_LINK_MODE STREQUAL Modular)
+    set(projectDesktopEditor ON)
+endif()
+if(PANGU_TARGET_KIND STREQUAL Game OR projectDesktopEditor)
     include("${CMAKE_CURRENT_LIST_DIR}/../PanguRenderAssets.cmake")
     string(JSON manifestFile GET "${projectDescription}" manifest)
     pangu_add_render_assets("${projectTarget}" "${PANGU_PROJECT_OWNER_SOURCE}" "${projectDescription}" "${manifestFile}")
@@ -99,6 +102,13 @@ if(PANGU_TARGET_KIND STREQUAL Game)
             BUILD_ROOT "${PANGU_PROJECT_OWNER_BUILD}"
             PROJECT_SOURCE "${PANGU_PROJECT_OWNER_SOURCE}/Shaders/FSL"
             ${projectShaderOptions}
+        )
+    endif()
+    if(projectDesktopEditor)
+        pangu_add_triangle_shaders(
+            TARGET "${projectTarget}_OverlayShaders"
+            BUILD_ROOT "${PANGU_PROJECT_OWNER_BUILD}"
+            OVERLAY_SHADERS
         )
     endif()
     pangu_stage_project_shaders("${projectTarget}" "${projectShaderRoot}")

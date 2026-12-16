@@ -67,8 +67,10 @@ Result<DocumentFrameResult> DocumentSceneFrame::Draw(GraphicsContext& graphics, 
     {
         return DocumentFrameResult{.Frame = FrameResult::kSkipped, .Reopened = reopened};
     }
-    const renderer::RenderView view;
-    return graphics.PresentScene(scene, view, {.A = 1.0F})
+    constexpr renderer::RenderView kView{
+        .WorldToClip = {.Elements = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}},
+    };
+    return graphics.PresentScene(scene, kView, {.A = 1.0F})
         .transform([&](FrameResult frame) { return DocumentFrameResult{.Frame = frame, .Reopened = reopened}; });
 }
 } // namespace pg::app

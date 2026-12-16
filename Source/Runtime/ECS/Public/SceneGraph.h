@@ -361,6 +361,8 @@ public:
     [[nodiscard]] Status RegisterComponent(ComponentId id, SceneComponentAdapter adapter) noexcept;
     [[nodiscard]] Result<EntityRef> Find(SceneInstanceId instance, const ObjectKey& key) const noexcept;
     [[nodiscard]] Result<flecs::entity> Resolve(EntityRef ref) const noexcept;
+    // 将当前 World 中由场景图登记的原生实体转换为带代次的引用。
+    [[nodiscard]] Result<EntityRef> Reference(flecs::entity entity) const noexcept;
     // 在有效 World 借用期读取最终变换。非空间节点继承最近空间祖先的变换。
     [[nodiscard]] Result<AffineTransform> WorldTransform(EntityRef ref) const noexcept;
     // 原生句柄受其 World 借用保护。跨 World 或已销毁的原生实体返回 kInvalidEntityRef。

@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <utility>
 
 namespace pg::renderer
@@ -58,6 +59,8 @@ public:
     // 无值表示请求关闭。最小化时报告零像素，窗口本身保活。
     [[nodiscard]] virtual Result<std::optional<Drawable>> Poll() noexcept = 0;
     [[nodiscard]] virtual Status WaitForEvent() noexcept = 0;
+    [[nodiscard]] virtual std::span<const KeyTransition> KeyTransitions() const noexcept { return {}; }
+    virtual void ClearKeyTransitions() noexcept {}
     [[nodiscard]] Status Run(renderer::RendererSession& session, GameEntry& entry,
                              renderer::RendererOpenDesc desc) noexcept override;
 

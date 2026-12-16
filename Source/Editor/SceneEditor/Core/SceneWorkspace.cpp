@@ -1,11 +1,12 @@
 #include <SceneWorkspace.h>
 
+#include "SceneSourceFile.h"
+
 #include <PanguPlatform.h>
 #include <SceneContent.h>
 #include <SceneContentTypes.h>
 #include <ScenePlaySession.h>
 #include <algorithm>
-#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -14,8 +15,6 @@
 #include <expected>
 #include <filesystem>
 #include <format>
-#include <fstream>
-#include <ios>
 #include <map>
 #include <memory>
 #include <optional>
@@ -550,29 +549,13 @@ Status SceneWorkspace::Load(AssetId id, Entry& entry)
     {
         return Failure(Reason::kReadFailed, id);
     }
-    std::ifstream input(entry.Path, std::ios::binary);
-    if (!input)
+    const auto bytes = detail::ReadSceneSourceFile(entry.Path);
+    if (!bytes)
     {
         return Failure(Reason::kReadFailed, id);
     }
-    std::string bytes;
-    std::array<char, 8192> buffer{};
-    while (input.read(buffer.data(), static_cast<std::streamsize>(buffer.size())))
-    {
-        if (bytes.size() > kMaxSceneSourceBytes - buffer.size())
-        {
-            return Failure(Reason::kReadFailed, id);
-        }
-        bytes.append(buffer.data(), buffer.size());
-    }
-    const auto remaining = static_cast<std::size_t>(input.gcount());
-    if (input.bad() || !input.eof() || remaining > kMaxSceneSourceBytes - bytes.size())
-    {
-        return Failure(Reason::kReadFailed, id);
-    }
-    bytes.append(buffer.data(), remaining);
 
-    auto decoded = DecodeDocument(bytes);
+    auto decoded = DecodeDocument(*bytes);
     if (!decoded)
     {
         return ContentFailure(id, std::move(decoded.error()));

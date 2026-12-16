@@ -49,6 +49,10 @@ Project 在 `Project.toml` 的 `[assets]` 中通过 `scenes` 和 `prefabs` 声�
 
 桌面 Modular Editor 接受 `--project <Project.toml> --play-scene <场景逻辑键>`。编辑事务提交或撤销后，预览按放置和节点身份更新。发起试玩时，从当时已提交的内存文档合成独立 World。正常 Game 使用 `--scene <场景逻辑键>` 选择部署成员，两条路径共用 `LoadSceneRecipe`。已发布实例的映射由本次加载持有，其他加载同一资产所得的实例各自独立。[试玩验收](../../Tests/SceneGraph/PlayTests.cpp) · [部署包验收](../../Tests/SceneGraph/ProjectScene.cmake)
 
+Windows Modular Editor 也可用 `--project <Project.toml> --edit-scene [<场景逻辑键>]` 打开交互窗口。资源浏览器可发现项目 `Assets/` 内未登记的场景。作者文档的打开、刷新和保存使用源文件与已有编译资源映射。缺少编译资源时，窗口给出诊断，作者仍可编辑场景并保存。补齐资源由项目显式构建完成。[实窗验收](../../Tests/SceneGraph/README.md)
+
+桌面编辑宿主共用 [Core](../../Source/Editor/SceneEditor/Core/) 静态库 `PanguSceneEditorCore`，由它管理作者文档、编辑事务、预览和试玩 World。Windows 的 [Frontend](../../Source/Editor/SceneEditor/Frontend/) 静态库 `PanguSceneEditorFrontend` 依赖 Core，负责窗口、输入、停靠面板和渲染同步。无窗口测试可单独链接 Core。
+
 ### 项目场景准备
 
 Game Module 在登记阶段可调用 `pg::scene::DeclareSceneWorldPreparation`。Editor CLI 使用 `Project.run` 中已激活的 Game Module 身份。使用公开编辑会话时，把该 ModuleId 传给 `ScenePlaySession::OpenPreview`。项目可以省略声明，只包含内置组件的调用者也可以省略 ModuleId。[场景准备接口](../../Source/Runtime/ECS/Public/SceneWorldPreparation.h)

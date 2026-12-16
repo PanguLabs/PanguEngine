@@ -2,7 +2,9 @@
 
 #include <RenderScene.h>
 #include <Result.h>
+#include <WorldRenderScene.h>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 
@@ -25,7 +27,8 @@ class SceneResourceBinding final
 public:
     [[nodiscard]] Result<renderer::InstanceDesc> Resolve(renderer::RendererSession& session, renderer::SceneId scene,
                                                          const scene::SceneRenderable& renderable,
-                                                         const scene::AffineTransform& transform) noexcept;
+                                                         const scene::AffineTransform& transform,
+                                                         std::optional<SceneResourceFailure>* resourceFailure) noexcept;
     [[nodiscard]] Status Sweep(renderer::RendererSession& session, renderer::SceneId scene,
                                const std::set<renderer::MeshId>& meshes,
                                const std::set<renderer::MaterialId>& materials) noexcept;

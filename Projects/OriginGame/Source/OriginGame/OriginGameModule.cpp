@@ -1,4 +1,5 @@
 #include "OriginGameModule.h"
+#include "Door.h"
 #include "RetainedScene.h"
 #include <PanguPlatform.h>
 
@@ -10,6 +11,7 @@
 #include <ModuleDescriptor.h>
 #include <RegistrationContext.h>
 #include <RendererTypes.h>
+#include <SceneWorldPreparation.h>
 #include <ScopeAccess.h>
 #include <ScopeBuildContext.h>
 #include <ScopeIdentity.h>
@@ -343,6 +345,12 @@ const module::ModuleDefinition* QueryModule() noexcept
             },
         .RegisterModule = [](module::RegistrationContext& registration) noexcept -> Status
         {
+            if (const auto preparation =
+                    scene::DeclareSceneWorldPreparation(registration, {.Prepare = PrepareDoorWorld});
+                !preparation)
+            {
+                return preparation;
+            }
             if (const auto bridge = app::WorldRenderScene::Declare(registration, kBridgeDeclaration); !bridge)
             {
                 return bridge;

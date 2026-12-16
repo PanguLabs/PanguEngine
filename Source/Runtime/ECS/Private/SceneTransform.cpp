@@ -389,10 +389,32 @@ Result<AffineTransform> SceneGraph::WorldTransform(EntityRef ref) const noexcept
     return detail::TransformView(*Data).Evaluate(ref.Entity);
 }
 
+namespace
+{
+[[nodiscard]] bool IsLiveNativeEntity(flecs::entity entity, const ecs_world_t* expectedWorld) noexcept
+{
+    const auto native = entity.world();
+    return native.c_ptr() != nullptr && ecs_get_world(native.c_ptr()) == expectedWorld && entity.id() != 0 &&
+           entity.is_alive();
+}
+} // namespace
+
+Result<EntityRef> SceneGraph::Reference(flecs::entity entity) const noexcept
+{
+    if (IsLiveNativeEntity(entity, Data->Native))
+    {
+        const auto serial = Data->EntitySerials.find(entity.id());
+        if (serial != Data->EntitySerials.end())
+        {
+            return EntityRef{.World = Data->World, .Entity = serial->first, .Serial = serial->second};
+        }
+    }
+    return std::unexpected(ecs::MakeEcsError(ecs::EcsError::kInvalidEntityRef));
+}
+
 Result<AffineTransform> SceneGraph::WorldTransform(flecs::entity entity) const noexcept
 {
-    const auto* native = entity.world().c_ptr();
-    if (native == nullptr || ecs_get_world(native) != Data->Native || entity.id() == 0 || !entity.is_alive())
+    if (!IsLiveNativeEntity(entity, Data->Native))
     {
         return std::unexpected(ecs::MakeEcsError(ecs::EcsError::kInvalidEntityRef));
     }

@@ -39,7 +39,7 @@
 | --- | --- |
 | 内容值、算法 | 在 `Source/Runtime/ECS/Public/` 新建 `SceneContentTypes.h`（纯标准库值类型）、`SceneContent.h`（导出入口）。在 `Source/Runtime/ECS/Private/Content/` 新建 `SceneDocumentCodec.{h,cpp}`、`PrefabComposition.{h,cpp}`、`SceneRecipeCodec.{h,cpp}`。`Private/SceneContent.cpp` 仅承接 Module 导出。三个算法单元也作为源文件编入宿主工具私有目标。 |
 | 运行中的图 | 同一 Public 目录新建 `SceneGraph.h`、`SceneTransform.h`、`SceneComponentBinding.h`。在 `Source/Runtime/ECS/Private/` 新建 `SceneGraph.cpp`、`SceneLoad.cpp`、`SceneHierarchy.cpp`、`SceneTransform.cpp`，内部共享数据放 `SceneGraphState.h`。扩展现有 `World.h`、`World.cpp`、`EcsModule.cpp`、`CMakeLists.txt`。 |
-| 编辑事务、试玩 | 新建 `Source/Editor/SceneEditing/CMakeLists.txt`、`SceneWorkspace.{h,cpp}`、`ScenePlaySession.{h,cpp}`。普通桌面静态目标 `PanguSceneEditing`，供桌面编辑宿主和其验收使用。 |
+| 编辑事务、试玩 | 新建 `Source/Editor/SceneEditor/Core/CMakeLists.txt`、`SceneWorkspace.{h,cpp}`、`ScenePlaySession.{h,cpp}`。普通桌面静态目标 `PanguSceneEditorCore`，供桌面编辑宿主和其验收使用。 |
 | Cook、部署、Game | 扩展 `BuildTools/PanguBuildTool` 的 `Private/Main.cpp`、`Private/ProjectManifest.cpp`、`CMakeLists.txt`，新增 `Private/SceneCook.{h,cpp}`。项目构建、客户端与测试文件在任务 7–9 列出。 |
 | 正式测试 | 新建 `Tests/SceneGraph/` 存放无 GPU 测试与共享内容夹具。修改 `Tests/CMakeLists.txt` 接线。图形桥接回归沿用 `Tests/ECS/WorldRenderSceneTests.cpp`。宿主工具在独立 BuildTools 测试图注册。 |
 
@@ -47,7 +47,7 @@
 
 **接口说明。** `SceneDocument` 区分 Scene/Prefab，保存节点、组件字段、嵌套放置、独立 Scene 放置、引用和显式覆盖。`ComponentRecipe` 保存组件身份及合成后的字段，`InstanceRecipe` 保存单次放置的节点图，`SceneRecipe` 还保存实例间的启动依赖与放置顺序。`FieldSchema` 由组件定义方声明字段身份、值类型和引用可空性。内置描述符供宿主、Editor 和 ECS 共用，项目自定义描述符作为内容依赖提供给 Cook，运行时适配器验证相同的 ID/类型。`SceneReport` 为拥有型 `ContentIssue` 列表加当前 World、请求和驻留方上下文。对可独立提交的实例按必需依赖拓扑顺序逐条加载，每个实例保留自己的请求结果。
 
-**运行约定。** 在正式执行工作区从根目录运行 `cmake --preset windows-tests`。任务 1 新增 `PanguSceneGraphTests`，任务 3 新增 `PanguSceneEditingTests`，使用 `pangu_register_gtest` 注册。名字为 `目标.套件.用例`。下文 **验证(T,S)** 调用下列 PowerShell 函数，例如 `Test-SceneSuite PanguSceneGraphTests Document`。构建或 CTest 返回非零时停止该步。
+**运行约定。** 在正式执行工作区从根目录运行 `cmake --preset windows-tests`。任务 1 新增 `PanguSceneGraphTests`，任务 3 新增 `PanguSceneEditorCoreTests`，使用 `pangu_register_gtest` 注册。名字为 `目标.套件.用例`。下文 **验证(T,S)** 调用下列 PowerShell 函数，例如 `Test-SceneSuite PanguSceneGraphTests Document`。构建或 CTest 返回非零时停止该步。
 
 ```powershell
 function Test-SceneSuite([string]$testTarget, [string]$testSuite) {
@@ -98,7 +98,7 @@ function Test-SceneSuite([string]$testTarget, [string]$testSuite) {
 
 ### 任务 3　编辑事务、冲突修复与按需读取
 
-**文件**　新建 `SceneWorkspace.{h,cpp}`、SceneEditing CMake、`Tests/SceneGraph/EditingTests.cpp`。在根 `CMakeLists.txt` 对桌面 Editor 或桌面测试构建接入普通目标，链接 `Pangu::ECS`。编辑目标与夹具共用同一个生产 Workspace。
+**文件**　新建 `SceneWorkspace.{h,cpp}`、SceneEditor/Core CMake、`Tests/SceneGraph/EditingTests.cpp`。在根 `CMakeLists.txt` 对桌面 Editor 或桌面测试构建接入普通目标，链接 `Pangu::ECS`。编辑目标与夹具共用同一个生产 Workspace。
 
 **接口**　`SceneWorkspace` 实现 `ContentSource`，具有 `Status Open(AssetId id, const std::filesystem::path& path)`、`Status Save(AssetId id)`、`Status Apply(const EditTransaction& edit)`、`Status Undo()`、`Composition Preview(AssetId root)`。`EditTransaction` 持有有序编辑操作及其文档 ID。操作至少含设置字段、恢复继承、删除/恢复节点、丢弃或重新绑定覆盖、改写引用。重绑以原文档和顶层放置为界。`CollisionChoice` 分为报告冲突、保留目标、采用迁入值。为测试和可调用编辑接口定义 `RebindOverride(EditTransaction& edit, const FieldKey& from, const FieldKey& to, CollisionChoice choice) -> Status`，放置归属由事务的目标文档和字段键校验。
 
@@ -108,9 +108,9 @@ function Test-SceneSuite([string]$testTarget, [string]$testSuite) {
   EXPECT_EQ(issuesAfterUndo, issuesAfterSourceDelete);
   EXPECT_EQ(otherShipValue, sourceDefault);
   ```
-- [x] **验证红灯。** 验证(PanguSceneEditingTests,Editing)。
+- [x] **验证红灯。** 验证(PanguSceneEditorCoreTests,Editing)。
 - [x] **实现。** 一条命令先验证所有持久写入，在内存统一提交，保存写前值与脏状态供逆向恢复。重新合成预览不另占 Undo。修复覆盖只改选定记录，失效必需引用分别修。恢复原 ID 可重新解析。提交后内存文档优先于磁盘，磁盘保存对单文件先写同目录临时文件再替换，发生 I/O 失败保留可修复的内存内容和上一完整文件。
-- [x] **验证绿灯。** 验证(PanguSceneEditingTests,Editing)。补验丢弃覆盖、撤销源删除、重绑定类型不符或跨顶层放置，以及撤销一次跨文档操作同时恢复两个文档。
+- [x] **验证绿灯。** 验证(PanguSceneEditorCoreTests,Editing)。补验丢弃覆盖、撤销源删除、重绑定类型不符或跨顶层放置，以及撤销一次跨文档操作同时恢复两个文档。
 - [x] **提交。** `feat: 实现场景编辑事务和实例覆盖修复`。
 
 ### 任务 4　将结构请求接入 World 的安全点与退休
@@ -185,7 +185,7 @@ function Test-SceneSuite([string]$testTarget, [string]$testSuite) {
 
 ### 任务 8　编辑预览、Play 入队与 World 隔离
 
-**文件**　新建 `Source/Editor/SceneEditing/ScenePlaySession.{h,cpp}`、`Tests/SceneGraph/PlayTests.cpp`。扩展 `SceneWorkspace`、SceneEditing 和测试 CMake。桌面入口接线在 `Source/Runtime/ProjectHost/{Main.cpp,ProjectLaunch.h,ProjectLaunch.cpp,CMakeLists.txt}`。
+**文件**　新建 `Source/Editor/SceneEditor/Core/ScenePlaySession.{h,cpp}`、`Tests/SceneGraph/PlayTests.cpp`。扩展 `SceneWorkspace`、SceneEditor/Core 和测试 CMake。桌面入口接线在 `Source/Runtime/ProjectHost/{Main.cpp,ProjectLaunch.h,ProjectLaunch.cpp,CMakeLists.txt}`。
 
 **接口**　`ScenePlaySession::OpenPreview(engine::EngineHost&, SceneWorkspace&, AssetId root, SceneReport&) -> Status`、`RequestPlay() -> Status`、`PumpPlay(SceneReport&) -> Status`、`StopPlay(engine::HostOperationReport&) -> Status`。会话持有编辑和试玩各自的 Context/World Scope 与访问令牌。`SceneWorkspace::Apply/Undo` 成功后让预览消费新合成值，原文档保留失败记录。借用截止后再 `BeginCloseScope/TryFinishCloseScope`，Busy 保留待关闭 Scope 供重试。把可调用会话接到桌面 Modular Editor 宿主（本计划选用可选的 `--play-scene <逻辑键>` 无窗口入口，用于实际打开、推进及退休）。原有无场景的编辑宿主激活流程继续可用。
 
@@ -196,9 +196,9 @@ function Test-SceneSuite([string]$testTarget, [string]$testSuite) {
   EXPECT_EQ(editAfterStop, committedDoorPosition);
   EXPECT_EQ(editAfterUndo, beforeMove);
   ```
-- [x] **验证红灯。** 验证(PanguSceneEditingTests,Play)。
-- [x] **实现。** 编辑器按可合成结果建立预览并报告问题。`ScenePlaySession::RefreshPreview(SceneReport&) -> Status` 以稳定放置/节点键对比上一合成结果，新增/移除经结构入口，字段、材质引用、变换更新保留仍存活节点身份。Apply/Undo 后在编辑安全点调用它，冲突时只刷新可合成部分。Play 接纳只保存请求根和必要调用上下文。真正读取时通过 Workspace 获取已提交内容，对实际输入作联合校验。无冲突后调用 `CreateContext/CreateWorld/AcquireWorld`，给任务 5 的加载入口提供配套绑定。分步失败完整清理临时 World 和借用，保持编辑历史与文档脏状态。Play 中变更只写该 World。Editor 宿主构建条件中接入 `PanguSceneEditing`、使带场景的启动路径登记既有 ECS Module，按路径解析 manifest 并选择对应根。打开、推进、停止的生产 API 可独立用于后续 UI。
-- [x] **验证绿灯。** 验证(PanguSceneEditingTests,Play)。补验停止时外部仍有 Borrow 导致 Busy→释放后重试、首次读取 V2 才出现冲突时没有已发布试玩实例、失效引用与跨文档撤销后能重新试玩。
+- [x] **验证红灯。** 验证(PanguSceneEditorCoreTests,Play)。
+- [x] **实现。** 编辑器按可合成结果建立预览并报告问题。`ScenePlaySession::RefreshPreview(SceneReport&) -> Status` 以稳定放置/节点键对比上一合成结果，新增/移除经结构入口，字段、材质引用、变换更新保留仍存活节点身份。Apply/Undo 后在编辑安全点调用它，冲突时只刷新可合成部分。Play 接纳只保存请求根和必要调用上下文。真正读取时通过 Workspace 获取已提交内容，对实际输入作联合校验。无冲突后调用 `CreateContext/CreateWorld/AcquireWorld`，给任务 5 的加载入口提供配套绑定。分步失败完整清理临时 World 和借用，保持编辑历史与文档脏状态。Play 中变更只写该 World。Editor 宿主构建条件中接入 `PanguSceneEditorCore`、使带场景的启动路径登记既有 ECS Module，按路径解析 manifest 并选择对应根。打开、推进、停止的生产 API 可独立用于后续 UI。
+- [x] **验证绿灯。** 验证(PanguSceneEditorCoreTests,Play)。补验停止时外部仍有 Borrow 导致 Busy→释放后重试、首次读取 V2 才出现冲突时没有已发布试玩实例、失效引用与跨文档撤销后能重新试玩。
 - [x] **提交。** `feat: 通过独立 World 驱动编辑预览与试玩`。
 
 ### 任务 9　真实 Game 入口、RenderScene 提取与交付
@@ -232,7 +232,7 @@ function Test-SceneSuite([string]$testTarget, [string]$testSuite) {
 ## 收尾验证与归档
 
 - [x] Windows、Ubuntu、macOS 运行新增桌面测试及受影响的 ECS/EngineHost/Renderer 回归。起始命令见上。Ubuntu 使用 `ssh -o BatchMode=yes moozen-ubuntu` 在 `/home/moozen/WindowsGit/PanguEngine`，macOS 使用 `ssh -o BatchMode=yes moozen-macos` 在 `/Users/moozen/WindowsGit/PanguEngine`，对应替换 `windows` 为 `linux` 或 `macos`。专门验证 Game 的 Modular 和 Monolithic。Editor 产品按已有桌面 Modular 边界验收。
-- [x] 在引擎测试图构建 `PanguSceneGraphTests`、`PanguSceneEditingTests`、`PanguEcsWorldTests` 后分别执行 `ctest --preset windows -R '^(PanguSceneGraphTests|PanguSceneEditingTests|PanguEcsWorldTests)[.]' --no-tests=error --output-on-failure`。宿主构建组/真实项目专项分别执行并检查非空。按 [移动最终链接说明](../../../Tests/BuildSystem/README.md#移动端最终链接专项) 在 Windows 为 Android、在 Mac 为 iOS 用两种模式验证受影响的最终链接和打包读取路径。最终链接、包内容检查与设备运行分别记录。
+- [x] 在引擎测试图构建 `PanguSceneGraphTests`、`PanguSceneEditorCoreTests`、`PanguEcsWorldTests` 后分别执行 `ctest --preset windows -R '^(PanguSceneGraphTests|PanguSceneEditorCoreTests|PanguEcsWorldTests)[.]' --no-tests=error --output-on-failure`。宿主构建组/真实项目专项分别执行并检查非空。按 [移动最终链接说明](../../../Tests/BuildSystem/README.md#移动端最终链接专项) 在 Windows 为 Android、在 Mac 为 iOS 用两种模式验证受影响的最终链接和打包读取路径。最终链接、包内容检查与设备运行分别记录。
 - [x] `clang-format --dry-run --Werror` 检查触及的 C++ 源和头，`clang-tidy -p Build/Windows/Tests/Engine` 用实际目标编译数据库检查改动 TU（BuildTools 使用宿主图自己的数据库）。文档只记录真实执行的命令、结果、关键提交与遗留问题。需要全量时三桌面使用正式 full 入口。基线未变且合并 tree 与已测 tree 完全一致时复用结果。
 **归档约定**　实施期间临时输入和日志置于 `.superpowers/sdd/2026-12-13-ecs-scene-graph/`。正式验收只依赖版本化夹具。评审及验收完成后，把必要结论同步本计划、Runtime 规范及 ADR 的实施状态，确认无运行任务依赖后清理对应临时目录。[测试维护](../../../Tests/README.md)
 

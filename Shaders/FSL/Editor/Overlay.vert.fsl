@@ -1,0 +1,24 @@
+STRUCT(OverlayInput)
+{
+    DATA(float2, Position, POSITION);
+    DATA(float2, UV, TEXCOORD0);
+    DATA(float4, Color, COLOR);
+};
+
+STRUCT(OverlayOutput)
+{
+    DATA(float4, Position, SV_Position);
+    DATA(float2, UV, TEXCOORD0);
+    DATA(float4, Color, COLOR);
+};
+
+ROOT_SIGNATURE(DefaultRootSignature)
+OverlayOutput VS_MAIN(OverlayInput In)
+{
+    INIT_MAIN;
+    OverlayOutput Out;
+    Out.Position = float4(In.Position, 0.0f, 1.0f);
+    Out.UV = In.UV;
+    Out.Color = In.Color;
+    RETURN(Out);
+}

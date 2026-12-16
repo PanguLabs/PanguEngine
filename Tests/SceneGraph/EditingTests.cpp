@@ -1,16 +1,35 @@
+#include "../ECS/EcsHostFixture.h"
 #include "SceneContentFixture.h"
 
+#include <EditorAssetIndex.h>
+#include <EngineHost.h>
+#include <HostOperation.h>
+#include <ModuleIdentity.h>
 #include <PanguPlatform.h>
+#include <Result.h>
+#include <SceneBuiltinSchema.h>
 #include <SceneContent.h>
 #include <SceneContentTypes.h>
+#include <SceneDocumentSession.h>
+#include <ScenePlaySession.h>
+#include <SceneTransform.h>
 #include <SceneWorkspace.h>
+#include <World.h>
 #include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <expected>
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
 #include <ios>
+#include <iterator>
+#include <limits>
+#include <optional>
 #include <string>
 #include <system_error>
+#include <variant>
 #include <vector>
 
 namespace pg::editor
@@ -554,5 +573,193 @@ TEST_F(Editing, ReadsRegisteredDependenciesOnDemandAndPrefersMemory)
     ASSERT_NO_FATAL_FAILURE(Write(kEnginePath, *engineBefore));
     EXPECT_EQ(ColorAt(Workspace().Preview(kSceneAsset), inherited), std::get<std::string>(kTargetValue.Data));
 }
+const ResolvedTarget kPositionLeft{.Instance = {}, .Object = {.Placements = {kLeft}, .Node = kEngine}};
+const ResolvedTarget kPositionRight{.Instance = {}, .Object = {.Placements = {kRight}, .Node = kEngine}};
+const ResolvedTarget kPositionReadOnly{.Instance = {}, .Object = {.Placements = {}, .Node = kBridge}};
+constexpr AffineTransform kPositionOriginal{
+    .Elements = {0, 2, 0, 0, -3, 0, 0, 0, 0, 0, 4, 0, 1, 2, 3, 1},
+};
+constexpr std::string_view kPositionRoot = "root.scene.json";
+constexpr std::string_view kPositionPrefab = "panel.prefab.json";
+
+// NOLINTBEGIN(bugprone-unchecked-optional-access) 测试先用致命断言检查结果。
+class EditorPosition : public testing::Test
+{
+protected:
+    void SetUp() override
+    {
+        ASSERT_TRUE(ecs::test::StartEcsHost(Host, Report));
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        std::error_code error;
+        Project = std::filesystem::absolute("EditorPosition-" + std::to_string(stamp), error);
+        ASSERT_FALSE(error);
+        ASSERT_TRUE(std::filesystem::create_directories(Project / "Assets", error)) << error.message();
+        const DocumentField local{
+            .Id = kSceneLocalTransformField,
+            .Value = {.Type = kSceneAffineType, .Data = "[0,2,0,0,-3,0,0,0,0,0,4,0,1,2,3,1]"},
+        };
+        const DocumentComponent spatial{.Id = kSceneSpatialComponent, .Fields = {local}};
+        ASSERT_NO_FATAL_FAILURE(
+            Write(kPositionRoot, {.Asset = kSceneAsset,
+                                  .Kind = DocumentKind::kScene,
+                                  .Nodes = {{.Id = kBridge, .Name = "Read only", .Parent = {}, .Components = {}}},
+                                  .Placements = {Place(kLeft, kPrefabAsset), Place(kRight, kPrefabAsset)},
+                                  .Overrides = {}}));
+        ASSERT_NO_FATAL_FAILURE(
+            Write(kPositionPrefab, {.Asset = kPrefabAsset,
+                                    .Kind = DocumentKind::kPrefab,
+                                    .Nodes = {{.Id = kEngine, .Name = "Panel", .Parent = {}, .Components = {spatial}}},
+                                    .Placements = {},
+                                    .Overrides = {}}));
+        ASSERT_TRUE(Assets.RefreshProject(Project, {}));
+        Session.emplace(Host, Assets, Project, BuiltinSceneSchema(), module::ModuleId{});
+        ASSERT_EQ(Session->OpenScene(kPositionRoot, DirtyChoice::kAsk).State, EditorOpenState::kOpened);
+    }
+
+    void TearDown() override
+    {
+        if (Session)
+        {
+            EXPECT_TRUE(Session->Close());
+        }
+        EXPECT_TRUE(Host.BeginShutdown(Report));
+        EXPECT_TRUE(Host.TryFinishShutdown(Report));
+    }
+
+    void Write(std::string_view key, const SceneDocument& document) const
+    {
+        const auto encoded = EncodeDocument(document);
+        ASSERT_TRUE(encoded);
+        std::ofstream output(Project / "Assets" / key, std::ios::binary);
+        output << *encoded;
+        output.close();
+        ASSERT_TRUE(output);
+    }
+
+    [[nodiscard]] std::string Bytes(std::string_view key) const
+    {
+        std::ifstream input(Project / "Assets" / key, std::ios::binary);
+        return {std::istreambuf_iterator<char>{input}, {}};
+    }
+
+    [[nodiscard]] pg::Result<AffineTransform> PreviewPose(const ResolvedTarget& target)
+    {
+        const auto& play = *Session->Play();
+        const auto entity = play.FindPreview(target);
+        if (!entity)
+        {
+            return std::unexpected(entity.error());
+        }
+        auto world = play.PreviewWorld().TryBorrow();
+        if (!world)
+        {
+            return std::unexpected(world.error());
+        }
+        return (*world)->Scenes().WorldTransform(*entity);
+    }
+
+    [[nodiscard]] SceneDocumentSession& Documents() { return Session.value(); }
+    [[nodiscard]] const std::filesystem::path& ProjectDirectory() const noexcept { return Project; }
+
+private:
+    engine::EngineHost Host;
+    engine::HostOperationReport Report;
+    EditorAssetIndex Assets;
+    std::optional<SceneDocumentSession> Session;
+    std::filesystem::path Project;
+};
+
+TEST_F(EditorPosition, RightPlacementOnly)
+{
+    const auto prefab = Bytes(kPositionPrefab);
+    ASSERT_FALSE(prefab.empty());
+    ASSERT_EQ(PreviewPose(kPositionLeft), kPositionOriginal);
+    ASSERT_EQ(PreviewPose(kPositionRight), kPositionOriginal);
+
+    constexpr double kNewX = -9.25;
+    ASSERT_TRUE(Documents().SetLocalPosition(kPositionRight, {kNewX, 2, 3}));
+    const auto pose = PreviewPose(kPositionRight);
+    ASSERT_TRUE(pose);
+    const auto& after = *pose;
+    EXPECT_EQ(after.Elements.at(12), kNewX);
+    for (std::size_t index = 0; index < after.Elements.size(); ++index)
+    {
+        if (index != 12)
+        {
+            EXPECT_EQ(after.Elements.at(index), kPositionOriginal.Elements.at(index)) << index;
+        }
+    }
+    EXPECT_EQ(PreviewPose(kPositionLeft), kPositionOriginal);
+    auto& workspace = *Documents().Workspace();
+    const auto root = workspace.Read(kSceneAsset);
+    ASSERT_TRUE(root);
+    ASSERT_EQ(root->Overrides.size(), 1U);
+    EXPECT_EQ(root->Overrides.front().TopPlacement, kRight);
+    EXPECT_TRUE(workspace.IsDirty(kSceneAsset));
+    EXPECT_FALSE(workspace.IsDirty(kPrefabAsset));
+    ASSERT_TRUE(Documents().Save());
+    EXPECT_EQ(Bytes(kPositionPrefab), prefab);
+}
+
+TEST_F(EditorPosition, UndoSaveReopen)
+{
+    const auto before = Bytes(kPositionRoot);
+    ASSERT_FALSE(before.empty());
+    auto& documents = Documents();
+    auto& workspace = *documents.Workspace();
+    constexpr std::array<double, 3> kChanged{8, -5, 14};
+    auto expected = kPositionOriginal;
+    expected.Elements.at(12) = 8;
+    expected.Elements.at(13) = -5;
+    expected.Elements.at(14) = 14;
+    EXPECT_FALSE(documents.SetLocalPosition(kPositionReadOnly, kChanged));
+    ASSERT_TRUE(documents.SetLocalPosition(kPositionRight, {1, 2, 3}));
+    ASSERT_FALSE(workspace.IsDirty(kSceneAsset));
+    EXPECT_FALSE(workspace.Undo());
+
+    documents.Select(kPositionRight.Object);
+    ASSERT_TRUE(documents.SetLocalPosition(kPositionRight, kChanged));
+    EXPECT_FALSE(documents.SetLocalPosition(kPositionRight, {0, std::numeric_limits<double>::infinity(), 0}));
+    ASSERT_TRUE(documents.SetLocalPosition(kPositionRight, kChanged));
+    EXPECT_EQ(PreviewPose(kPositionRight), expected);
+    ASSERT_TRUE(workspace.Undo());
+    EXPECT_EQ(PreviewPose(kPositionRight), kPositionOriginal);
+    EXPECT_EQ(documents.Selection(), kPositionRight.Object);
+    EXPECT_FALSE(workspace.IsDirty(kSceneAsset));
+    EXPECT_FALSE(workspace.Undo());
+
+    ASSERT_TRUE(documents.SetLocalPosition(kPositionRight, kChanged));
+    const auto assets = ProjectDirectory() / "Assets";
+    const auto moved = ProjectDirectory() / "MovedAssets";
+    std::error_code error;
+    std::filesystem::rename(assets, moved, error);
+    ASSERT_FALSE(error);
+    const auto rejected = documents.Save();
+    EXPECT_FALSE(rejected);
+    if (!rejected)
+    {
+        const auto* failure = std::get_if<EditError>(&rejected.error());
+        EXPECT_NE(failure, nullptr);
+        if (failure != nullptr)
+        {
+            EXPECT_EQ(failure->Reason, EditErrorReason::kSaveFailed);
+        }
+    }
+    EXPECT_TRUE(workspace.IsDirty(kSceneAsset));
+    EXPECT_EQ(PreviewPose(kPositionRight), expected);
+    EXPECT_EQ(documents.Selection(), kPositionRight.Object);
+    std::filesystem::rename(moved, assets, error);
+    ASSERT_FALSE(error);
+    EXPECT_EQ(Bytes(kPositionRoot), before);
+
+    ASSERT_TRUE(documents.Save());
+    EXPECT_FALSE(workspace.IsDirty(kSceneAsset));
+    EXPECT_NE(Bytes(kPositionRoot), before);
+    ASSERT_TRUE(documents.Close());
+    ASSERT_EQ(documents.OpenScene(kPositionRoot, DirtyChoice::kAsk).State, EditorOpenState::kOpened);
+    EXPECT_EQ(PreviewPose(kPositionRight), expected);
+    EXPECT_EQ(PreviewPose(kPositionLeft), kPositionOriginal);
+}
+// NOLINTEND(bugprone-unchecked-optional-access)
 } // namespace
 } // namespace pg::editor

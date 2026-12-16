@@ -136,6 +136,7 @@ public:
     [[nodiscard]] Status Save(scene::AssetId id);
     [[nodiscard]] Status Apply(const EditTransaction& edit);
     [[nodiscard]] Status Undo();
+    [[nodiscard]] bool CanUndo() const noexcept { return !History.empty(); }
     [[nodiscard]] bool IsDirty(scene::AssetId id) const;
     [[nodiscard]] std::expected<scene::SceneDocument, scene::ContentIssue> Read(scene::AssetId asset) override;
     [[nodiscard]] scene::Composition Preview(scene::AssetId root);

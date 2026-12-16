@@ -28,3 +28,6 @@
 [submodule "Source/ThirdParty/TheForge/Repo"]
 	path = Source/ThirdParty/TheForge/Repo
 	url = https://github.com/ConfettiFX/The-Forge.git
+[submodule "Source/ThirdParty/ImGui/Repo"]
+	path = Source/ThirdParty/ImGui/Repo
+	url = https://github.com/ocornut/imgui.git

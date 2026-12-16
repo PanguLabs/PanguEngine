@@ -7,22 +7,24 @@
 #endif
 
 #include "NativeSurface.h"
+#include "Win32KeyInput.h"
+#include "Win32WindowSupport.h"
 
 #include <windows.h> // IWYU pragma: keep
 
-#include <Error.h>
 #include <GameEntry.h>
 #include <Result.h>
-#include <errhandlingapi.h>
+#include <WorldInput.h>
+#include <basetsd.h>
 #include <libloaderapi.h>
 #include <minwindef.h>
 #include <windef.h>
-#include <winerror.h>
 #include <winuser.h>
 
-#include <cstdint>
 #include <expected>
 #include <optional>
+#include <span>
+#include <vector>
 
 namespace pg::app::detail
 {
@@ -33,19 +35,53 @@ constexpr const wchar_t* kWindowTitle = L"Pangu Application";
 constexpr int kInitialWidth = 720;
 constexpr int kInitialHeight = 480;
 
-[[nodiscard]] std::unexpected<Error> WindowError() noexcept
+struct WindowInput
 {
-    return std::unexpected(
-        Error{ErrorDomainId::Constant<0x70672e617070ULL>(), 1,
-              NativeErrorCode{.Source = NativeErrorSourceId{0x77696e3332ULL}, .Value = GetLastError()}});
-}
+    void SetEPressed(bool pressed) noexcept
+    {
+        if (EPressed != pressed)
+        {
+            Keys.push_back({.Key = Key::kE, .Pressed = pressed});
+            EPressed = pressed;
+        }
+    }
+
+    std::vector<KeyTransition> Keys;
+    bool EPressed{};
+};
 
 LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
 {
+    if (message == WM_NCCREATE)
+    {
+        // Win32 将初始化结构与自定义窗口数据通过整数消息参数传入。
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast, performance-no-int-to-ptr)
+        const auto* create = reinterpret_cast<const CREATESTRUCTW*>(lParam);
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+        SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(create->lpCreateParams));
+    }
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast, performance-no-int-to-ptr)
+    auto* input = reinterpret_cast<WindowInput*>(GetWindowLongPtrW(window, GWLP_USERDATA));
+    if (input != nullptr)
+    {
+        if (const auto key = DecodeWin32Key(message, wParam, lParam); key && key->Code == kVirtualKeyE && !key->Repeat)
+        {
+            input->SetEPressed(key->Pressed);
+        }
+        else if (message == WM_KILLFOCUS)
+        {
+            input->SetEPressed(false);
+        }
+    }
     if (message == WM_CLOSE)
     {
         // 保持 HWND 有效，直到 Renderer 确认当前 Surface 已退休。
         PostQuitMessage(0);
+        return 0;
+    }
+    if (message == WM_DPICHANGED)
+    {
+        ResizeForWin32DpiChange(window, lParam);
         return 0;
     }
     return DefWindowProcW(window, message, wParam, lParam);
@@ -74,15 +110,14 @@ public:
 
     [[nodiscard]] Status Create() noexcept
     {
-        if (SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) == FALSE &&
-            GetLastError() != ERROR_ACCESS_DENIED)
+        if (const auto dpi = EnableWin32DpiAwareness(); !dpi)
         {
-            return WindowError();
+            return dpi;
         }
         Instance = GetModuleHandleW(nullptr);
         if (Instance == nullptr)
         {
-            return WindowError();
+            return Win32WindowError();
         }
         WNDCLASSW description{};
         description.lpfnWndProc = WindowProc;
@@ -92,13 +127,13 @@ public:
         Class = RegisterClassW(&description);
         if (Class == 0)
         {
-            return WindowError();
+            return Win32WindowError();
         }
         Window = CreateWindowW(kWindowClass, kWindowTitle, WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
-                               kInitialWidth, kInitialHeight, nullptr, nullptr, Instance, nullptr);
+                               kInitialWidth, kInitialHeight, nullptr, nullptr, Instance, &Input);
         if (Window == nullptr)
         {
-            return WindowError();
+            return Win32WindowError();
         }
         ShowWindow(Window, SW_SHOWNORMAL);
         return {};
@@ -121,24 +156,24 @@ public:
         {
             return Drawable{.Surface = surface, .Size = {}};
         }
-        RECT client{};
-        if (GetClientRect(Window, &client) == FALSE)
+        const auto client = Win32ClientPixels(Window);
+        if (!client)
         {
-            return WindowError();
+            return std::unexpected(client.error());
         }
-        return Drawable{
-            .Surface = surface,
-            .Size =
-                {
-                    .Width = static_cast<std::uint32_t>(client.right - client.left),
-                    .Height = static_cast<std::uint32_t>(client.bottom - client.top),
-                },
-        };
+        return Drawable{.Surface = surface, .Size = *client};
     }
 
-    [[nodiscard]] Status WaitForEvent() noexcept override { return WaitMessage() != FALSE ? Status{} : WindowError(); }
+    [[nodiscard]] Status WaitForEvent() noexcept override
+    {
+        return WaitMessage() != FALSE ? Status{} : Win32WindowError();
+    }
+
+    [[nodiscard]] std::span<const KeyTransition> KeyTransitions() const noexcept override { return Input.Keys; }
+    void ClearKeyTransitions() noexcept override { Input.Keys.clear(); }
 
 private:
+    WindowInput Input;
     HINSTANCE Instance{};
     HWND Window{};
     ATOM Class{};

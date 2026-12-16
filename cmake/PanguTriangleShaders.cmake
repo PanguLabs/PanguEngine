@@ -21,7 +21,7 @@ function(pangu_add_triangle_shaders)
     cmake_parse_arguments(
         PARSE_ARGV 0
         arg
-        "MESH_TRANSFORM_SHADERS;RETAINED_SCENE_SHADERS"
+        "MESH_TRANSFORM_SHADERS;RETAINED_SCENE_SHADERS;OVERLAY_SHADERS"
         "TARGET;BUILD_ROOT;DEPLOY_DIRECTORY;PROJECT_SOURCE"
         ""
     )
@@ -117,6 +117,16 @@ function(pangu_add_triangle_shaders)
         list(APPEND extraInputs ${tvbInputs} "${tvbSource}/shaders.list"
             "${tvbExample}/VisibilityBufferShade.vert.fsl" "${tvbExample}/TriangleBinning.h.fsl"
             "${forgeCommon}/Renderer/VisibilityBuffer2/Shaders/FSL/VisibilityBufferStructs.h.fsl")
+    endif()
+    if(arg_OVERLAY_SHADERS)
+        if(NOT WIN32 OR arg_PROJECT_SOURCE OR arg_MESH_TRANSFORM_SHADERS OR arg_RETAINED_SCENE_SHADERS)
+            message(FATAL_ERROR "OVERLAY_SHADERS requires a standalone Windows shader target")
+        endif()
+        set(editorSource "${shaderSource}/Editor")
+        set(shaderList "${editorSource}/shaders.list")
+        set(shaderNames Overlay.vert Overlay.frag default.rootsig)
+        list(APPEND extraInputs "${editorSource}/Overlay.vert.fsl" "${editorSource}/Overlay.frag.fsl"
+            "${editorSource}/Overlay.srt.h")
     endif()
     if(APPLE)
         find_program(xcrun NAMES xcrun NO_CMAKE_FIND_ROOT_PATH NO_CACHE)
@@ -478,6 +488,14 @@ function(pangu_stage_project_shaders projectTarget root)
     set(agilityFiles "")
     if(TARGET "${projectTarget}_Shaders")
         get_property(files TARGET "${projectTarget}_Shaders" PROPERTY PANGU_SHADER_BINARIES)
+    endif()
+    if(TARGET "${projectTarget}_OverlayShaders")
+        get_property(overlayFiles TARGET "${projectTarget}_OverlayShaders" PROPERTY PANGU_SHADER_BINARIES)
+        # 场景和 UI 共用默认根签名。现有项目着色器提供该文件时只发布其副本。
+        if(files MATCHES "/default[.]rootsig(;|$)")
+            list(FILTER overlayFiles EXCLUDE REGEX "/default[.]rootsig$")
+        endif()
+        list(APPEND files ${overlayFiles})
     endif()
     configure_file("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/StageRuntimeFiles.cmake.in" "${script}" @ONLY)
     if(PANGU_PROJECT_CONSUMER)

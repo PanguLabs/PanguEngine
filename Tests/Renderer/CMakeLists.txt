@@ -97,6 +97,11 @@ pangu_register_gtest(
         regression
 )
 
+if(WIN32 AND PANGU_BUILD_TRIANGLE_SHADER_CHECK)
+    include("${PROJECT_SOURCE_DIR}/cmake/PanguTriangleShaders.cmake")
+    pangu_add_triangle_shaders(TARGET PanguOverlayShaderCheck BUILD_ROOT "${CMAKE_BINARY_DIR}" OVERLAY_SHADERS)
+endif()
+
 if(WIN32)
     pangu_register_gtest(
         TARGET PanguRendererHostTests

@@ -1,0 +1,51 @@
+#pragma once
+
+#include <RenderScene.h>
+#include <Result.h>
+#include <ScopeAccess.h>
+#include <ScopeIdentity.h>
+#include <WorldRenderScene.h>
+#include <optional>
+#include <string>
+
+namespace pg::engine
+{
+class EngineHost;
+}
+
+namespace pg::renderer
+{
+struct RendererOpenDesc;
+}
+
+namespace pg::editor
+{
+// 每个预览或试玩 World 持有一份绑定。解除绑定后才能退休 World。
+class EditorScenePreview final
+{
+public:
+    [[nodiscard]] pg::Status Bind(const engine::EngineHost& host, renderer::RendererSession& renderer,
+                                  module::ScopeHandle scope);
+    [[nodiscard]] pg::Status Sync(renderer::RendererSession& renderer, const module::ScopeAccess<ecs::World>& world);
+    [[nodiscard]] pg::Status Detach(renderer::RendererSession& renderer);
+    // Close 退休 GPU 场景后，归还仍绑定到该代次的 World。
+    [[nodiscard]] static pg::Status CloseRenderer(renderer::RendererSession& renderer, EditorScenePreview& preview,
+                                                  EditorScenePreview& game);
+    [[nodiscard]] static pg::Status RestartRenderer(renderer::RendererSession& renderer,
+                                                    const renderer::RendererOpenDesc& desc, EditorScenePreview& preview,
+                                                    EditorScenePreview& game);
+    [[nodiscard]] std::optional<renderer::SceneId> Drawable() const noexcept { return Ready ? Scene : std::nullopt; }
+    [[nodiscard]] std::string Diagnostic() const;
+
+private:
+    [[nodiscard]] pg::Status DetachBridge(renderer::RendererSession& renderer);
+    void ClearScene();
+
+    module::ScopeAccess<app::WorldRenderScene> Bridge;
+    std::optional<renderer::SceneId> Scene;
+    std::optional<app::SceneResourceFailure> ResourceFailure;
+    std::optional<Error> Failure;
+    bool Bound{};
+    bool Ready{};
+};
+} // namespace pg::editor

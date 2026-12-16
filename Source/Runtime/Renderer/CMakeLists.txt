@@ -40,6 +40,7 @@ target_link_libraries(
         ThirdParty::TheForge
 )
 if(WIN32)
+    target_sources(PanguRenderer PRIVATE Private/Backends/ForgeOverlay.cpp)
     target_compile_definitions(
         PanguRenderer
         PRIVATE

@@ -14,10 +14,22 @@
 
 namespace pg::app::detail
 {
-Result<renderer::InstanceDesc> SceneResourceBinding::Resolve(renderer::RendererSession& session,
-                                                             renderer::SceneId scene,
-                                                             const scene::SceneRenderable& renderable,
-                                                             const scene::AffineTransform& transform) noexcept
+namespace
+{
+void RecordFailure(std::optional<SceneResourceFailure>* failure, SceneResourceKind kind, const std::string& key,
+                   Error cause)
+{
+    if (failure != nullptr && !*failure)
+    {
+        failure->emplace(SceneResourceFailure{.Kind = kind, .Key = key, .Cause = cause});
+    }
+}
+} // namespace
+
+Result<renderer::InstanceDesc>
+SceneResourceBinding::Resolve(renderer::RendererSession& session, renderer::SceneId scene,
+                              const scene::SceneRenderable& renderable, const scene::AffineTransform& transform,
+                              std::optional<SceneResourceFailure>* resourceFailure) noexcept
 {
     renderer::MeshTransform world;
     if (!transform.IsValid() || std::ranges::any_of(transform.Elements, [](double value)
@@ -35,6 +47,7 @@ Result<renderer::InstanceDesc> SceneResourceBinding::Resolve(renderer::RendererS
         const auto loaded = session.LoadMesh(scene, renderable.Mesh.Value);
         if (!loaded)
         {
+            RecordFailure(resourceFailure, SceneResourceKind::kMesh, renderable.Mesh.Value, loaded.error());
             return std::unexpected(loaded.error());
         }
         mesh = Meshes.try_emplace(renderable.Mesh.Value, *loaded).first;
@@ -45,6 +58,7 @@ Result<renderer::InstanceDesc> SceneResourceBinding::Resolve(renderer::RendererS
         const auto texture = session.LoadTexture(scene, renderable.Material.Value);
         if (!texture)
         {
+            RecordFailure(resourceFailure, SceneResourceKind::kTexture, renderable.Material.Value, texture.error());
             return std::unexpected(texture.error());
         }
         material =
@@ -57,6 +71,7 @@ Result<renderer::InstanceDesc> SceneResourceBinding::Resolve(renderer::RendererS
         const auto created = session.CreateMaterial(scene, record.Texture);
         if (!created)
         {
+            RecordFailure(resourceFailure, SceneResourceKind::kTexture, renderable.Material.Value, created.error());
             return std::unexpected(created.error());
         }
         record.Material = *created;

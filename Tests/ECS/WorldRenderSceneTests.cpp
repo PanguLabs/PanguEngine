@@ -452,6 +452,10 @@ TEST_F(WorldRenderScene, DocumentFrameSkipsFailedSyncAndUsesLatestWorldNextFrame
     actor.set(scene::SceneRenderable{.Mesh = {"Meshes/panel.gltf"}, .Material = {"Textures/panel.png"}});
     ASSERT_TRUE(graphics.Frame(entry, drawable));
     ASSERT_EQ(observer->Last().Frame, FrameResult::kPresentRequested);
+    constexpr std::array<float, 16> kIdentity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    const auto& view = RendererSessionTestAccess::ObserveFakeBackend(*Session).LastSceneView;
+    ASSERT_TRUE(view);
+    EXPECT_EQ(view.value().WorldToClip.Elements, kIdentity);
     ASSERT_EQ(Instances().size(), 1U);
     const auto first = Instances().front();
 
@@ -482,6 +486,32 @@ TEST_F(WorldRenderScene, DocumentFrameSkipsFailedSyncAndUsesLatestWorldNextFrame
     EXPECT_EQ(Instances().front().Key, first.Key);
     EXPECT_NE(Instances().front().Value.Mesh, first.Value.Mesh);
     EXPECT_FLOAT_EQ(Instances().front().Value.World.Elements.at(12), 0.6F);
+}
+
+TEST_F(WorldRenderScene, ReportsMissingCompiledTextureAndKeepsSceneUnready)
+{
+    const auto world = World.TryBorrow();
+    const auto bridge = Bridge.TryBorrow();
+    ASSERT_TRUE(world);
+    ASSERT_TRUE(bridge);
+    const auto& native = (*world)->Native();
+    native.component<scene::SceneRenderable>();
+    native.component<scene::SceneSpatial>();
+    const auto actor = native.entity();
+    actor.set(scene::SceneRenderable{.Mesh = {"Meshes/panel.gltf"}, .Material = {"Textures/door.png"}});
+    std::optional<SceneResourceFailure> failure;
+    const auto invalid = (*bridge)->SyncWithDiagnostics(**world, *Session, failure);
+    ASSERT_FALSE(invalid);
+    ASSERT_TRUE(failure);
+    EXPECT_EQ(failure->Kind, SceneResourceKind::kTexture);
+    EXPECT_EQ(failure->Key, "Textures/door.png");
+    EXPECT_EQ(failure->Cause, invalid.error());
+    EXPECT_FALSE(RendererSessionTestAccess::Scenes(*Session).Find(Scene)->SyncComplete);
+
+    actor.set(scene::SceneRenderable{.Mesh = {"Meshes/panel.gltf"}, .Material = {"Textures/panel.png"}});
+    ASSERT_TRUE((*bridge)->SyncWithDiagnostics(**world, *Session, failure));
+    EXPECT_FALSE(failure);
+    EXPECT_TRUE(RendererSessionTestAccess::Scenes(*Session).Find(Scene)->SyncComplete);
 }
 
 TEST_F(WorldRenderScene, DocumentFrameSupportsExplicitReopenAfterSceneRecoveryPause)

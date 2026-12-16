@@ -3,11 +3,14 @@
 #include <ModuleDeclaration.h>
 #include <ModuleIdentity.h>
 #include <PanguApplication.h> // IWYU pragma: export
+#include <ScopeAccess.h>
 #include <ScopeIdentity.h>
 
 #include <concepts>
 #include <cstddef>
 #include <memory>
+#include <optional>
+#include <span>
 #include <string_view>
 #include <utility>
 
@@ -18,6 +21,8 @@ struct SceneRecipe;
 
 namespace pg::app
 {
+struct KeyTransition;
+
 inline constexpr module::DeclarationId kGameEntryDeclaration{
     .Bytes =
         {
@@ -72,6 +77,8 @@ public:
     [[nodiscard]] Status StartWorld(engine::EngineHost& host, module::ModuleId owner,
                                     const scene::SceneRecipe* recipe) noexcept;
     [[nodiscard]] Status FinishWorld() noexcept;
+    // 只推进已加载文档的 World。手工绑定的 World 仍由项目负责。
+    [[nodiscard]] Result<bool> AdvanceSimulation(double deltaSeconds, std::span<const KeyTransition> keys) noexcept;
     [[nodiscard]] Result<LoopControl> Frame(GraphicsContext& graphics) noexcept;
     void Stop() noexcept;
     [[nodiscard]] const renderer::IndexedQuad* GetQuad() const noexcept;
@@ -148,6 +155,7 @@ private:
     std::unique_ptr<Callable> Implementation;
     engine::EngineHost* WorldHost{};
     module::ScopeHandle Context;
+    std::optional<module::ScopeAccess<ecs::World>> SimulationWorld;
 };
 
 using GameLoop = Status(const engine::EngineHost&, GameEntry&, renderer::RendererOpenDesc) noexcept;

@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 4.0)
 
 include("${engineSource}/cmake/Testing/TestWorkDirectory.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/SceneProjectFixture.cmake")
 _pangu_begin_test_run("${testRoot}")
 set(origin "${engineSource}/Projects/OriginGame")
 set(fixtures "${CMAKE_CURRENT_LIST_DIR}/Fixtures")
@@ -31,17 +32,8 @@ sceneSchema = './Scenes\project.schema.json'
 ]=])
 file(WRITE "${source}/Project.toml" "${manifest}\nmeshes = [\"Meshes/wall.gltf\"]\n"
     "baseColorTextures = [\"Textures/brick.png\", \"Textures/tile.png\"]\n")
-execute_process(COMMAND git -C "${engineSource}" rev-parse HEAD OUTPUT_FILE "${source}/Engine.commit"
-    COMMAND_ERROR_IS_FATAL ANY)
-set(platformArgs)
-if(CMAKE_TOOLCHAIN_FILE)
-    list(APPEND platformArgs "-DCMAKE_TOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE}")
-endif()
-execute_process(COMMAND "${CMAKE_COMMAND}" -S "${source}" -B "${graph}" -G Ninja
-    "-DPANGU_ENGINE_SOURCE_DIR=${engineSource}" "-DPANGU_ENGINE_BUILD_ROOT=${testRoot}/Producer"
-    "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}" "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
-    -DCMAKE_BUILD_TYPE=Release ${platformArgs} -DPANGU_LINK_MODE=Monolithic
-    "-DPANGU_ENGINE_ALLOW_LOCAL_OVERRIDE=${PANGU_ENGINE_ALLOW_LOCAL_OVERRIDE}" COMMAND_ERROR_IS_FATAL ANY)
+pangu_test_pin_scene_project("${source}")
+pangu_test_configure_scene_project("${source}" "${graph}" "${testRoot}/Producer" Game Monolithic)
 execute_process(COMMAND "${CMAKE_COMMAND}" --build "${graph}" --parallel "${PANGU_TEST_BUILD_JOBS}"
     --target OriginGameDeployGame COMMAND_ERROR_IS_FATAL ANY)
 if(CMAKE_HOST_WIN32)

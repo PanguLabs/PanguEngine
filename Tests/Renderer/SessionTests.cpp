@@ -2,7 +2,17 @@
 #include "FrameBackend.h"
 #include "NativeSurface.h"
 
+#include <PanguPlatform.h>
+
+#if PG_PLATFORM_WINDOWS
+#include "Backends/DxgiOverlayPresent.h"
+#include <Common_3/Graphics/ThirdParty/OpenSource/Direct3d12Agility/include/d3d12sdklayers.h>
+#include <winerror.h>
+#include <winnt.h>
+#endif
+
 #include <Error.h>
+#include <OverlayDraw.h>
 #include <RenderScene.h>
 #include <RendererSession.h>
 #include <RendererTypes.h>
@@ -11,9 +21,14 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
 #include <optional>
+#include <span>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace pg::renderer::detail
 {
@@ -110,6 +125,254 @@ TEST(Session, InvalidSceneRejectsBeforeAcquireAndEmptyScenePresents)
     EXPECT_EQ(session.PresentScene(*scene, view, kColor), FrameResult::kPresentRequested);
     EXPECT_EQ(Calls(rig.Backend(), BackendCall::kPresent), 1);
 }
+
+constexpr RenderView kOverlayView{.WorldToClip = {.Elements = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}}};
+constexpr std::array<OverlayVertex, 4> kOverlayVertices{};
+constexpr std::array<std::uint32_t, 4> kOverlayIndices{1000, 0, 1, 2};
+constexpr std::array<std::byte, 16> kAtlasPixels{};
+
+[[nodiscard]] OverlayAtlasUpdate CreateOverlayAtlas(OverlayTextureId id)
+{
+    return {
+        .Kind = OverlayAtlasUpdateKind::kCreate,
+        .Texture = id,
+        .Region = {.X = 0, .Y = 0, .Width = 2, .Height = 2},
+        .RowPitch = 8,
+        .Pixels = kAtlasPixels,
+    };
+}
+
+[[nodiscard]] OverlayRange MakeOverlayRange(OverlayTextureId id)
+{
+    return {
+        .FirstIndex = 1,
+        .IndexCount = 3,
+        .BaseVertex = 1,
+        .Clip = {.X = 630, .Y = 470, .Width = 20, .Height = 20},
+        .Texture = id,
+    };
+}
+
+TEST(OverlayFrame, DrawOrder)
+{
+    SessionRig rig;
+    auto& session = rig.Session();
+    ASSERT_TRUE(session.Open({.AssetFiles = {{"mesh", "Meshes/mesh.bin"}, {"texture", "Textures/texture.tex"}}}));
+    ASSERT_TRUE(session.Attach(kIdA, kWindow, kSize));
+    rig.Backend().Controls().MeshLayout = {.IndexCount = 3, .VertexCount = 3, .Ranges = {{.IndexCount = 3}}};
+    const auto scene = session.CreateScene();
+    ASSERT_TRUE(scene);
+    const auto mesh = session.LoadMesh(*scene, "mesh");
+    const auto texture = session.LoadTexture(*scene, "texture");
+    ASSERT_TRUE(mesh);
+    ASSERT_TRUE(texture);
+    const auto material = session.CreateMaterial(*scene, *texture);
+    ASSERT_TRUE(material);
+    ASSERT_TRUE(session.AddInstance(*scene, {.Mesh = *mesh, .Material = *material, .World = kOverlayView.WorldToClip}));
+
+    const OverlayTextureId atlas{.DeviceGeneration = session.OverlayDeviceGeneration(), .Value = 1};
+    const std::array updates{CreateOverlayAtlas(atlas)};
+    const auto range = MakeOverlayRange(atlas);
+    auto emptyClip = range;
+    emptyClip.Clip.Width = 0;
+    const std::array ranges{range, emptyClip};
+    const OverlayDraw overlay{
+        .Vertices = kOverlayVertices, .Indices = kOverlayIndices, .Ranges = ranges, .AtlasUpdates = updates};
+    const auto& backend = rig.Backend();
+    ASSERT_EQ(session.PresentOverlay(*scene, kOverlayView, kColor, overlay), FrameResult::kPresentRequested);
+    const auto presentCount = Calls(backend, BackendCall::kPresent);
+    EXPECT_EQ(presentCount, 1U);
+    EXPECT_EQ(Calls(backend, BackendCall::kAcquire), 1);
+    EXPECT_EQ(Calls(backend, BackendCall::kSubmit), 1);
+    const auto& events = backend.Observations().Events;
+    const auto sceneDraw = std::ranges::find(events, BackendCall::kDrawScene, &BackendEvent::Call);
+    const auto uiDraw = std::ranges::find(events, BackendCall::kDrawOverlay, &BackendEvent::Call);
+    const auto present = std::ranges::find(events, BackendCall::kPresent, &BackendEvent::Call);
+    EXPECT_LT(sceneDraw, uiDraw);
+    EXPECT_LT(uiDraw, present);
+    const auto& recorded = backend.Observations().LastOverlayRanges;
+    ASSERT_EQ(recorded.size(), 1U);
+    EXPECT_EQ(recorded.front().FirstIndex, 1U);
+    EXPECT_EQ(recorded.front().BaseVertex, 1U);
+    EXPECT_EQ(recorded.front().Clip.Width, 10U);
+    EXPECT_EQ(recorded.front().Clip.Height, 10U);
+
+    ASSERT_TRUE(session.SetSceneSyncComplete(*scene, false));
+    auto draw = overlay;
+    draw.AtlasUpdates = {};
+    auto invalidRange = range;
+    invalidRange.FirstIndex = 0;
+    draw.Ranges = std::span{&invalidRange, 1};
+    ExpectError(session.PresentOverlay(*scene, kOverlayView, kColor, draw), RendererStage::kSubmit,
+                RendererError::kInvalidVertex);
+    EXPECT_EQ(Calls(backend, BackendCall::kAcquire), 1);
+    draw.Ranges = ranges;
+    ASSERT_EQ(session.PresentOverlay(*scene, kOverlayView, kColor, draw), FrameResult::kPresentRequested);
+    ASSERT_EQ(session.PresentOverlay(std::nullopt, {}, kColor, draw), FrameResult::kPresentRequested);
+    EXPECT_EQ(Calls(backend, BackendCall::kDrawScene), 1);
+    EXPECT_EQ(Calls(backend, BackendCall::kDrawOverlay), 3);
+    EXPECT_EQ(Calls(backend, BackendCall::kAcquire), 3);
+    EXPECT_EQ(Calls(backend, BackendCall::kSubmit), 3);
+    EXPECT_EQ(Calls(backend, BackendCall::kPresent), 3);
+    EXPECT_EQ(Calls(backend, BackendCall::kWaitCommandFence), 3);
+    const auto lastWait = std::ranges::find_last(events, BackendCall::kWaitCommandFence, &BackendEvent::Call);
+    ASSERT_FALSE(lastWait.empty());
+    EXPECT_EQ(lastWait.begin()->SubmittedFrame, 2U);
+}
+
+TEST(OverlayFrame, AtlasUpdateAndReopen)
+{
+    SessionRig rig;
+    auto& session = rig.Session();
+    auto& backend = rig.Backend();
+    ASSERT_TRUE(session.Open());
+    ASSERT_TRUE(session.Attach(kIdA, kWindow, kSize));
+    const OverlayTextureId atlas{.DeviceGeneration = session.OverlayDeviceGeneration(), .Value = 1};
+    const OverlayTextureId other{.DeviceGeneration = session.OverlayDeviceGeneration(), .Value = 2};
+    const std::array creation{CreateOverlayAtlas(atlas), CreateOverlayAtlas(other)};
+    const std::array ranges{MakeOverlayRange(atlas), MakeOverlayRange(other)};
+    OverlayDraw draw{
+        .Vertices = kOverlayVertices, .Indices = kOverlayIndices, .Ranges = ranges, .AtlasUpdates = creation};
+    backend.Controls().NextAcquire = AcquireResult::kSkipped;
+    EXPECT_EQ(session.PresentOverlay(std::nullopt, {}, kColor, draw), FrameResult::kSkipped);
+    EXPECT_EQ(Calls(backend, BackendCall::kSubmit), 0);
+    EXPECT_EQ(Calls(backend, BackendCall::kPresent), 0);
+    backend.Controls().NextAcquire = AcquireResult::kReady;
+    const auto revokeDuringSubmit = [&](SurfaceId id)
+    {
+        BackendGate submitting;
+        backend.Controls().SubmitGate = &submitting;
+        std::jthread revoke(
+            [&]
+            {
+                if (submitting.Entered.try_acquire_for(BackendGate::kDeadline))
+                {
+                    session.RequestDetach(id);
+                }
+                submitting.Resume.release();
+            });
+        const auto result = session.PresentOverlay(std::nullopt, {}, kColor, draw);
+        revoke.join();
+        backend.Controls().SubmitGate = nullptr;
+        EXPECT_EQ(result, FrameResult::kReattach);
+    };
+    revokeDuringSubmit(kIdA);
+    EXPECT_EQ(Calls(backend, BackendCall::kPresent), 0);
+    ASSERT_TRUE(session.Attach(kIdB, kWindow, kSize));
+    ASSERT_EQ(session.PresentOverlay(std::nullopt, {}, kColor, draw), FrameResult::kPresentRequested);
+
+    std::array changes{
+        OverlayAtlasUpdate{
+            .Kind = OverlayAtlasUpdateKind::kUpdate,
+            .Texture = atlas,
+            .Region = {.X = 1, .Y = 0, .Width = 1, .Height = 2},
+            .RowPitch = 12,
+            .Pixels = kAtlasPixels,
+        },
+        OverlayAtlasUpdate{.Kind = OverlayAtlasUpdateKind::kDestroy, .Texture = other, .Region = {}, .Pixels = {}},
+    };
+    draw.Ranges = std::span(ranges).first(1);
+    draw.AtlasUpdates = changes;
+    changes.front().RowPitch = 13;
+    const auto acquireCount = Calls(backend, BackendCall::kAcquire);
+    ExpectError(session.PresentOverlay(std::nullopt, {}, kColor, draw), RendererStage::kSubmit,
+                RendererError::kInvalidAsset);
+    EXPECT_EQ(Calls(backend, BackendCall::kAcquire), acquireCount);
+    changes.front().RowPitch = 12;
+    revokeDuringSubmit(kIdB);
+    ASSERT_TRUE(session.Attach(kIdA, kWindow, kSize));
+    ASSERT_EQ(session.PresentOverlay(std::nullopt, {}, kColor, draw), FrameResult::kPresentRequested);
+    draw.Ranges = ranges;
+    draw.AtlasUpdates = {};
+    ExpectError(session.PresentOverlay(std::nullopt, {}, kColor, draw), RendererStage::kSubmit,
+                RendererError::kInvalidReference);
+
+    ASSERT_TRUE(session.Reopen({}));
+    ASSERT_TRUE(session.Attach(kIdA, kWindow, kSize));
+    EXPECT_NE(session.OverlayDeviceGeneration(), atlas.DeviceGeneration);
+    draw.Ranges = std::span(ranges).first(1);
+    ExpectError(session.PresentOverlay(std::nullopt, {}, kColor, draw), RendererStage::kSubmit,
+                RendererError::kInvalidReference);
+    const OverlayTextureId replacement{.DeviceGeneration = session.OverlayDeviceGeneration(), .Value = 1};
+    const std::array recreate{CreateOverlayAtlas(replacement)};
+    const std::array replacementRange{MakeOverlayRange(replacement)};
+    draw.AtlasUpdates = recreate;
+    draw.Ranges = replacementRange;
+    ASSERT_EQ(session.PresentOverlay(std::nullopt, {}, kColor, draw), FrameResult::kPresentRequested);
+
+    draw.AtlasUpdates = {};
+    backend.Controls().NextPresentError = MakeRendererError(RendererStage::kSubmit, RendererError::kNativeFailure);
+    ExpectError(session.PresentOverlay(std::nullopt, {}, kColor, draw), RendererStage::kSubmit,
+                RendererError::kNativeFailure);
+    EXPECT_EQ(session.OverlayDeviceGeneration(), 0U);
+}
+
+#if PG_PLATFORM_WINDOWS
+TEST(OverlayFrame, NativePresentFailureLeavesAtlasUnpublished)
+{
+    unsigned publications{};
+    const auto publish = [&] noexcept { ++publications; };
+    const auto invalid = CompleteDxgiOverlayPresent(DXGI_ERROR_INVALID_CALL, Status{}, publish);
+    ExpectError(invalid, RendererStage::kSubmit, RendererError::kNativeFailure,
+                NativeErrorCode{.Source = NativeErrorSourceId{0x68726573756c74ULL}, .Value = DXGI_ERROR_INVALID_CALL});
+    EXPECT_EQ(publications, 0U);
+
+    const auto removed = MakeRendererError(
+        RendererStage::kSubmit, RendererError::kDeviceLost,
+        NativeErrorCode{.Source = NativeErrorSourceId{0x68726573756c74ULL}, .Value = DXGI_ERROR_DEVICE_HUNG});
+    const auto lost = CompleteDxgiOverlayPresent(DXGI_ERROR_DEVICE_REMOVED, Status{std::unexpected(removed)}, publish);
+    ASSERT_FALSE(lost);
+    EXPECT_EQ(lost.error(), removed);
+    EXPECT_EQ(publications, 0U);
+
+    EXPECT_TRUE(CompleteDxgiOverlayPresent(DXGI_STATUS_OCCLUDED, Status{}, publish));
+    EXPECT_EQ(publications, 1U);
+}
+
+TEST(OverlayFrame, NativePresentDebugFilterBalancesSuccessfulPush)
+{
+    enum class Call : std::uint8_t
+    {
+        kPush,
+        kPresent,
+        kPop,
+    };
+
+    struct FilterQueue
+    {
+        std::vector<Call> Calls;
+        HRESULT PushResult = S_OK;
+
+        HRESULT PushStorageFilter(const D3D12_INFO_QUEUE_FILTER* filter) noexcept
+        {
+            Calls.push_back(Call::kPush);
+            EXPECT_EQ(filter->DenyList.NumIDs, 1U);
+            EXPECT_EQ(*filter->DenyList.pIDList, D3D12_MESSAGE_ID_RESOURCE_BARRIER_MISMATCHING_COMMAND_LIST_TYPE);
+            return PushResult;
+        }
+
+        void PopStorageFilter() noexcept { Calls.push_back(Call::kPop); }
+    };
+
+    FilterQueue queue;
+    const auto present = [&] noexcept
+    {
+        queue.Calls.push_back(Call::kPresent);
+        return DXGI_ERROR_INVALID_CALL;
+    };
+    EXPECT_EQ(InvokeDxgiOverlayPresent(&queue, present), DXGI_ERROR_INVALID_CALL);
+    EXPECT_EQ(queue.Calls, (std::vector{Call::kPush, Call::kPresent, Call::kPop}));
+
+    queue.Calls.clear();
+    queue.PushResult = E_FAIL;
+    EXPECT_EQ(InvokeDxgiOverlayPresent(&queue, present), DXGI_ERROR_INVALID_CALL);
+    EXPECT_EQ(queue.Calls, (std::vector{Call::kPush, Call::kPresent}));
+
+    queue.Calls.clear();
+    EXPECT_EQ(InvokeDxgiOverlayPresent(static_cast<FilterQueue*>(nullptr), present), DXGI_ERROR_INVALID_CALL);
+    EXPECT_EQ(queue.Calls, (std::vector{Call::kPresent}));
+}
+#endif
 
 TEST(SceneRecovery, DeviceRecoveryPreservesWorldSyncGate)
 {

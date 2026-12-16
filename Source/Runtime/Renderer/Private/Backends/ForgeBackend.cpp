@@ -33,6 +33,8 @@
 #include <vector>
 
 #if PG_PLATFORM_WINDOWS
+#include "DxgiOverlayPresent.h"
+#include "ForgeOverlay.h"
 #include <iterator>
 #endif
 
@@ -52,6 +54,11 @@
 
 #include <Common_3/Graphics/GraphicsConfig.h>
 #include <Common_3/Graphics/Interfaces/IGraphics.h>
+
+#ifdef DIRECT3D12
+#include <Common_3/Graphics/Direct3D12/Direct3D12Hooks.h>
+#include <Common_3/Graphics/ThirdParty/OpenSource/Direct3d12Agility/include/d3d12sdklayers.h>
+#endif
 
 #include <Common_3/OS/Interfaces/IOperatingSystem.h>
 #include <Common_3/Resources/ResourceLoader/Interfaces/IResourceLoader.h>
@@ -362,6 +369,10 @@ private:
     bool SceneShadersReady{};
     bool SceneDirectoryAvailable{};
     ForgeSceneResources SceneResources;
+#ifdef DIRECT3D12
+    ForgeOverlay Overlay;
+    bool OverlaySubmitted{};
+#endif
     std::string AssetRoot;
     RuntimeState Runtime = RuntimeState::kClosed;
 #if defined(DIRECT3D12) || defined(METAL) || (defined(VULKAN) && !PG_PLATFORM_ANDROID)
@@ -659,7 +670,6 @@ Status ForgeBackend::CheckDevice(RendererStage stage) noexcept
     {
         return {};
     }
-    constexpr NativeErrorSourceId kHResultSource{0x68726573756c74ULL};
     const auto removed = Device->mDx.pDevice->GetDeviceRemovedReason();
     if (FAILED(removed))
     {
@@ -1002,6 +1012,47 @@ Status ForgeBackend::OpenTransformBuffer() noexcept
 
 Status ForgeBackend::PrepareGeometry(FrameDraw draw) noexcept
 {
+    if (draw.Overlay != nullptr)
+    {
+#ifdef DIRECT3D12
+        // 交换链的所有图像格式及尺寸相同，资源准备可在取图之前完成。
+        const auto* target = *Chain->ppRenderTargets;
+        if (target == nullptr)
+        {
+            return Failure(RendererStage::kSubmit);
+        }
+        OpenLoader();
+        if (!draw.Overlay->Ranges.empty() && !Overlay.HasPipeline())
+        {
+            if (!ShaderBinaryAvailable("Overlay.vert", 0, ShaderDirectoryAvailable) ||
+                !ShaderBinaryAvailable("Overlay.frag", 0, ShaderDirectoryAvailable) ||
+                !ShaderBinaryAvailable(kGraphicsRootFile, 0, ShaderDirectoryAvailable))
+            {
+                return Failure(RendererStage::kSubmit, RendererError::kShaderUnavailable);
+            }
+            if (Device->mDx.pGraphicsRootSignature == nullptr)
+            {
+                const RootSignatureDesc root{.pGraphicsFileName = kGraphicsRootFile, .pComputeFileName = nullptr};
+                initRootSignature(Device, &root);
+                RootSignatureReady = Device->mDx.pGraphicsRootSignature != nullptr;
+                if (!RootSignatureReady)
+                {
+                    return Failure(RendererStage::kSubmit, RendererError::kShaderUnavailable);
+                }
+            }
+            if (const auto opened = Overlay.OpenPipeline(*Device, *target); !opened)
+            {
+                return opened;
+            }
+        }
+        if (const auto prepared = Overlay.Prepare(*Device, *target, *draw.Overlay); !prepared)
+        {
+            return prepared;
+        }
+#else
+        return Failure(RendererStage::kSubmit, RendererError::kPresentationUnavailable);
+#endif
+    }
     if (draw.Scene != nullptr)
     {
         if (draw.Scene->Records.empty())
@@ -1063,6 +1114,10 @@ Status ForgeBackend::PrepareGeometry(FrameDraw draw) noexcept
             SceneShadersReady = true;
         }
         return ScenePipeline.Prepare(*Device, **Chain->ppRenderTargets, *draw.Scene, SceneResources);
+    }
+    if (!draw.Indexed && draw.Triangle == nullptr)
+    {
+        return {};
     }
     if (!draw.Indexed && TriangleBuffer == nullptr)
     {
@@ -1212,6 +1267,12 @@ Status ForgeBackend::Submit(LinearColor color, FrameDraw draw) noexcept
     }
     resetCmdPool(Device, CommandPool);
     beginCmd(Command);
+#ifdef DIRECT3D12
+    if (draw.Overlay != nullptr)
+    {
+        Overlay.RecordUploads(*Command);
+    }
+#endif
     // 时间戳包住两道交换链屏障及绘制，查询读回命令与 Present 位于区间之后。
     ScenePipeline.BeginFrame(Command, *target, draw.Scene, color);
     RenderTargetBarrier barrier{};
@@ -1241,6 +1302,12 @@ Status ForgeBackend::Submit(LinearColor color, FrameDraw draw) noexcept
         }
         cmdBindRenderTargets(Command, nullptr);
     }
+#ifdef DIRECT3D12
+    if (draw.Overlay != nullptr)
+    {
+        Overlay.RecordDraw(*Command, *target, *draw.Overlay);
+    }
+#endif
 
     std::swap(barrier.mCurrentState, barrier.mNewState);
     cmdResourceBarrier(Command, 0, nullptr, 0, nullptr, 1, &barrier);
@@ -1259,6 +1326,9 @@ Status ForgeBackend::Submit(LinearColor color, FrameDraw draw) noexcept
         .mSubmitDone = false,
     };
     queueSubmit(GraphicsQueue, &submit);
+#ifdef DIRECT3D12
+    OverlaySubmitted = draw.Overlay != nullptr;
+#endif
     QuadUploadReady = nullptr;
     return CheckDevice(RendererStage::kSubmit);
 }
@@ -1269,6 +1339,28 @@ Status ForgeBackend::PresentImage() noexcept
     {
         return health;
     }
+#ifdef DIRECT3D12
+    if (std::exchange(OverlaySubmitted, false))
+    {
+        // Forge 的 queuePresent 丢弃 HRESULT。直接复用其 Windows hook，以同一次调用决定图集能否发布。
+        ID3D12InfoQueue* debugQueue{};
+#if defined(_WINDOWS) && defined(ENABLE_GRAPHICS_VALIDATION)
+        if (Device->mDx.mSuppressMismatchingCommandListDuringPresent)
+        {
+            debugQueue = Device->mDx.pDebugValidation;
+        }
+#endif
+        const auto result = InvokeDxgiOverlayPresent(debugQueue, [this] noexcept
+                                                     { return hook_queue_present(GraphicsQueue, Chain, Image); });
+        const auto completed = CompleteDxgiOverlayPresent(result, CheckDevice(RendererStage::kSubmit),
+                                                          [this] noexcept { Overlay.Publish(); });
+        if (!completed && GetRendererCause(completed.error()) == RendererError::kDeviceLost)
+        {
+            DeviceLost = true;
+        }
+        return completed;
+    }
+#endif
     const QueuePresentDesc present{
         .pSwapChain = Chain,
         .ppWaitSemaphores = &ReadyToPresent.at(Image),
@@ -1295,6 +1387,10 @@ Status ForgeBackend::RetireSurface() noexcept
     }
     ScenePipeline.Close(*Device);
     SceneShadersReady = false;
+#ifdef DIRECT3D12
+    Overlay.RetireSurface(*Device);
+    OverlaySubmitted = false;
+#endif
     if (TransformPipeline != nullptr)
     {
         removePipeline(Device, std::exchange(TransformPipeline, nullptr));
@@ -1369,6 +1465,12 @@ Status ForgeBackend::Close() noexcept
 {
     SceneResources.Clear(DeviceLost ? nullptr : GraphicsQueue);
     auto health = DeviceLost ? Status{} : CheckDevice(RendererStage::kDrain);
+#ifdef DIRECT3D12
+    if (Device != nullptr)
+    {
+        Overlay.Close(*Device);
+    }
+#endif
     CloseTriangleResources();
     if (!DeviceLost)
     {

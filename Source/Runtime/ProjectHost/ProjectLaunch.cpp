@@ -3,6 +3,11 @@
 #include "ProjectSelection.h"
 #include <PanguPlatform.h>
 
+#ifdef PG_PROJECT_DESKTOP_EDITOR
+#include <EditorAssetIndex.h>
+#include <SceneEditor.h>
+#include <SceneEditorModule.h>
+#endif
 #ifdef PG_PROJECT_GRAPHICS_HOST
 #include "GameSceneRecipe.h"
 #include "PlatformGame.h"
@@ -564,6 +569,94 @@ void ReportEditorScene(const scene::SceneReport& report, const std::map<scene::A
 }
 #endif
 
+#ifdef PG_PROJECT_DESKTOP_EDITOR
+[[nodiscard]] std::optional<std::vector<editor::DeclaredAsset>> ReadEditorAssets(const ProjectTable& source)
+{
+    using editor::AssetKind;
+    using Declaration = std::pair<std::string_view, AssetKind>;
+    constexpr std::array kFields{
+        Declaration{"assets.scenes", AssetKind::kScene},
+        Declaration{"assets.prefabs", AssetKind::kPrefab},
+        Declaration{"assets.meshes", AssetKind::kMesh},
+        Declaration{"assets.baseColorTextures", AssetKind::kTexture},
+    };
+    std::vector<editor::DeclaredAsset> assets;
+    for (const auto& [field, kind] : kFields)
+    {
+        const auto entries = source.at_path(field);
+        if (!entries)
+        {
+            continue;
+        }
+        const auto* array = entries.as_array();
+        if (array == nullptr)
+        {
+            return std::nullopt;
+        }
+        for (const auto& entry : *array)
+        {
+            const auto* table = entry.as_table();
+            auto key = table == nullptr ? entry.value<std::string>() : table->at_path("path").value<std::string>();
+            if (!key)
+            {
+                return std::nullopt;
+            }
+            assets.push_back({.Key = std::move(*key), .Kind = kind});
+        }
+    }
+    return assets;
+}
+
+[[nodiscard]] Status RunDesktopEditor(engine::EngineHost& host, const ProjectSelection& selection,
+                                      const fs::path& manifest, const ProjectTable& source, const fs::path& sceneKey)
+{
+    const auto invalid = std::unexpected(ecs::MakeEcsError(ecs::EcsError::kInvalidSceneRecipe));
+    std::error_code error;
+    auto directory = fs::canonical(manifest.has_parent_path() ? manifest.parent_path() : fs::path{"."}, error);
+    if (error)
+    {
+        std::cerr << "Could not resolve the project root\n";
+        return invalid;
+    }
+    const auto assets = editor::EditorAssetIndex::ResolveProjectAssets(directory);
+    if (!assets)
+    {
+        std::cerr << "Assets must resolve inside the project root\n";
+        return invalid;
+    }
+    auto schema = ReadEditorSchema(source, *assets);
+    auto declarations = ReadEditorAssets(source);
+    if (!schema || !declarations)
+    {
+        std::cerr << "Invalid Editor project asset declarations\n";
+        return invalid;
+    }
+    const editor::EditorProject project{
+        .Directory = std::move(directory),
+        .GameModule = selection.Owner,
+        .Schema = std::move(*schema),
+        .DeclaredAssets = std::move(*declarations),
+        .Renderer =
+            {
+                .ShaderRoot = selection.ShaderRoot,
+                .ProjectName = selection.Name,
+                .ShaderFiles = selection.ShaderFiles,
+                .AssetRoot = selection.AssetRoot,
+                .AssetFiles = selection.AssetFiles,
+            },
+    };
+    const auto key = Utf8(sceneKey);
+    const auto result =
+        editor::RunSceneEditor(host, project, key.empty() ? std::nullopt : std::optional<std::string_view>{key});
+    if (!result)
+    {
+        const auto error = result.error();
+        std::cerr << "Editor window failed: domain=" << error.Domain().Value() << " code=" << error.Code() << '\n';
+    }
+    return result;
+}
+#endif
+
 #ifdef PG_PROJECT_GRAPHICS_HOST
 [[nodiscard]] Status RunSelectedGame(engine::EngineHost& host, const ProjectSelection& selection, const fs::path& scene)
 {
@@ -602,9 +695,7 @@ void ReportEditorScene(const scene::SceneReport& report, const std::map<scene::A
     return game;
 }
 #endif
-} // namespace
-
-int Launch(const std::filesystem::path& manifest, [[maybe_unused]] const std::filesystem::path& scene)
+int LaunchProject(const fs::path& manifest, [[maybe_unused]] const fs::path& scene, [[maybe_unused]] bool desktopEdit)
 {
     std::vector<module::ModuleLoadCandidate> modules;
 #ifdef PG_PROJECT_STATIC_CATALOG
@@ -674,6 +765,14 @@ int Launch(const std::filesystem::path& manifest, [[maybe_unused]] const std::fi
     {
         residentQueries = queries;
     }
+#ifdef PG_PROJECT_DESKTOP_EDITOR
+    const std::array editorQueries{renderer::QueryRendererModule, app::QueryApplicationModule, ecs::QueryEcsModule,
+                                   editor::QuerySceneEditorModule};
+    if (desktopEdit)
+    {
+        residentQueries = editorQueries;
+    }
+#endif
 #endif
 #ifdef PG_PROJECT_EDITOR_SCENE
     const std::array sceneQueries{ecs::QueryEcsModule};
@@ -706,6 +805,12 @@ int Launch(const std::filesystem::path& manifest, [[maybe_unused]] const std::fi
             return std::unexpected(snapshots.error());
         }
 #ifdef PG_PROJECT_EDITOR_SCENE
+#ifdef PG_PROJECT_DESKTOP_EDITOR
+        if (desktopEdit && source)
+        {
+            return RunDesktopEditor(host, selection, manifest, source->table(), scene);
+        }
+#endif
         if (!scene.empty() && source)
         {
             return RunEditorScene(host, selection.Owner, manifest, source->table(), scene);
@@ -746,4 +851,22 @@ int Launch(const std::filesystem::path& manifest, [[maybe_unused]] const std::fi
 #endif
     return result.Outcome ? EXIT_SUCCESS : EXIT_FAILURE;
 }
+} // namespace
+
+int Launch(const std::filesystem::path& manifest, const std::filesystem::path& scene)
+{
+    return LaunchProject(manifest, scene, false);
+}
+
+#ifdef PG_PROJECT_DESKTOP_EDITOR
+int LaunchEditor(const std::filesystem::path& manifest, std::optional<std::filesystem::path> initialScene)
+{
+    if (manifest.empty())
+    {
+        std::cerr << "--edit-scene requires --project\n";
+        return EXIT_FAILURE;
+    }
+    return LaunchProject(manifest, std::move(initialScene).value_or(fs::path{}), true);
+}
+#endif
 } // namespace pg::project

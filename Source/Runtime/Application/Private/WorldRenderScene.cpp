@@ -146,6 +146,19 @@ Status WorldRenderScene::Bind(const engine::EngineHost& host, renderer::SceneId 
 
 Status WorldRenderScene::Sync(ecs::World& world, renderer::RendererSession& session) noexcept
 {
+    return SyncImpl(world, session, nullptr);
+}
+
+Status WorldRenderScene::SyncWithDiagnostics(ecs::World& world, renderer::RendererSession& session,
+                                             std::optional<SceneResourceFailure>& resourceFailure) noexcept
+{
+    resourceFailure.reset();
+    return SyncImpl(world, session, &resourceFailure);
+}
+
+Status WorldRenderScene::SyncImpl(ecs::World& world, renderer::RendererSession& session,
+                                  std::optional<SceneResourceFailure>* resourceFailure) noexcept
+{
     const auto boundWorld = WorldAccess.TryBorrow();
     const auto boundSession = SessionAccess.TryBorrow();
     if (Stopping || !boundWorld || boundWorld->Get() != &world || !boundSession || boundSession->Get() != &session)
@@ -204,10 +217,11 @@ Status WorldRenderScene::Sync(ecs::World& world, renderer::RendererSession& sess
         else
         {
             const auto& renderable = *std::get<const scene::SceneRenderable*>(source);
-            const auto resolved = world.Scenes()
-                                      .WorldTransform(native.entity(entity))
-                                      .and_then([&](const auto& transform)
-                                                { return Resources->Resolve(session, Scene, renderable, transform); });
+            const auto resolved =
+                world.Scenes()
+                    .WorldTransform(native.entity(entity))
+                    .and_then([&](const auto& transform)
+                              { return Resources->Resolve(session, Scene, renderable, transform, resourceFailure); });
             if (!resolved)
             {
                 const auto error = resolved.error();

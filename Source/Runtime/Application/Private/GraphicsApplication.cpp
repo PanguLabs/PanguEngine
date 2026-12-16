@@ -17,7 +17,9 @@
 #include <Result.h>
 #include <WorldRenderScene.h>
 
+#include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <expected>
@@ -138,6 +140,8 @@ Result<FrameResult> GraphicsApplication::Present(auto draw) noexcept
 
 Status GraphicsApplication::RunFrames(DesktopWindow& window, GameEntry& entry) noexcept
 {
+    using Clock = std::chrono::steady_clock;
+    auto previous = Clock::now();
     for (;;)
     {
         const auto drawable = window.Poll();
@@ -156,9 +160,24 @@ Status GraphicsApplication::RunFrames(DesktopWindow& window, GameEntry& entry) n
             {
                 return waited;
             }
+            previous = Clock::now();
             continue;
         }
 
+        const auto now = Clock::now();
+        const auto elapsed = std::max(now - previous, Clock::duration{1});
+        previous = now;
+        const auto running =
+            entry.AdvanceSimulation(std::chrono::duration<double>(elapsed).count(), window.KeyTransitions());
+        window.ClearKeyTransitions();
+        if (!running)
+        {
+            return std::unexpected(running.error());
+        }
+        if (!*running)
+        {
+            return {};
+        }
         const auto frame = Frame(entry, **drawable);
         if (!frame)
         {

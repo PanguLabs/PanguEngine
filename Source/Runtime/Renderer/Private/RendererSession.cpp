@@ -5,6 +5,7 @@
 
 #include <Check.h>
 #include <Error.h>
+#include <OverlayDraw.h>
 #include <RenderScene.h>
 #include <RendererSession.h>
 #include <RendererTypes.h>
@@ -14,8 +15,12 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <functional>
+#include <limits>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -23,6 +28,7 @@
 #include <thread>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace pg::renderer
 {
@@ -44,6 +50,107 @@ namespace
     const auto& color = vertex.Color;
     return std::isfinite(vertex.X) && std::isfinite(vertex.Y) && std::isfinite(color.R) && std::isfinite(color.G) &&
            std::isfinite(color.B) && std::isfinite(color.A);
+}
+
+using AtlasSizes = std::map<OverlayTextureId, PixelSize>;
+
+[[nodiscard]] Status ValidateAtlasBatch(std::span<const OverlayAtlasUpdate> updates, std::uint64_t generation,
+                                        AtlasSizes& atlas) noexcept
+{
+    constexpr std::uint32_t kMaxExtent = 16384;
+    for (const auto& [kind, id, region, pitch, pixels] : updates)
+    {
+        if (id.DeviceGeneration != generation || id.Value == 0)
+        {
+            return Reject(RendererStage::kSubmit, RendererError::kInvalidReference);
+        }
+        const auto found = atlas.find(id);
+        if (kind == OverlayAtlasUpdateKind::kCreate)
+        {
+            if (found != atlas.end())
+            {
+                return Reject(RendererStage::kSubmit, RendererError::kInvalidReference);
+            }
+            if (region.X != 0 || region.Y != 0 || region.Width > kMaxExtent || region.Height > kMaxExtent)
+            {
+                return Reject(RendererStage::kSubmit, RendererError::kTextureExtentUnsupported);
+            }
+            atlas.emplace(id, PixelSize{.Width = region.Width, .Height = region.Height});
+        }
+        else
+        {
+            if (found == atlas.end() || found->second.Width == 0)
+            {
+                return Reject(RendererStage::kSubmit, RendererError::kInvalidReference);
+            }
+            if (kind == OverlayAtlasUpdateKind::kDestroy)
+            {
+                // 保留本代次的已销毁 ID，不能用同一标识复活纹理。
+                found->second = {};
+                continue;
+            }
+            const auto [width, height] = found->second;
+            if (kind != OverlayAtlasUpdateKind::kUpdate || region.X > width || region.Y > height ||
+                region.Width > width - region.X || region.Height > height - region.Y)
+            {
+                return Reject(RendererStage::kSubmit, RendererError::kInvalidAsset);
+            }
+        }
+        constexpr std::size_t kBytesPerPixel = 4;
+        const std::size_t rowBytes = region.Width * kBytesPerPixel;
+        if (region.Height == 0 || rowBytes == 0 || pitch < rowBytes || pixels.size() < rowBytes ||
+            region.Height - 1 > (pixels.size() - rowBytes) / pitch)
+        {
+            return Reject(RendererStage::kSubmit, RendererError::kInvalidAsset);
+        }
+    }
+    return {};
+}
+
+[[nodiscard]] Status ClipOverlayRanges(const OverlayDraw& overlay, PixelSize size, const AtlasSizes& atlas,
+                                       std::vector<OverlayRange>& visible) noexcept
+{
+    constexpr auto kMaxBaseVertex = static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max());
+    if (!std::ranges::all_of(overlay.Vertices,
+                             [](const OverlayVertex& vertex)
+                             {
+                                 return std::isfinite(vertex.X) && std::isfinite(vertex.Y) && std::isfinite(vertex.U) &&
+                                        std::isfinite(vertex.V);
+                             }))
+    {
+        return Reject(RendererStage::kSubmit, RendererError::kInvalidVertex);
+    }
+    visible.reserve(overlay.Ranges.size());
+    for (auto range : overlay.Ranges)
+    {
+        auto& clip = range.Clip;
+        if (range.IndexCount == 0 || clip.Width == 0 || clip.Height == 0 || clip.X >= size.Width ||
+            clip.Y >= size.Height)
+        {
+            continue;
+        }
+        clip.Width = std::min(clip.Width, size.Width - clip.X);
+        clip.Height = std::min(clip.Height, size.Height - clip.Y);
+        const auto texture = atlas.find(range.Texture);
+        if (texture == atlas.end() || texture->second.Width == 0)
+        {
+            return Reject(RendererStage::kSubmit, RendererError::kInvalidReference);
+        }
+        if (range.FirstIndex > overlay.Indices.size() || range.IndexCount > overlay.Indices.size() - range.FirstIndex ||
+            range.IndexCount % 3 != 0 || range.BaseVertex > kMaxBaseVertex ||
+            range.BaseVertex >= overlay.Vertices.size())
+        {
+            return Reject(RendererStage::kSubmit, RendererError::kInvalidVertex);
+        }
+        const auto indices = overlay.Indices.subspan(range.FirstIndex, range.IndexCount);
+        if (!std::ranges::all_of(indices, [&](std::uint32_t index)
+                                 { return index < overlay.Vertices.size() - range.BaseVertex; }))
+        {
+            return Reject(RendererStage::kSubmit, RendererError::kInvalidVertex);
+        }
+        visible.push_back(range);
+    }
+    return {};
 }
 } // namespace
 
@@ -93,7 +200,13 @@ Status RendererSession::OpenDevice(RendererOpenDesc desc) noexcept
         return Reject(RendererStage::kOpen, RendererError::kInvalidVertex);
     }
     Scenes->SetAssetFiles(std::move(desc.AssetFiles), desc.AssetRoot, desc.ProjectName);
-    return Backend->Open(std::move(desc));
+    const auto opened = Backend->Open(std::move(desc));
+    if (opened)
+    {
+        static constinit std::atomic<std::uint64_t> nextGeneration{1};
+        OverlayGeneration = nextGeneration.fetch_add(1, std::memory_order_relaxed);
+    }
+    return opened;
 }
 
 Status RendererSession::Reopen(RendererOpenDesc desc) noexcept
@@ -411,6 +524,7 @@ Status RendererSession::Attach(SurfaceId id, NativeSurface surface, PixelSize si
     }
 
     Attachment = AttachmentState::kAttached;
+    AttachmentSize = size;
     const auto attached = Backend->Attach(surface, size);
     if (!attached)
     {
@@ -483,6 +597,34 @@ Result<FrameResult> RendererSession::PresentScene(SceneId scene, const RenderVie
     return PresentFrame(clearColor, {.Scene = &*draw});
 }
 
+std::uint64_t RendererSession::OverlayDeviceGeneration() const noexcept
+{
+    return CanRender(RendererStage::kSubmit) ? OverlayGeneration : 0;
+}
+
+Result<FrameResult> RendererSession::PresentOverlay(std::optional<SceneId> scene, const RenderView& view,
+                                                    LinearColor clearColor, const OverlayDraw& overlay) noexcept
+{
+    if (const auto ready = CanRender(RendererStage::kAcquire); !ready)
+    {
+        return std::unexpected(ready.error());
+    }
+    std::optional<detail::SceneDrawData> sceneDraw;
+    if (scene)
+    {
+        auto built = detail::BuildSceneDrawData(*Scenes, *scene, view);
+        if (built)
+        {
+            sceneDraw = std::move(*built);
+        }
+        else if (GetRendererCause(built.error()) != RendererError::kSceneSyncIncomplete)
+        {
+            return std::unexpected(built.error());
+        }
+    }
+    return PresentFrame(clearColor, {.Scene = sceneDraw ? &*sceneDraw : nullptr, .Overlay = &overlay});
+}
+
 Result<FrameResult> RendererSession::Present(LinearColor color) noexcept { return PresentFrame(color, {}); }
 
 Result<FrameResult> RendererSession::PresentIndexedMesh(LinearColor clearColor) noexcept
@@ -519,7 +661,30 @@ Result<FrameResult> RendererSession::PresentFrame(LinearColor color, detail::Fra
     {
         return Reject(RendererStage::kSubmit, RendererError::kInvalidState);
     }
-    if (draw.Triangle != nullptr || draw.Indexed || draw.Scene != nullptr)
+    std::optional<AtlasSizes> nextAtlas;
+    std::vector<OverlayRange> visible;
+    OverlayDraw clipped;
+    if (draw.Overlay != nullptr)
+    {
+        clipped = *draw.Overlay;
+        if (!clipped.AtlasUpdates.empty())
+        {
+            nextAtlas = OverlayAtlasSizes;
+            if (const auto valid = ValidateAtlasBatch(clipped.AtlasUpdates, OverlayGeneration, *nextAtlas); !valid)
+            {
+                return std::unexpected(valid.error());
+            }
+        }
+        if (const auto valid =
+                ClipOverlayRanges(clipped, AttachmentSize, nextAtlas ? *nextAtlas : OverlayAtlasSizes, visible);
+            !valid)
+        {
+            return std::unexpected(valid.error());
+        }
+        clipped.Ranges = visible;
+        draw.Overlay = !clipped.Ranges.empty() || !clipped.AtlasUpdates.empty() ? &clipped : nullptr;
+    }
+    if (draw.Triangle != nullptr || draw.Indexed || draw.Scene != nullptr || draw.Overlay != nullptr)
     {
         if (draw.Triangle != nullptr && !std::ranges::all_of(*draw.Triangle, IsFinite))
         {
@@ -558,6 +723,10 @@ Result<FrameResult> RendererSession::PresentFrame(LinearColor color, detail::Fra
     if (const auto presented = Backend->PresentImage(); !presented)
     {
         return FailFrame(presented.error());
+    }
+    if (nextAtlas)
+    {
+        OverlayAtlasSizes = std::move(*nextAtlas);
     }
     // 已返回的呈现调用计一次。新的撤销请求由下一次会话操作处理。
     return FrameResult::kPresentRequested;
@@ -676,6 +845,7 @@ Status RendererSession::RetireAttachment() noexcept
     if (Attachment != AttachmentState::kNone)
     {
         Attachment = AttachmentState::kNone;
+        AttachmentSize = {};
         SetActiveSurface(SurfaceId{});
     }
     const auto lost = DeviceLostError();
@@ -684,6 +854,8 @@ Status RendererSession::RetireAttachment() noexcept
 
 Status RendererSession::CloseDevice() noexcept
 {
+    OverlayAtlasSizes.clear();
+    OverlayGeneration = 0;
     if (const auto closed = Backend->Close(); !closed)
     {
         const auto error = ObserveDeviceError(closed.error());

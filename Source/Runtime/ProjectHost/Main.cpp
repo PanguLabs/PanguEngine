@@ -4,7 +4,12 @@
 #include <cstdlib>
 #include <filesystem>
 #include <span>
-#ifndef PG_PROJECT_EDITOR_SCENE
+#ifdef PG_PROJECT_DESKTOP_EDITOR
+#include "ProjectArguments.h"
+#include <string_view>
+#include <utility>
+#include <vector>
+#elifndef PG_PROJECT_EDITOR_SCENE
 #include <string_view>
 #endif
 
@@ -16,6 +21,22 @@ int wmain(int argc, wchar_t** argv)
 int main(int argc, char** argv)
 #endif
 {
+#ifdef PG_PROJECT_DESKTOP_EDITOR
+    const auto args = std::span{argv, static_cast<std::size_t>(argc)}.subspan(1);
+    const std::vector<std::wstring_view> arguments(args.begin(), args.end());
+    auto parsed = pg::project::ParseDesktopEditorArguments(arguments);
+    if (!parsed)
+    {
+        std::fputs("Usage: PanguEditor [--project <Project.toml> [--play-scene <path> | --edit-scene [<path>]]]\n",
+                   stderr);
+        return EXIT_FAILURE;
+    }
+    if (parsed->Mode == pg::project::DesktopEditorMode::kEdit)
+    {
+        return pg::project::LaunchEditor(parsed->Manifest, std::move(parsed->Scene));
+    }
+    return pg::project::Launch(parsed->Manifest, parsed->Scene.value_or(std::filesystem::path{}));
+#else
     auto args = std::span{argv, static_cast<std::size_t>(argc)}.subspan(1);
     std::filesystem::path project;
     std::filesystem::path scene;
@@ -55,4 +76,5 @@ int main(int argc, char** argv)
     }
 #endif
     return pg::project::Launch(project, scene);
+#endif
 }

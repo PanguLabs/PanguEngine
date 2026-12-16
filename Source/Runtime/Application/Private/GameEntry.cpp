@@ -16,10 +16,12 @@
 #include <ScopeAccess.h>
 #include <World.h>
 #include <WorldAccess.h>
+#include <WorldInput.h>
 
 #include <cstdio>
 #include <expected>
 #include <print>
+#include <span>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -107,6 +109,10 @@ Status GameEntry::StartWorld(engine::EngineHost& host, module::ModuleId owner,
         std::println(stderr, "Game scene {:016x}{:016x} could not load: domain={:x} code={}", content.Asset.High,
                      content.Asset.Low, loaded.error().Domain().Value(), loaded.error().Code());
     }
+    else
+    {
+        SimulationWorld = *access;
+    }
     return loaded;
 }
 
@@ -116,6 +122,7 @@ Status GameEntry::FinishWorld() noexcept
     {
         return {};
     }
+    SimulationWorld.reset();
     engine::HostOperationReport report;
     const auto begun = WorldHost->BeginCloseScope(Context, report);
     const auto closed = WorldHost->TryFinishCloseScope(Context, report);
@@ -125,6 +132,20 @@ Status GameEntry::FinishWorld() noexcept
         Context = {};
     }
     return begun ? closed : begun;
+}
+
+Result<bool> GameEntry::AdvanceSimulation(double deltaSeconds, std::span<const KeyTransition> keys) noexcept
+{
+    if (!SimulationWorld)
+    {
+        return true;
+    }
+    const auto world = SimulationWorld->TryBorrow();
+    if (!world)
+    {
+        return std::unexpected(world.error());
+    }
+    return app::AdvanceSimulation(**world, deltaSeconds, keys);
 }
 
 Result<LoopControl> GameEntry::Frame(GraphicsContext& graphics) noexcept { return Implementation->Frame(graphics); }

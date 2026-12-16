@@ -2,6 +2,8 @@
 
 #include "FrameBackend.h"
 
+#include <OverlayDraw.h>
+#include <RenderScene.h>
 #include <RendererSession.h>
 
 #include <array>
@@ -27,6 +29,8 @@ enum class BackendCall : std::uint8_t
     kPrepareTriangle,
     kAcquire,
     kSubmit,
+    kDrawScene,
+    kDrawOverlay,
     kPresent,
     kRetireSurface,
     kClose,
@@ -87,7 +91,9 @@ struct BackendObservations
     std::uint64_t SuccessfulSubmissions{};
     LinearColor LastColor;
     std::optional<MeshTransform> LastTransform;
+    std::optional<RenderView> LastSceneView;
     std::optional<std::array<TriangleVertex, 3>> LastTriangle;
+    std::vector<OverlayRange> LastOverlayRanges;
     bool SawRevocationDuringAcquire{};
     std::vector<BackendEvent> Events;
 };
@@ -175,6 +181,7 @@ public:
         Record(BackendCall::kSubmit);
         History.LastColor = color;
         History.LastTransform = draw.Transform != nullptr ? std::optional{*draw.Transform} : std::nullopt;
+        History.LastSceneView = draw.Scene != nullptr ? std::optional{draw.Scene->View} : std::nullopt;
         History.LastTriangle = draw.Triangle != nullptr ? std::optional{*draw.Triangle} : std::nullopt;
         if (draw.Indexed)
         {
@@ -183,6 +190,19 @@ public:
         if (const auto status = TakeFailure(RendererStage::kSubmit); !status)
         {
             return status;
+        }
+        if (draw.Scene != nullptr && !draw.Scene->Records.empty())
+        {
+            Record(BackendCall::kDrawScene);
+        }
+        History.LastOverlayRanges.clear();
+        if (draw.Overlay != nullptr)
+        {
+            History.LastOverlayRanges.assign(draw.Overlay->Ranges.begin(), draw.Overlay->Ranges.end());
+            if (!draw.Overlay->Ranges.empty())
+            {
+                Record(BackendCall::kDrawOverlay);
+            }
         }
         ++History.SuccessfulSubmissions;
         return {};
@@ -286,6 +306,13 @@ public:
         // 调用者用 FakeFrameBackend 构造了此会话。
         // NOLINTNEXTLINE(cppcoreguidelines-pro-type-static-cast-downcast)
         return static_cast<const FakeFrameBackend&>(*session.Backend).Observations();
+    }
+
+    [[nodiscard]] static FakeFrameBackend& FakeBackend(RendererSession& session) noexcept
+    {
+        // 调用者用 FakeFrameBackend 构造了此会话。
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-static-cast-downcast)
+        return static_cast<FakeFrameBackend&>(*session.Backend);
     }
 
     [[nodiscard]] static RendererSession Make(std::unique_ptr<FrameBackend> backend) noexcept

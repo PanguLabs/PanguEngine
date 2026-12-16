@@ -1,4 +1,4 @@
-﻿param(
+param(
     [Parameter(Mandatory = $true)][string]$Executable,
     [Parameter(Mandatory = $true)][ValidateSet('Modular', 'Monolithic')][string]$LinkMode,
     [ValidateSet('FirstFrame', 'FirstTriangle', 'IndexedMesh', 'MeshTransform', 'ScenePresentation')][string]$Target = 'FirstFrame',
@@ -12,182 +12,7 @@
 
 $ErrorActionPreference = 'Stop'
 
-Add-Type -TypeDefinition @'
-using System;
-using System.Diagnostics;
-using System.Runtime.InteropServices;
-using System.Text;
-using System.Threading;
-
-public static class RendererDesktop
-{
-    [StructLayout(LayoutKind.Sequential)]
-    private struct Rect { public int Left, Top, Right, Bottom; }
-
-    [DllImport("user32.dll")]
-    private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
-    [DllImport("user32.dll")]
-    private static extern bool GetClientRect(IntPtr window, out Rect bounds);
-    [DllImport("user32.dll")]
-    private static extern bool GetWindowRect(IntPtr window, out Rect bounds);
-    [DllImport("user32.dll")]
-    private static extern IntPtr GetDC(IntPtr window);
-    [DllImport("user32.dll")]
-    private static extern int ReleaseDC(IntPtr window, IntPtr context);
-    [DllImport("user32.dll")]
-    private static extern bool PrintWindow(IntPtr window, IntPtr context, uint flags);
-    [DllImport("user32.dll")]
-    public static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
-    [DllImport("user32.dll")]
-    private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
-    [DllImport("gdi32.dll")]
-    private static extern uint GetPixel(IntPtr context, int x, int y);
-    [DllImport("gdi32.dll")]
-    private static extern IntPtr CreateCompatibleDC(IntPtr context);
-    [DllImport("gdi32.dll")]
-    private static extern IntPtr CreateCompatibleBitmap(IntPtr context, int width, int height);
-    [DllImport("gdi32.dll")]
-    private static extern IntPtr SelectObject(IntPtr context, IntPtr item);
-    [DllImport("gdi32.dll")]
-    private static extern bool DeleteObject(IntPtr item);
-    [DllImport("gdi32.dll")]
-    private static extern bool DeleteDC(IntPtr context);
-
-    public static void UsePhysicalPixels()
-    {
-        // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
-        if (SetThreadDpiAwarenessContext(new IntPtr(-4)) == IntPtr.Zero)
-            throw new InvalidOperationException("Could not use physical desktop pixels");
-    }
-
-    public static string ClientSize(IntPtr window)
-    {
-        Rect bounds;
-        return GetClientRect(window, out bounds) ? String.Format("{0}x{1}", bounds.Right, bounds.Bottom) : "";
-    }
-
-    public static int[] WindowSize(IntPtr window)
-    {
-        Rect bounds;
-        if (!GetWindowRect(window, out bounds))
-            throw new InvalidOperationException("Could not read window dimensions");
-        return new int[] { bounds.Right - bounds.Left, bounds.Bottom - bounds.Top };
-    }
-
-    public static uint Owner(IntPtr window)
-    {
-        uint owner;
-        return GetWindowThreadProcessId(window, out owner) != 0 ? owner : 0;
-    }
-
-    public static string CaptureCenter(IntPtr window)
-    {
-        return Capture(window, new int[] { 50, 50 });
-    }
-
-    public static string CaptureTriangle(IntPtr window)
-    {
-        return Capture(window, new int[] { 25, 40, 25, 60, 75, 40, 75, 60 });
-    }
-
-    public static string CaptureIndexedMesh(IntPtr window)
-    {
-        return Capture(window, new int[] { 125, 125, 275, 275, 20, 20 }, 400);
-    }
-
-    public static string Capture(IntPtr window, int[] positions, int denominator = 100)
-    {
-        Rect bounds;
-        if (!GetClientRect(window, out bounds) || bounds.Right <= 0 || bounds.Bottom <= 0)
-            return "";
-        IntPtr context = GetDC(window);
-        IntPtr memory = CreateCompatibleDC(context);
-        IntPtr bitmap = CreateCompatibleBitmap(context, bounds.Right, bounds.Bottom);
-        IntPtr original = SelectObject(memory, bitmap);
-        try
-        {
-            const uint fullClient = 3;
-            if (!PrintWindow(window, memory, fullClient))
-                return "";
-            var colors = new string[positions.Length / 2];
-            for (int index = 0; index < colors.Length; ++index)
-            {
-                int x = bounds.Right * positions[2 * index] / denominator;
-                int y = bounds.Bottom * positions[2 * index + 1] / denominator;
-                uint bgr = GetPixel(memory, x, y);
-                if (bgr == UInt32.MaxValue)
-                    return "";
-                colors[index] = String.Format("#{0:X2}{1:X2}{2:X2}", bgr & 255, (bgr >> 8) & 255, (bgr >> 16) & 255);
-            }
-            return String.Join(",", colors);
-        }
-        finally
-        {
-            SelectObject(memory, original);
-            DeleteObject(bitmap);
-            DeleteDC(memory);
-            ReleaseDC(window, context);
-        }
-    }
-}
-
-public sealed class ObservedRenderer : IDisposable
-{
-    private readonly StringBuilder output = new StringBuilder();
-    private readonly StringBuilder errors = new StringBuilder();
-    private int frames;
-
-    public Process App { get; private set; }
-    public int Frames { get { return Volatile.Read(ref frames); } }
-    public string Output { get { lock (output) { return output.ToString(); } } }
-    public string Errors { get { lock (errors) { return errors.ToString(); } } }
-
-    public ObservedRenderer(string executable, string frameLabel) : this(executable, frameLabel, "", null) {}
-    public ObservedRenderer(string executable, string frameLabel, string arguments, string workingDirectory)
-    {
-        var settings = new ProcessStartInfo(executable, arguments);
-        settings.WorkingDirectory = workingDirectory ?? System.IO.Path.GetDirectoryName(executable);
-        settings.UseShellExecute = false;
-        settings.CreateNoWindow = true;
-        settings.RedirectStandardOutput = true;
-        settings.RedirectStandardError = true;
-        settings.EnvironmentVariables.Remove("PATH");
-        App = new Process { StartInfo = settings };
-        App.OutputDataReceived += delegate(object sender, DataReceivedEventArgs data)
-        {
-            if (data.Data == null)
-                return;
-            string prefix = frameLabel + " present-request-progress=";
-            int count;
-            if (data.Data.StartsWith(prefix, StringComparison.Ordinal) &&
-                Int32.TryParse(data.Data.Substring(prefix.Length), out count))
-            {
-                Volatile.Write(ref frames, count);
-                return;
-            }
-            lock (output) { output.AppendLine(data.Data); }
-        };
-        App.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs data)
-        {
-            if (data.Data != null)
-                lock (errors) { errors.AppendLine(data.Data); }
-        };
-        App.Start();
-        App.BeginOutputReadLine();
-        App.BeginErrorReadLine();
-    }
-
-    public void Dispose()
-    {
-        if (!App.HasExited)
-        {
-            App.Kill();
-            App.WaitForExit();
-        }
-        App.Dispose();
-    }
-}
-'@
+. "$PSScriptRoot/Win32Observation.ps1"
 
 function Wait-For([scriptblock]$Observation, [string]$Condition) {
     $deadline = [DateTime]::UtcNow.AddSeconds(30)
@@ -593,7 +418,7 @@ try {
     }
 }
 finally {
+    $run.Dispose()
     Write-Output $run.Output
     if ($run.Errors) { Write-Output $run.Errors }
-    $run.Dispose()
 }

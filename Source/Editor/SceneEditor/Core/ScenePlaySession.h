@@ -5,6 +5,7 @@
 #include <SceneGraph.h>
 #include <ScopeAccess.h>
 #include <ScopeIdentity.h>
+#include <cstdint>
 #include <memory>
 
 namespace pg::ecs
@@ -41,8 +42,10 @@ public:
     [[nodiscard]] pg::Status RequestPlay();
     [[nodiscard]] pg::Status PumpPlay(scene::SceneReport& report);
     [[nodiscard]] pg::Status StopPlay(engine::HostOperationReport& report);
+    [[nodiscard]] bool HasPlay() const noexcept;
 
     [[nodiscard]] const scene::SceneReport& PreviewReport() const noexcept;
+    [[nodiscard]] std::uint64_t PreviewRevision() const noexcept;
     [[nodiscard]] module::ScopeAccess<ecs::World> PreviewWorld() const noexcept;
     [[nodiscard]] module::ScopeAccess<ecs::World> PlayWorld() const noexcept;
     [[nodiscard]] pg::Result<scene::EntityRef> FindPreview(const scene::ResolvedTarget& target) const noexcept;

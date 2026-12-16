@@ -571,11 +571,18 @@ TEST_F(Play, FailedInstanceClosesTemporaryPlayWorld)
 TEST_F(Play, BusyStopRetainsClosingWorld)
 {
     ASSERT_TRUE(Session().OpenPreview(Host(), Workspace(), kDock, Report()));
+    const auto preview = Session().FindPreview(kLeftWall);
+    ASSERT_TRUE(preview);
     ASSERT_TRUE(Session().RequestPlay());
     ASSERT_TRUE(Session().PumpPlay(Report()));
+    const auto firstPlay = Session().FindPlay(kLeftWall);
+    ASSERT_TRUE(firstPlay);
     const auto access = Session().PlayWorld();
     auto borrowed = access.TryBorrow();
     ASSERT_TRUE(borrowed);
+    AffineTransform simulated;
+    simulated.Elements.at(kHeight) = 8.0;
+    ASSERT_TRUE((*borrowed)->Scenes().SetLocalTransform(*firstPlay, simulated));
     auto stopped = Session().StopPlay(HostReport());
     ASSERT_FALSE(stopped);
     EXPECT_EQ(stopped.error(), module::MakeModuleError(module::ModuleError::kBusy));
@@ -585,7 +592,13 @@ TEST_F(Play, BusyStopRetainsClosingWorld)
     ASSERT_TRUE(Session().StopPlay(HostReport()));
     ASSERT_TRUE(Session().RequestPlay());
     ASSERT_TRUE(Session().PumpPlay(Report()));
-    EXPECT_TRUE(Session().PlayWorld().TryBorrow());
+    const auto secondPlay = Session().FindPlay(kLeftWall);
+    ASSERT_TRUE(secondPlay);
+    EXPECT_NE(secondPlay->World, firstPlay->World);
+    const auto restarted = Session().PlayWorld().TryBorrow();
+    ASSERT_TRUE(restarted);
+    EXPECT_NEAR(Height(**restarted, *secondPlay), 0.25, 1.e-8);
+    EXPECT_EQ(Session().FindPreview(kLeftWall), preview);
 }
 } // namespace
 } // namespace pg::editor

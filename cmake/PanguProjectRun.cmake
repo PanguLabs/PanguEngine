@@ -8,21 +8,20 @@ function(pangu_project_run_manifest projectTarget)
         get_property(assetMap TARGET "${projectTarget}" PROPERTY PANGU_ASSET_MAP)
         string(JSON metadata SET "${metadata}" assetFiles "${assetMap}")
     endif()
-    if(TARGET "${projectTarget}_Shaders")
-        get_target_property(shaderFiles "${projectTarget}_Shaders" PANGU_SHADER_FILES)
-        set(shaderIndex 0)
-        foreach(file IN LISTS shaderFiles)
-            _pangu_meta_quote(quoted "${file}")
-            string(
-                JSON metadata
-                SET "${metadata}"
-                shaders
-                ${shaderIndex}
-                "${quoted}"
-            )
-            math(EXPR shaderIndex "${shaderIndex}+1")
-        endforeach()
-    endif()
+    set(shaderFiles)
+    foreach(suffix IN ITEMS Shaders OverlayShaders)
+        if(TARGET "${projectTarget}_${suffix}")
+            get_property(files TARGET "${projectTarget}_${suffix}" PROPERTY PANGU_SHADER_FILES)
+            list(APPEND shaderFiles ${files})
+        endif()
+    endforeach()
+    list(REMOVE_DUPLICATES shaderFiles)
+    set(shaderIndex 0)
+    foreach(file IN LISTS shaderFiles)
+        _pangu_meta_quote(quoted "${file}")
+        string(JSON metadata SET "${metadata}" shaders ${shaderIndex} "${quoted}")
+        math(EXPR shaderIndex "${shaderIndex}+1")
+    endforeach()
     foreach(
         field
         IN
@@ -41,6 +40,8 @@ function(pangu_project_run_manifest projectTarget)
             set(value "${PANGU_PROJECT_OWNER_SOURCE}")
         elseif(field STREQUAL "resourceRoot")
             set(value "${PANGU_PROJECT_OWNER_SOURCE}/Assets")
+        elseif(projectDesktopEditor)
+            cmake_path(RELATIVE_PATH projectShaderRoot BASE_DIRECTORY "${PANGU_PROJECT_OWNER_BUILD}" OUTPUT_VARIABLE value)
         else()
             set(value "${projectShaderRoot}")
         endif()
@@ -88,6 +89,9 @@ function(pangu_project_run_manifest projectTarget)
     set(writer "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/WriteProjectRun.cmake")
     if(TARGET "${projectTarget}_StageAssets")
         list(APPEND inputs "${projectTarget}_StageAssets")
+    endif()
+    if(projectDesktopEditor)
+        list(APPEND inputs "${projectTarget}_StageShaders")
     endif()
     add_custom_command(
         OUTPUT

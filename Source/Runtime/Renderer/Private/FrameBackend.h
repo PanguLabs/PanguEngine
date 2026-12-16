@@ -4,6 +4,7 @@
 #include "SceneDrawData.h"
 #include <string_view>
 
+#include <OverlayDraw.h>
 #include <PanguRendererExport.h>
 #include <RendererTypes.h>
 #include <Result.h>
@@ -30,6 +31,7 @@ struct FrameDraw
     bool Indexed{};
     const MeshTransform* Transform{};
     const SceneDrawData* Scene{};
+    const OverlayDraw* Overlay{};
 };
 
 class FrameBackend
@@ -58,7 +60,7 @@ public:
         {
             return health;
         }
-        if (draw.Scene != nullptr && !draw.Scene->Records.empty())
+        if ((draw.Scene != nullptr && !draw.Scene->Records.empty()) || draw.Overlay != nullptr)
         {
             WaitForCommandFence();
             if (const auto health = CheckDevice(RendererStage::kSubmit); !health)

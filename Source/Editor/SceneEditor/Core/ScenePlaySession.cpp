@@ -290,6 +290,7 @@ struct ScenePlaySession::State
     SessionWorld Preview;
     SessionWorld Play;
     scene::SceneReport LastPreview;
+    std::uint64_t PreviewVersion{};
     std::optional<scene::AssetId> Pending;
     bool Refreshing{};
 };
@@ -371,15 +372,18 @@ pg::Status ScenePlaySession::RefreshPreview(scene::SceneReport& report)
                              : Fail(report, bindings.error());
     Data->LastPreview = report;
     Data->Refreshing = false;
+    ++Data->PreviewVersion;
     return updated;
 }
 
 void ScenePlaySession::WorkspaceChanged()
 {
     scene::SceneReport report;
+    const auto version = Data->PreviewVersion;
     if (const auto result = RefreshPreview(report); !result)
     {
         Data->LastPreview = std::move(report);
+        Data->PreviewVersion = version + 1;
     }
 }
 
@@ -487,6 +491,8 @@ pg::Status ScenePlaySession::StopPlay(engine::HostOperationReport& report)
 }
 
 const scene::SceneReport& ScenePlaySession::PreviewReport() const noexcept { return Data->LastPreview; }
+std::uint64_t ScenePlaySession::PreviewRevision() const noexcept { return Data->PreviewVersion; }
+bool ScenePlaySession::HasPlay() const noexcept { return Data->Pending || Data->Play.Context.Handle.IsValid(); }
 module::ScopeAccess<ecs::World> ScenePlaySession::PreviewWorld() const noexcept { return Data->Preview.Access; }
 module::ScopeAccess<ecs::World> ScenePlaySession::PlayWorld() const noexcept { return Data->Play.Access; }
 Result<scene::EntityRef> ScenePlaySession::FindPreview(const scene::ResolvedTarget& target) const noexcept

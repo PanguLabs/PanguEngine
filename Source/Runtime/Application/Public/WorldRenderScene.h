@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Error.h>
 #include <ModuleDeclaration.h>
 #include <ModuleIdentity.h>
 #include <PanguApplicationExport.h>
@@ -10,6 +11,8 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
+#include <string>
 
 namespace pg::engine
 {
@@ -44,6 +47,19 @@ struct WorldMeshInstance
     renderer::InstanceDesc Value;
 };
 
+enum class SceneResourceKind : std::uint8_t
+{
+    kMesh,
+    kTexture,
+};
+
+struct SceneResourceFailure
+{
+    SceneResourceKind Kind{};
+    std::string Key;
+    Error Cause;
+};
+
 // 一个 World/场景绑定。同步和退休均在 Renderer 会话线程执行。
 class PG_APPLICATION_API WorldRenderScene final
 {
@@ -63,10 +79,15 @@ public:
     // 每个场景应只绑定一个桥接。访问令牌不延长资源生命周期。
     [[nodiscard]] Status Bind(const engine::EngineHost& host, renderer::SceneId scene) noexcept;
     [[nodiscard]] Status Sync(ecs::World& world, renderer::RendererSession& session) noexcept;
+    // 每次同步清空上次诊断，并保留首个失败资源的逻辑键和原始错误。
+    [[nodiscard]] Status SyncWithDiagnostics(ecs::World& world, renderer::RendererSession& session,
+                                             std::optional<SceneResourceFailure>& resourceFailure) noexcept;
     [[nodiscard]] Status Detach(renderer::RendererSession& session) noexcept;
 
 private:
     explicit WorldRenderScene(module::ScopeHandle scope) noexcept;
+    [[nodiscard]] Status SyncImpl(ecs::World& world, renderer::RendererSession& session,
+                                  std::optional<SceneResourceFailure>* resourceFailure) noexcept;
 
     struct Instance
     {
