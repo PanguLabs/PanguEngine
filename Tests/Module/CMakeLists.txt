@@ -1,5 +1,9 @@
 cmake_minimum_required(VERSION 4.0)
 
+if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    message(FATAL_ERROR "Pangu Module tests require Clang.")
+endif()
+
 include("${PROJECT_SOURCE_DIR}/cmake/PanguTestDependencies.cmake")
 pangu_require_googletest(RTTI ON)
 add_subdirectory(Support)
@@ -7,6 +11,7 @@ add_subdirectory(Support)
 add_executable(
     PanguModuleUnitTests
     ModuleIdentityTests.cpp
+    ModuleUseTests.cpp
     ScopeAccessTests.cpp
     ScopeBuildTests.cpp
     ScopeTypeTests.cpp
@@ -108,6 +113,18 @@ add_executable(
     BatchLoadTests.cpp
 )
 add_subdirectory(Fixtures/ResourceAccess)
+target_include_directories(
+    PanguModuleUnitTests
+    PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/Fixtures/ResourceAccess"
+        "${CMAKE_CURRENT_BINARY_DIR}/Fixtures/ResourceAccess"
+)
+if(PANGU_LINK_MODE STREQUAL "Monolithic")
+    target_link_libraries(PanguModuleUnitTests PRIVATE PanguScopeResourceFixture)
+else()
+    target_compile_definitions(PanguModuleUnitTests PRIVATE PG_TEST_MODULAR=1)
+    add_dependencies(PanguModuleUnitTests PanguScopeResourceFixture)
+endif()
 target_include_directories(
     PanguModuleIntegrationTests
     PRIVATE

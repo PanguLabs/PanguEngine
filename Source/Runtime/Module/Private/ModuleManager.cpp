@@ -13,6 +13,7 @@
 #include "ModuleOperation.h"
 #include "ModuleRecord.h"
 #include "ModuleTestAccess.h"
+#include "ModuleUse.h"
 #include "Result.h"
 #include "ScopeIdentity.h"
 #include "ScopeRuntime.h"
@@ -651,6 +652,59 @@ std::vector<ModuleHandle> ModuleManager::RegistrationOrder() const
     return result;
 }
 
+ModuleUse::ModuleUse(detail::ModuleRecord& record) noexcept
+    : Record(&record)
+{
+    if (Record->Uses.fetch_add(1, std::memory_order_relaxed) == std::numeric_limits<std::uint64_t>::max())
+    {
+        pg::Fatal("module lifetime invariant violated");
+    }
+}
+ModuleUse::~ModuleUse() noexcept { Release(); }
+ModuleUse::ModuleUse(ModuleUse&& other) noexcept
+    : Record(std::exchange(other.Record, nullptr))
+{
+}
+ModuleUse& ModuleUse::operator=(ModuleUse&& other) noexcept
+{
+    if (this != &other)
+    {
+        Release();
+        Record = std::exchange(other.Record, nullptr);
+    }
+    return *this;
+}
+void ModuleUse::Release() noexcept
+{
+    if (auto* record = std::exchange(Record, nullptr))
+    {
+        // 最后一个凭证离开后管理线程即可回收记录。
+        record->Uses.fetch_sub(1, std::memory_order_release);
+    }
+}
+
+Result<ModuleUse> ModuleManager::AcquireUse(ModuleHandle handle) const noexcept
+{
+    if (Data && Data->Operating)
+    {
+        return std::unexpected(MakeModuleError(ModuleError::kBusy));
+    }
+    if (!Data || Data->Runtime->IsAdmissionClosed())
+    {
+        return std::unexpected(MakeModuleError(ModuleError::kInvalidState));
+    }
+    auto* record = Data->Resolve(handle);
+    if (record == nullptr || !record->Delivered)
+    {
+        return std::unexpected(MakeModuleError(ModuleError::kInvalidHandle));
+    }
+    if (record->State != ModuleState::kActive || !record->Code->Gate->IsOpen())
+    {
+        return std::unexpected(MakeModuleError(ModuleError::kNotReady));
+    }
+    return ModuleUse(*record);
+}
+
 Result<ModuleCodePin> ModuleManager::TryPinForBusiness(ModuleHandle handle) const noexcept
 {
     if (!Data || handle.Domain != Data->Domain || handle.Slot == 0 || handle.Slot > Data->Slots.size())
@@ -853,6 +907,13 @@ Status ModuleManager::BeginUnload(ModuleHandle handle, ModuleOperationReport& de
     if (!Data->FailedBatches.empty())
     {
         return Reject(report, ModuleError::kDependencyInUse, handle, record->Descriptor.Id);
+    }
+    const auto uses = record->Uses.load(std::memory_order_acquire);
+    if (uses != 0)
+    {
+        const auto failure = Reject(report, ModuleError::kDependencyInUse, handle, record->Descriptor.Id);
+        detail::AddWait(report, {.Kind = ModuleWaitKind::kDependency, .Module = record->Descriptor.Id, .Count = uses});
+        return failure;
     }
     const auto result = Data->Runtime->BeginUnload(record->Descriptor.Id, report);
     report.Handle = handle;

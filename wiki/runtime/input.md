@@ -1,0 +1,24 @@
+# 平台无关输入与动作映射
+
+**状态**　Partially Frozen。第一阶段实现了无窗口合成输入、动作声明、模拟步查询和双路径资源加载。桌面独立 Project 可以显式消费 `Pangu::Input` 和 `Pangu::EngineHost`。原生窗口事件泵、实际设备适配、PIE 界面、移动包内资产读取器和 OriginGame 按键迁移属于后续阶段。各平台实际验收记录见[实施计划](../../docs/superpowers/plans/2026-12-18-input-mapping-cook.md)。
+
+## 宿主调用顺序
+
+1. 在 `EngineHost::Start` 时注册 `QueryInputModule` 和参与游戏逻辑的 Module Query。每个动作所有者在注册事务中用 `DeclareActionSet` 发布一个集合。动作的持久键全局唯一，必须与绑定声明的值类型和 State/Delta 行为一致。会话持有所有者的使用凭证，阻止卸载接纳。[ADR-0027](../decisions/0027-module-declaration-use.md)
+2. 由宿主提供项目的 `InputManifest` 和读取器。开发时调用 `LoadSources`，部署时调用 `LoadRecipes`。两者返回拥有所有映射与初始项的 `MappingBundle`。工具和编辑预览可直接创建宿主 Context 或 World，游戏输入资源只在宿主显式加载时读取。
+3. 将 bundle 的 `Mappings`、`InitialMappings` 传给 `OpenSession(host, system, ...)`，通过 `SetFocus(session.Context())` 授予焦点。一个宿主线程协调一个 `InputSystem`，设备状态由该系统维护，各上下文独立求值。普通失焦、暂停、捕获丢失、设备断开与系统取消有独立原因。重用设备编号后以重新连接时的采样为准。
+4. 用 `Submit` 交付标准化事件，以接收顺序分配 Sequence，保留 Timestamp。每个模拟步在 `BeginStep` 与 `EndStep` 之间借用 `StepView`，查询该步的 `RawEvents`、有序 `Changes`、`PressCount`、`Held` 和 `Value`。State 轴分量限幅至 [-1, 1]。Delta 用 `double` 缩放并累加原始贡献，在下一步清零。发布单条变化或步总值时，各分量转为 `float`，绝对值超过 `FLT_MAX` 的分量取同号的 `FLT_MAX`。Application 的 `AdvanceInputSimulation` 只在同步推进期间把同一视图借给当前 World。
+5. `QueueMappings` 原子校验整批请求，在该上下文的 `EndStep` 提交。优先级高的映射先处理，同级由较晚激活者优先。撤销贡献产生的变化在下一步可见。上一组活动映射的贡献同时因映射停用和遮挡而被撤销时，取消原因优先使用 `MappingDeactivated`。结束当前步，释放会话及所有借用后再关闭宿主。
+
+## 资源与失败处理
+
+| 资源 | 首版契约 |
+| --- | --- |
+| Project.toml | `[assets].inputMappings` 登记非零的 32 位十六进制字符 ID 及相对 `Assets/` 的源路径。可选 `[input].initialMappings` 保留激活顺序和有符号 32 位优先级。无登记、无初始项的项目直接得到空 bundle。 |
+| `*.input.json` | UTF-8 JSON v1，包含 `version`、`block` 和有序 `bindings`。绑定指定动作键、类型、行为、设备、控件和消费标志，按控件类型校验选轴、转换、死区、比例及阈值。 |
+| `CompiledAssets/Input/<id>.input.recipe` | `input-cook` 按 ID 将单个映射编码为 v1 CBOR，封套包含 `PGINPUT`、Recipe 版本和映射身份。 |
+| `CompiledAssets/Input/index.json` | `input-index` 生成 v1 JSON。成员按 ID 排序，路径相对 `CompiledAssets/`，摘要是 16 位十六进制 FNV-1a 64 内容校验值。初始项保留项目顺序。 |
+
+`ReadAsset` 只接收相对路径。源读取器以 `Assets/` 为根，每次加载重新读取全部登记文件。新会话可见源编辑，已打开的会话保持其映射副本。Recipe 读取器以 `CompiledAssets/` 为根，依次核对清单、索引、初始项及每个成员的摘要、身份、版本和结构，也校验未激活成员。任何失败均终止本次加载，部署入口不会读取作者源文件。传入调用方拥有的 `std::string` 可保存错误路径、绑定字段和原因，未知版本需要重新 Cook。`OpenSession` 在发布上下文前逐项核对动作声明，失败详情由 `InputSystem::LastDiagnostic()` 提供。
+
+映射源与 Recipe 共用解码与结构校验实现，宿主工具只编译纯数据代码。构建与发布规则见[构建系统](../foundation/build-system.md)。合成事件、映射事务及两种加载方式的完整契约见[设计规格](../../docs/superpowers/specs/2026-12-16-window-input-scene-editor-design.md)。

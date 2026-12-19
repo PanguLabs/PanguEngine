@@ -6,8 +6,10 @@
 #include "HostOperation.h"
 #include "HostStartupConfig.h"
 #include "ModuleDescriptor.h"
+#include "ModuleIdentity.h"
 #include "ModuleManager.h"
 #include "ModuleOperation.h"
+#include "ModuleUse.h"
 #include "RegistrationContext.h"
 #include "Result.h"
 #include "ScopeIdentity.h"
@@ -90,6 +92,24 @@ Result<std::vector<module::RegisteredDeclaration>> EngineHost::InspectDeclaratio
     }
     const auto published = Data->Declarations.Declarations();
     return std::vector<module::RegisteredDeclaration>(published.begin(), published.end());
+}
+
+Result<module::ModuleUse> EngineHost::AcquireModuleUse(module::ModuleId owner) const noexcept
+{
+    if (Data->Operating)
+    {
+        return std::unexpected(MakeHostError(HostError::kBusy));
+    }
+    if (Data->Value != HostState::kReady || !Data->Manager)
+    {
+        return std::unexpected(MakeHostError(HostError::kInvalidState));
+    }
+    const auto handle = Data->Manager->Find(owner);
+    if (!handle)
+    {
+        return std::unexpected(module::MakeModuleError(module::ModuleError::kNotFound));
+    }
+    return Data->Manager->AcquireUse(*handle);
 }
 
 Status EngineHost::State::FailStartup(HostOperationReport& report, HostOperationStage stage, pg::Error cause,

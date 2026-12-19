@@ -6,8 +6,10 @@
 #include <SceneGraph.h>
 #include <ScopeIdentity.h>
 #include <cstddef>
+#include <expected>
 #include <flecs.h>
 #include <memory>
+#include <type_traits>
 
 namespace pg::ecs
 {
@@ -54,10 +56,24 @@ public:
     // 在原生遍历外推进，在系统结束后处理场景请求。成功返回 false 表示收到 quit。
     // 推进和回调期间禁止重入 Scope 或 Host 关闭。
     [[nodiscard]] Result<bool> Progress(double deltaSeconds) noexcept;
+    // 通过全部前置检查后、执行系统前，同步准备此步。准备失败会取消推进。
+    template <class Prepare>
+        requires std::is_nothrow_invocable_r_v<Status, const Prepare&>
+    [[nodiscard]] Result<bool> Progress(double deltaSeconds, const Prepare& prepare) noexcept
+    {
+        const auto delta = BeginProgress(deltaSeconds);
+        if (!delta)
+        {
+            return std::unexpected(delta.error());
+        }
+        return FinishProgress(*delta, prepare());
+    }
 
 private:
     friend class detail::WorldFactory;
     explicit World(module::ScopeHandle scope) noexcept;
+    [[nodiscard]] Result<ecs_ftime_t> BeginProgress(double deltaSeconds) noexcept;
+    [[nodiscard]] Result<bool> FinishProgress(ecs_ftime_t delta, Status prepared) noexcept;
     void SetAdmission(module::ScopeAdmission admission) noexcept;
     void RequestStop() noexcept;
     // 原生 World 及其组件 hook 清理完成后才释放 provider 代码。

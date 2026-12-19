@@ -1,4 +1,6 @@
 #include "BuildLayout.h"
+#include "InputCook.h"
+#include "MappingIdentity.h"
 #include "PathEncoding.h"
 #include "PluginDiscovery.h"
 #include "PluginJson.h"
@@ -215,6 +217,51 @@ int main(int argc, char** argv)
     {
         return RunLayout(arguments);
     }
+    if (argc >= 2 && PathToUtf8(arguments.at(1)) == "input-index")
+    {
+        const auto options = ReadLayoutOptions(arguments, {"--project", "--root", "--output"});
+        if (!options)
+        {
+            return 2;
+        }
+        if (const auto result =
+                pg::build::BuildInputIndex(options->at("--project"), options->at("--root"), options->at("--output"));
+            !result)
+        {
+            std::cerr << result.error() << '\n';
+            return 1;
+        }
+        return 0;
+    }
+    if (argc >= 2 && PathToUtf8(arguments.at(1)) == "input-cook")
+    {
+        const auto options =
+            ReadLayoutOptions(arguments, {"--project", "--id", "--output", "--depfile"}, {"--registration"});
+        if (!options)
+        {
+            return 2;
+        }
+        const auto id = pg::input::content::ParseMappingId(PathToUtf8(options->at("--id")));
+        if (!id)
+        {
+            std::cerr << "--id must be a nonzero 32-digit hex mapping ID\n";
+            return 2;
+        }
+        const auto result = pg::build::CookInput({
+            .Project = options->at("--project"),
+            .Id = *id,
+            .Output = options->at("--output"),
+            .Depfile = options->at("--depfile"),
+            .RegistrationDependency =
+                options->contains("--registration") ? options->at("--registration") : std::filesystem::path{},
+        });
+        if (!result)
+        {
+            std::cerr << result.error() << '\n';
+            return 1;
+        }
+        return 0;
+    }
     if (argc >= 2 && PathToUtf8(arguments.at(1)) == "scene-cook")
     {
         const auto options = ReadLayoutOptions(arguments, {"--project", "--scene", "--output", "--depfile"},
@@ -317,8 +364,8 @@ int main(int argc, char** argv)
     }
     if (argc >= 2 && PathToUtf8(arguments.at(1)) == "render-asset-preflight")
     {
-        const auto options =
-            ReadLayoutOptions(arguments, {"--root", "--outputs", "--verified"}, {"--retirements", "--raw-probe"});
+        const auto options = ReadLayoutOptions(arguments, {"--root", "--outputs", "--verified"},
+                                               {"--retirements", "--raw-probe", "--excluded"});
         if (!options)
         {
             return 2;
@@ -326,7 +373,8 @@ int main(int argc, char** argv)
         const auto result = pg::build::PreflightRenderAssetDeployment(
             options->at("--root"), options->at("--outputs"), options->at("--verified"),
             options->contains("--retirements") ? options->at("--retirements") : std::filesystem::path{},
-            options->contains("--raw-probe") ? options->at("--raw-probe") : std::filesystem::path{});
+            options->contains("--raw-probe") ? options->at("--raw-probe") : std::filesystem::path{},
+            options->contains("--excluded") ? options->at("--excluded") : std::filesystem::path{});
         if (!result)
         {
             std::cerr << result.error() << '\n';

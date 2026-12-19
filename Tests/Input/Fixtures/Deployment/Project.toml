@@ -1,0 +1,17 @@
+[project]
+name = "ProjectBehavior"
+
+[modules]
+game = "FixtureGame"
+
+[assets]
+inputMappings = [
+    { id = "00000000000000000000000000000002", path = "Input/second.input.json" },
+    { id = "00000000000000000000000000000001", path = './Input\first.input.json' },
+]
+
+[input]
+initialMappings = [
+    { id = "00000000000000000000000000000002", priority = -1 },
+    { id = "00000000000000000000000000000001", priority = 2 },
+]

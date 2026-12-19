@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "block": false,
+  "bindings": [
+    {"action":"game.move","type":"Axis2D","behavior":"State","device":"Keyboard","control":"Keyboard.W","consume":true,"convert":"DigitalToAxis","outputComponent":"Y","scale":1},
+    {"action":"game.move","type":"Axis2D","behavior":"State","device":"Keyboard","control":"Keyboard.A","consume":true,"convert":"DigitalToAxis","outputComponent":"X","scale":-1},
+    {"action":"game.move","type":"Axis2D","behavior":"State","device":"Keyboard","control":"Keyboard.S","consume":true,"convert":"DigitalToAxis","outputComponent":"Y","scale":-1},
+    {"action":"game.move","type":"Axis2D","behavior":"State","device":"Keyboard","control":"Keyboard.D","consume":true,"convert":"DigitalToAxis","outputComponent":"X","scale":1},
+    {"action":"game.move","type":"Axis2D","behavior":"State","device":"Gamepad","control":"Gamepad.LeftStick","consume":true,"deadZone":0.5},
+    {"action":"game.interact","type":"Digital","behavior":"State","device":"Keyboard","control":"Keyboard.E","consume":true},
+    {"action":"game.interact","type":"Digital","behavior":"State","device":"Gamepad","control":"Gamepad.RightTrigger","consume":true,"convert":"AxisToDigital","press":0.6,"release":0.4},
+    {"action":"game.interact","type":"Digital","behavior":"State","device":"Touch","control":"Touch.Primary","consume":true},
+    {"action":"game.look","type":"Axis2D","behavior":"Delta","device":"Mouse","control":"Mouse.Motion","consume":true}
+  ]
+}

@@ -6,6 +6,7 @@
 
 #include <ApplicationModule.h>
 #include <GameEntry.h>
+#include <InputModule.h>
 #include <RendererAccess.h>
 #include <RendererModule.h>
 #include <RendererSession.h>
@@ -110,7 +111,12 @@ public:
 #else
         app::detail::AppendSharedGameModules(modules, ModuleImagePath);
 #endif
-        const std::array queries{renderer::QueryRendererModule, app::QueryApplicationModule, ecs::QueryEcsModule};
+        const std::array queries{
+            renderer::QueryRendererModule,
+            input::QueryInputModule,
+            app::QueryApplicationModule,
+            ecs::QueryEcsModule,
+        };
         if (auto status = project::StartProjectHost(Host, modules, queries); !status)
         {
             return status;

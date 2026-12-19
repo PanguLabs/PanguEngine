@@ -1,5 +1,7 @@
 #pragma once
 
+#include <InputManifest.h>
+
 #include <SceneContentTypes.h>
 #include <expected>
 #include <filesystem>
@@ -10,6 +12,9 @@
 
 namespace pg::build::project
 {
+[[nodiscard]] std::filesystem::path PackageMemberSpelling(const std::filesystem::path& root,
+                                                          const std::filesystem::path& member);
+
 class AssetDirectorySpellings
 {
 public:
@@ -36,6 +41,8 @@ struct SceneAssetManifest
 
 [[nodiscard]] std::expected<SceneAssetManifest, std::string>
 ReadSceneAssetManifest(const std::filesystem::path& manifest);
+
+[[nodiscard]] std::expected<input::InputManifest, std::string> ReadInputManifest(const std::filesystem::path& manifest);
 
 [[nodiscard]] std::expected<std::string, std::string>
 DiscoverProjectsJson(const std::filesystem::path& engineRoot,

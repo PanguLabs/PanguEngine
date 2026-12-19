@@ -2,6 +2,8 @@
 #include "ModuleCodeControl.h"
 #include "NativeModuleLibrary.h"
 #include <ModuleManager.h>
+#include <atomic>
+#include <cstdint>
 #include <optional>
 namespace pg::module::detail
 {
@@ -22,6 +24,7 @@ struct ModuleRecord
     bool FailureHistoryTruncated{};
     bool ResourcesDrained{};
     bool Delivered{};
+    std::atomic<std::uint64_t> Uses;
     std::shared_ptr<ModuleCodeControl> Code = MakeModuleCodeControl();
 };
 } // namespace pg::module::detail

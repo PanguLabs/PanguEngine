@@ -2,6 +2,8 @@
 
 测试构建目标与累计运行集合的契约见[测试分类与运行契约](testing.md)；实际命令和维护要求见 [Tests](../../Tests/README.md)。普通 ALL 与测试专用准备目标是不同入口。
 
+Project 通过 `[assets].inputMappings` 登记源映射，通过 `[input].initialMappings` 指定初始激活顺序与优先级。每个登记 ID 独立调用宿主 `PanguBuildTool input-cook`，再由 `input-index` 汇总 Recipe 摘要。部署将索引及成员发布到 `CompiledAssets/Input/`，从普通 Assets 复制集合排除已登记的源。清退旧成员只处理有归属记录且内容仍相符的副本，用户修改会阻止发布。桌面无窗口 Project 可以显式链接 `Pangu::Input`，通用无窗口工具按自身依赖构建。[输入格式与加载契约](../runtime/input.md)
+
 本机终端可使用 `Scripts/build.ps1`（Windows/Android）或 `bash Scripts/build.sh`（Linux/macOS/iOS）。无参数显示中文构建清单，支持普通/纯引擎构建、三档桌面测试、基准和移动最终链接验证；前置条件、参数、五平台示例和产物目录见 [本机构建脚本](../../Scripts/README.md)。两个入口只调用现有 Preset/正式验证，不改变 CMake/Ninja 的构建职责。
 
 > 状态：Partially Frozen（CMake 4.0+、Ninja 原生增量、单 Module 单库、Target 命名空间及源码 Plugin/独立 Project 构建政策已冻结；源码插件与统一 ModuleManager/Loader 已实现，实际平台验收单独记录，完整发布未实现）

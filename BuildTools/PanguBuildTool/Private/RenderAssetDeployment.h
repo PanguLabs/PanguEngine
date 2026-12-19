@@ -7,11 +7,10 @@
 
 namespace pg::build
 {
-[[nodiscard]] std::expected<void, std::string>
-PreflightRenderAssetDeployment(const std::filesystem::path& root, const std::filesystem::path& outputs,
-                               const std::filesystem::path& verifiedOwners,
-                               const std::filesystem::path& requiredRetirements = {},
-                               const std::filesystem::path& rawSpellingProbe = {});
+[[nodiscard]] std::expected<void, std::string> PreflightRenderAssetDeployment(
+    const std::filesystem::path& root, const std::filesystem::path& outputs,
+    const std::filesystem::path& verifiedOwners, const std::filesystem::path& requiredRetirements = {},
+    const std::filesystem::path& rawSpellingProbe = {}, const std::filesystem::path& excludedMembers = {});
 [[nodiscard]] std::expected<void, std::string> RetireRenderAsset(const std::filesystem::path& root,
                                                                  const std::filesystem::path& key);
 [[nodiscard]] std::expected<void, std::string> CheckRenderAssetDestination(const std::filesystem::path& root,

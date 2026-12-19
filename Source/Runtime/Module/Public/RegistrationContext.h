@@ -29,6 +29,8 @@ struct RegisteredDeclaration
     DeclarationId Id{};
     std::string DisplayName;
     std::uint64_t HostDomain{};
+    DeclarationId Kind{};
+    std::vector<std::byte> Data;
 };
 
 class ModuleManager;
@@ -86,6 +88,8 @@ public:
     [[nodiscard]] FailureContext& Failure() noexcept { return *Diagnostics; }
 
     [[nodiscard]] pg::Status Declare(DeclarationId id, std::string_view displayName) noexcept;
+    [[nodiscard]] pg::Status DeclareData(DeclarationId id, DeclarationId kind, std::span<const std::byte> data,
+                                         std::string_view displayName) noexcept;
     [[nodiscard]] pg::Status DeclareFactory(DeclarationId id, pg::service::Scope kind, ScopeFactory factory,
                                             std::span<const ScopeDependency> dependencies = {},
                                             std::string_view displayName = {}) noexcept;

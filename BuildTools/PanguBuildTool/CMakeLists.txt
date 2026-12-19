@@ -75,6 +75,8 @@ target_sources(
     PanguBuildTool
     PRIVATE
         Private/BuildLayout.cpp
+        Private/CookFiles.cpp
+        Private/InputCook.cpp
         Private/ProjectManifest.cpp
         Private/RenderAssetDeployment.cpp
         Private/RenderAssetPayload.cpp
@@ -105,6 +107,18 @@ target_compile_options(PanguSceneCookCore PRIVATE -fno-exceptions)
 target_link_libraries(PanguSceneCookCore PRIVATE ThirdParty::NlohmannJson)
 target_include_directories(PanguBuildTool PRIVATE "${sceneSource}/Public" "${sceneSource}/Private/Content")
 target_link_libraries(PanguBuildTool PRIVATE PanguSceneCookCore)
+set(inputSource "${CMAKE_CURRENT_SOURCE_DIR}/../../Source/Runtime/Input")
+add_library(PanguInputCookCore STATIC
+    "${inputSource}/Private/Content/MappingCodec.cpp"
+    "${inputSource}/Private/Content/BindingValidation.cpp"
+    "${inputSource}/Private/Content/InputRecipe.cpp"
+    "${inputSource}/Private/Content/InputIndex.cpp"
+)
+target_include_directories(PanguInputCookCore PUBLIC "${inputSource}/Public" "${inputSource}/Private/Content"
+    PRIVATE "${inputSource}/../Foundation/Public")
+target_compile_options(PanguInputCookCore PRIVATE -fno-exceptions)
+target_link_libraries(PanguInputCookCore PRIVATE ThirdParty::NlohmannJson)
+target_link_libraries(PanguBuildTool PRIVATE PanguInputCookCore)
 add_executable(PanguProjectBuildLauncher Private/ProjectBuildLauncher.cpp)
 target_link_libraries(PanguBuildTool PRIVATE ThirdParty::NlohmannJson)
 target_link_libraries(PanguProjectBuildLauncher PRIVATE ThirdParty::NlohmannJson)

@@ -9,7 +9,7 @@ if(CMAKE_HOST_LINUX OR CMAKE_HOST_APPLE)
     cmake_path(GET executable PARENT_PATH runtime)
     cmake_path(GET executable FILENAME executableName)
     file(COPY "${runtime}/" DESTINATION "${deploy}")
-    file(GLOB rendererLibraries "${deploy}/libPanguRenderer*")
+    file(GLOB rendererLibraries "${deploy}/libPanguRenderer*" "${deploy}/libPanguInput*" "${deploy}/libPanguWindow*")
     _pangu_run_relocated_unix(PanguEngineHost "${deploy}/${executableName}")
     if(rendererLibraries OR NOT exitCode STREQUAL "0" OR NOT output MATCHES "(^|\n)context-closed\r?(\n|$)")
         message(FATAL_ERROR "Relocated headless application failed: ${output}\n${errors}")
@@ -37,7 +37,7 @@ foreach(artifact IN ITEMS "${executable}" ${runtimeLibraries})
     )
     string(TOLOWER "${imports}" imports)
     string(
-        REGEX MATCHALL "[ \t]name: [^\r\n]*(renderer|theforge)[^\r\n]*"
+        REGEX MATCHALL "[ \t]name: [^\r\n]*(renderer|theforge|panguinput|panguwindow)[^\r\n]*"
         matches
         "${imports}"
     )

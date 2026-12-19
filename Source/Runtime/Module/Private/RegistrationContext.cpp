@@ -62,6 +62,25 @@ pg::Status RegistrationContext::Declare(DeclarationId id, std::string_view displ
     return {};
 }
 
+pg::Status RegistrationContext::DeclareData(DeclarationId id, DeclarationId kind, std::span<const std::byte> data,
+                                            std::string_view displayName) noexcept
+{
+    if (const auto declared = Declare(id, displayName); !declared)
+    {
+        return declared;
+    }
+    if (!kind.IsValid())
+    {
+        RegistrationError = MakeModuleError(ModuleError::kInvalidDeclaration);
+        Diagnostics->SetPrimary(*RegistrationError, "invalid data declaration kind");
+        return std::unexpected(*RegistrationError);
+    }
+    auto& declaration = Pending.back();
+    declaration.Kind = kind;
+    declaration.Data.assign(data.begin(), data.end());
+    return {};
+}
+
 pg::Status RegistrationContext::DeclareFactory(DeclarationId id, pg::service::Scope kind, ScopeFactory factory,
                                                std::span<const ScopeDependency> dependencies,
                                                std::string_view displayName) noexcept

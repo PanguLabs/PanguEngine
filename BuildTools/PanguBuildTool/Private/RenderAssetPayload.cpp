@@ -1,4 +1,9 @@
 #include "RenderAssetPayload.h"
+#include "CookFiles.h"
+#include "InputIndex.h"
+#include "InputRecipe.h"
+#include "MappingIdentity.h"
+#include "PathEncoding.h"
 #include "SceneCook.h"
 
 #include <algorithm>
@@ -9,8 +14,13 @@
 #include <filesystem>
 #include <fstream>
 #include <ios>
+#include <limits>
+#include <set>
+#include <span>
+#include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 
 namespace pg::build
 {
@@ -94,10 +104,64 @@ bool HasKtxPayload(std::ifstream& input, std::uintmax_t size)
     const auto mipBytes = ReadWord(input, mipOffset);
     return input && mipBytes == size - mipOffset - sizeof(std::uint32_t) && HasRgbaPayload(mipBytes, width, height);
 }
+bool HasInputPayload(const std::filesystem::path& candidate, std::string_view kind,
+                     const std::filesystem::path& outputs)
+{
+    using namespace input::content;
+    constexpr auto kLimit = std::numeric_limits<std::streamsize>::max();
+    const auto file = cook::ReadBoundedFile(candidate, kLimit);
+    if (!file)
+    {
+        return false;
+    }
+    if (kind == "input")
+    {
+        const auto name = plugin::PathToUtf8(candidate.filename());
+        const auto id = ParseMappingId(std::string_view(name).substr(0, 32));
+        return id && RecipeMember(*id) == "Input/" + name && DecodeRecipe(*id, std::as_bytes(std::span(*file)));
+    }
+    const auto index = DecodeInputIndex(*file);
+    if (!index)
+    {
+        return false;
+    }
+    std::set<std::string> expected;
+    std::ifstream claims(outputs);
+    for (std::string member; std::getline(claims, member);)
+    {
+        if (member.starts_with("Input/"))
+        {
+            expected.insert(std::move(member));
+        }
+    }
+    if (!claims.eof() || expected.erase("Input/index.json") != 1)
+    {
+        return false;
+    }
+    const auto compiledRoot = candidate.parent_path().parent_path();
+    for (const auto& entry : index->Entries)
+    {
+        if (expected.erase(entry.Path) != 1)
+        {
+            return false;
+        }
+        const auto recipe = cook::ReadBoundedFile(compiledRoot / entry.Path, kLimit);
+        if (!recipe || RecipeDigest(std::as_bytes(std::span(*recipe))) != entry.Digest)
+        {
+            return false;
+        }
+    }
+    return expected.empty();
+}
 } // namespace
 
-bool HasCompleteRenderAssetPayload(const std::filesystem::path& candidate, std::string_view kind)
+bool HasCompleteRenderAssetPayload(const std::filesystem::path& candidate, std::string_view kind,
+                                   const std::filesystem::path& outputs)
 {
+    if (kind == "input" || kind == "input-index")
+    {
+        return HasInputPayload(candidate, kind, outputs);
+    }
     if (kind == "scene")
     {
         return HasValidSceneRecipe(candidate);

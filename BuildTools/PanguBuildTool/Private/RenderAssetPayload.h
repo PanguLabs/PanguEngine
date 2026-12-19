@@ -5,5 +5,6 @@
 
 namespace pg::build
 {
-[[nodiscard]] bool HasCompleteRenderAssetPayload(const std::filesystem::path& candidate, std::string_view kind);
+[[nodiscard]] bool HasCompleteRenderAssetPayload(const std::filesystem::path& candidate, std::string_view kind,
+                                                 const std::filesystem::path& outputs = {});
 } // namespace pg::build

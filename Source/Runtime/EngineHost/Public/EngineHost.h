@@ -3,6 +3,7 @@
 #include <HostOperation.h>
 #include <HostStartupConfig.h>
 #include <LogWriter.h>
+#include <ModuleUse.h>
 #include <PanguEngineHostExport.h>
 #include <RegistrationContext.h>
 #include <memory>
@@ -36,6 +37,7 @@ public:
     [[nodiscard]] module::ScopeHandle HostScope() const noexcept;
     [[nodiscard]] Result<std::vector<module::ModuleSnapshot>> InspectModules() const noexcept;
     [[nodiscard]] Result<std::vector<module::RegisteredDeclaration>> InspectDeclarations() const noexcept;
+    [[nodiscard]] Result<module::ModuleUse> AcquireModuleUse(module::ModuleId owner) const noexcept;
     // 重入只返回 Busy，不修改 report；外层操作完成后一次性发布报告。
     [[nodiscard]] Status Start(const HostStartupConfig& config, HostOperationReport& report) noexcept;
     [[nodiscard]] Status BeginShutdown(HostOperationReport& report) noexcept;

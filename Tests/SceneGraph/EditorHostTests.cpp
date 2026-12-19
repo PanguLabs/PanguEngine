@@ -16,6 +16,7 @@
 #include <Error.h>
 #include <HostOperation.h>
 #include <HostStartupConfig.h>
+#include <InputModule.h>
 #include <LogConfig.h>
 #include <ModuleDescriptor.h>
 #include <ModuleIdentity.h>
@@ -926,6 +927,7 @@ TEST_F(EditorPlay, MouseTransitionsReachSimulationInOrder)
             {
                 const auto step = pg::app::ReadSimulationInput(**world);
                 ASSERT_TRUE(step);
+                EXPECT_FALSE(step->Actions.has_value());
                 observed.append_range(step->Keys);
             });
 
@@ -1001,8 +1003,13 @@ class EditorRecovery : public EditorPlay
 protected:
     pg::Status StartHost() override
     {
-        const std::array queries{pg::ecs::QueryEcsModule, QueryFakeEditorRenderer, pg::app::QueryApplicationModule,
-                                 pg::editor::QuerySceneEditorModule};
+        const std::array queries{
+            pg::ecs::QueryEcsModule,
+            QueryFakeEditorRenderer,
+            pg::input::QueryInputModule,
+            pg::app::QueryApplicationModule,
+            pg::editor::QuerySceneEditorModule,
+        };
         return Host.Start({.AdditionalResidentQueries = queries,
                            .ResidentBindings = {},
                            .Modules = {},

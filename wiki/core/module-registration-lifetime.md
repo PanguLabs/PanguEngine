@@ -1,7 +1,7 @@
 # Pangu Module Registration & Lifetime v1
 
 > 设计状态：Frozen（注册、依赖、生命周期与 CodePin 的设计语义）；Public API、二进制入口布局及同步实现未冻结
-> 更新：2026-11-06
+> 更新：2026-12-18
 > 修订：[ADR-0015](../decisions/0015-unified-link-modes-module-manager.md) 统一模式、单库单 Module 与常驻失败例外；实现接口见 [Module API](module-api.md)。
 > 决策：[ADR-0008：统一 Module 注册与生命周期](../decisions/0008-module-registration-lifetime.md)、[ADR-0011：Module API 行为契约](../decisions/0011-module-api-behavior-contract.md)
 > 权威边界：[Plugin / Module](plugin-module.md)、[Service](service.md)、[Memory](memory-management.md)、[EngineHost](engine-host.md)
@@ -23,6 +23,8 @@
 非目标：Plugin 分发/安装清单、完整 Hot Reload/Hot Swap、Provider 选择算法、具体 Error Domain 编码、所有 C++ Public API/ABI 布局、移动端运行时动态装载政策。
 
 ## 2. 身份与数据所有权
+
+注册事务可按非零 `DeclarationId Kind` 发布自有字节数据。复制 `RegisteredDeclaration` 得到的载荷可跨卸载读取。声明消费者若在整个会话期间需要所有者继续接纳业务，应在接纳声明时取得该代际的 `ModuleUse`，在会话回滚或收尾完成后释放。持有期间单模块卸载在关闭业务入口之前返回依赖占用。会话访问具体资源时仍需相应的实例借用。整体关闭停止新的获取，并在使用凭证退出后继续推进。[ADR-0027](../decisions/0027-module-declaration-use.md)
 
 - `ModuleId` 是稳定的**逻辑代码单元身份**，不得依赖内存地址、加载顺序、`std::hash` 或运行时递增序号；与 `PluginId`、Service Contract Identity、Error Domain ID 分离。
 - v1 每个受管装载域中，一个逻辑 ModuleId 同时至多有一个生效版本；相同身份的重复装载及不同版本并存均必须拒绝。身份占位从装载预留持续到回滚/卸载清理完成；Quiescing、Busy 或失败待清理的记录仍占用该身份，不能因此装入第二份。多代际并存仅属于未来 Hot Reload 专题。多个 EngineHost 并行运行也不是 v1 已承诺的能力。

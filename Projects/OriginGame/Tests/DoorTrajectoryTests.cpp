@@ -6,6 +6,7 @@
 #include <GameEntry.h>
 #include <HostOperation.h>
 #include <HostStartupConfig.h>
+#include <InputModule.h>
 #include <LogTypes.h>
 #include <PanguApplication.h>
 #include <RendererModule.h>
@@ -115,9 +116,7 @@ TEST(DoorTrajectory, GameEntryAndEditorPlayMatchEveryFixedStep)
     engine::EngineHost host;
     engine::HostOperationReport report;
     const std::array queries{
-        ecs::QueryEcsModule,
-        renderer::QueryRendererModule,
-        app::QueryApplicationModule,
+        ecs::QueryEcsModule, renderer::QueryRendererModule, input::QueryInputModule, app::QueryApplicationModule,
         QueryModule,
     };
     const engine::HostStartupConfig startup{

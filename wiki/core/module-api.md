@@ -1,7 +1,7 @@
 # Pangu ModuleDescriptor & Registration API v1
 
 > 状态：**Partially Frozen**。身份、依赖、注册、Scope、代码驻留和操作后置条件是现行行为契约；Public C++ 签名、布局、ABI 和长期封装 API 未冻结。
-> 更新：2026-11-13
+> 更新：2026-12-18
 > 决策：[ADR-0015：统一链接模式与 ModuleManager](../decisions/0015-unified-link-modes-module-manager.md)，保留 ADR-0010/0011 未被替代的行为；源码交付边界沿用 ADR-0014。
 > 代码状态：Task 1–7 已实现统一模式、ModuleManager、原生 Loader、Pin 和动态 Scope。实际平台/模式、首轮与重跑、限制见[正式验收记录](../../docs/superpowers/plans/2026-11-06-module-manager-link-modes-validation.md)，不从设计状态推断平台已通过。
 
@@ -49,7 +49,9 @@ Load 对显式候选整批接纳：检查输入、预算/已知身份，取得�
 
 ## 5. 注册与 Scope 装配
 
-RegistrationContext 是带 Module Owner 的声明事务，不是全局 ServiceLocator。注册只暂存、验证并提交可重复装配的拥有型工厂；每次装载至多注册一次，不直接启动全部 Scope。具体接口为 RegistrationScope、ScopeFactory、ScopeBuildContext、ScopeAccess/ScopeBorrow；完整 Contract Provider 选择与业务 Registry API 仍属后续。
+RegistrationContext 是带 Module Owner 的声明事务。每次装载至多注册一次，统一提交元数据和可重复装配的拥有型工厂。具体接口为 RegistrationScope、ScopeFactory、ScopeBuildContext、ScopeAccess/ScopeBorrow；完整 Contract Provider 选择与业务 Registry API 仍属后续。
+
+`DeclareData(id, kind, data, displayName)` 要求有效的声明身份与类型身份，允许空载荷。事务在调用返回前复制字节和显示名。每项与普通声明、工厂共用 ID 冲突检查和每次注册 256 项、每个注册域 4096 项的预算。任一声明失败都会锁存首错，整次注册无可见结果。提交后 `RegisteredDeclaration::Kind` 与 `Data` 随该记录发布和撤销，普通声明与工厂的这两个字段分别为零和空。宿主的 `InspectDeclarations()` 返回拥有数据的快照。[ADR-0027](../decisions/0027-module-declaration-use.md)
 
 Concrete Service 可由 Owner 强类型持有/注入，不强迫注册。Host/Context/World 表示 Scope 种类，ScopeHandle 标识具体 Owner；声明与实例分开持有。Module 初次 Activate 装配全部已有 Ready Scope，全部成功才开放 Module 闸门；之后 CreateScope 只装配当前 Active Module，不重跑 Register。新 Scope 失败只回滚本次，已有 Scope 可继续；初次 Activate 失败则清理该 Module 的全部初次装配。
 
@@ -82,6 +84,7 @@ ModuleHandle 含 Domain、Slot、Generation，零值无效；代际从 1 开始�
 | Create(declarations, residentQueries, selections, report) | 必须含 Foundation/Module 两基础根；接纳常驻集合后仍 Loaded，宿主自行按依赖顺序 Register/Activate，无重复 OS Load |
 | Load(candidates, selections, report) | 非空显式批次整体交付，单次失败无部分成功句柄；Modular 普通候选必须 SHARED，Monolithic 必须 STATIC |
 | Register/Activate(handle, report) | 前置拒绝不改状态；执行失败保留原错，可卸载记录进入单记录清理，常驻记录请求整体 Shutdown |
+| AcquireUse(handle) | 对当前代际已交付、Active 且业务入口开放的记录取得仅移动凭证。与管理操作串行，重入返回 Busy，可跨线程释放 |
 | BeginUnload/TryFinishUnload(handle, report) | 常驻一律拒绝；仍有有效依赖方先拒绝。可卸载记录关闭新业务，逐步清理，成功才失效句柄/释放身份 |
 | CreateScope/BeginCloseScope/TryFinishCloseScope | 新 Scope 局部事务；独立关闭子先父，父有子记录不能完成关闭，根只能随整体 Shutdown 关闭 |
 | PollCleanup(report) | 推进失败批次、未交付 Scope、待清理记录和已请求 Shutdown；不独立确认常驻退出 |
@@ -90,6 +93,8 @@ ModuleHandle 含 Domain、Slot、Generation，零值无效；代际从 1 开始�
 Foundation 固定 ID `9f80b25853204dfba45ae9d87c9a1201`，Module Runtime 固定 ID `c0e3457b71fb49e39d0c8c0b232ea402`，版本均 1.0.0、协议 1，后者 Required 前者。BuiltinResidentQueries 返回两原生 Query。常驻 Register/Activate **执行失败**在同次操作请求整体关闭，报告 CleanupOwner=kManagerShutdown；前置拒绝不触发。原始报告销毁后仍可 Poll/Finish 读取原错，普通 TryFinishUnload 仍拒绝。资源排空期间保留常驻诊断句柄，最终确认不释放宿主原生持有，也不能原地重启同一 Manager。
 
 ### 6.2 代码驻留、清理顺序与原生成功含义
+
+`EngineHost::AcquireModuleUse(owner)` 仅在 Ready 宿主按身份解析当前记录。只要尚有 `ModuleUse`，单独卸载可卸载记录就以 `kDependencyInUse` 拒绝，记录保持 Active，业务 Pin 仍可获得。最后一份凭证退出后由管理方重新发起卸载。整体关闭立即禁止新获取，已有凭证使所属 Module 的清理保持待完成并返回可重试的 Busy。宿主应在关闭前排空使用这些声明的会话。凭证释放只更新该代际的计数。[ADR-0027](../decisions/0027-module-declaration-use.md)
 
 ModuleCodePin 是仅移动代码保护，TryPinForBusiness 仅在 Active 且业务闸门开放时成功；ScopeBorrow 保护实例及必要代码，ScopeAccess 本身不保活实例。槽位发布/回收与 Pin 解析共享 AdmissionMutex，回收关闭旧闸门；锁内不执行用户回调或 OS 装卸。管理器基本持有、外部 Pin、Borrow 和内部资源依赖分开计数。
 

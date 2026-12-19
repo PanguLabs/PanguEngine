@@ -8,6 +8,7 @@
 #include <EcsModule.h>
 #include <EngineHost.h>
 #include <GameEntry.h>
+#include <InputModule.h>
 #include <ModuleManager.h>
 #include <RendererModule.h>
 #include <SceneContentTypes.h>
@@ -151,7 +152,12 @@ Status RunAndroidProject(const ANativeActivity& activity, GraphicsApplicationPla
     const auto directory = std::filesystem::path{image.dli_fname}.parent_path();
     AppendSharedGameModules(modules, [&](const char* name) { return directory / name; });
 #endif
-    constexpr std::array kQueries{renderer::QueryRendererModule, QueryApplicationModule, ecs::QueryEcsModule};
+    constexpr std::array kQueries{
+        renderer::QueryRendererModule,
+        input::QueryInputModule,
+        QueryApplicationModule,
+        ecs::QueryEcsModule,
+    };
     const auto run = [&](engine::EngineHost& host)
     {
         return RunActivityEntry(host, kGameModule, kGameName, *scene, platform,

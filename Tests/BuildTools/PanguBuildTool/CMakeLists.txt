@@ -1,5 +1,17 @@
 cmake_minimum_required(VERSION 4.0)
 
+if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    message(FATAL_ERROR "PanguBuildTool tests require Clang.")
+endif()
+
+pangu_register_test(
+    NAME InputCook
+    COMMAND "${CMAKE_COMMAND}" "-DPANGU_TOOL_EXE=$<TARGET_FILE:PanguBuildTool>"
+        "-DPANGU_ENGINE_ROOT=${PANGU_ENGINE_ROOT}" "-DPANGU_TEST_ROOT=${PANGU_TEST_ARTIFACT_ROOT}/InputCook"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/InputCookTests.cmake"
+    AREA build BOUNDARY system TIER precommit BUILD_TARGETS PanguBuildTool REQUIRES subprocess
+)
+
 pangu_require_googletest(RTTI ON)
 if(TARGET PanguBuildOptions)
     message(FATAL_ERROR "BuildTools tests must not import the Runtime PanguBuildOptions policy")

@@ -29,6 +29,11 @@ foreach(label IN ITEMS A B)
     file(WRITE "${project}/Config/Nested/shared.txt" "${label} config\n")
     file(WRITE "${project}/Config/${label}.txt" "${label}\n")
 endforeach()
+set(inputId "00000000000000000000000000000001")
+file(APPEND "${projectA}/Project.toml" "\n[assets]\ninputMappings = [{id='${inputId}',path='Nested/registered.input.json'}]\n")
+file(COPY_FILE "${PANGU_ENGINE_SOURCE_DIR}/Tests/Input/Fixtures/Gameplay.input.json"
+    "${projectA}/Assets/Nested/registered.input.json")
+file(WRITE "${projectA}/Assets/Nested/ordinary.input.json" "unregistered")
 _pangu_pin_integration_projects("${engine}" "${projectB}" Scripts Templates/Android)
 
 _pangu_run_project_command(
@@ -123,6 +128,12 @@ function(check_package project name mode phase)
         set(other FixtureGameB)
         set(label A)
         set(otherLabel B)
+        if(EXISTS "${unpacked}/assets/Assets/Nested/registered.input.json" OR
+                NOT EXISTS "${unpacked}/assets/Assets/Nested/ordinary.input.json" OR
+                NOT EXISTS "${unpacked}/assets/CompiledAssets/Input/${inputId}.input.recipe" OR
+                NOT EXISTS "${unpacked}/assets/CompiledAssets/Input/index.json")
+            message(FATAL_ERROR "Incorrect packaged input mapping members for ${name}")
+        endif()
     else()
         set(other FixtureGameA)
         set(label B)

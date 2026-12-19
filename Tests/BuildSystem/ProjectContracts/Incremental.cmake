@@ -23,6 +23,13 @@ file(
 file(COPY "${PANGU_ENGINE_SOURCE_DIR}/BuildTools/PanguBuildTool" DESTINATION "${mirror}/BuildTools")
 set(platformHeader "Source/Runtime/Foundation/Public/PanguPlatform.h")
 file(COPY "${PANGU_ENGINE_SOURCE_DIR}/${platformHeader}" DESTINATION "${mirror}/Source/Runtime/Foundation/Public")
+file(COPY "${PANGU_ENGINE_SOURCE_DIR}/Source/Runtime/Foundation/Public/PortableAssetPath.h"
+    DESTINATION "${mirror}/Source/Runtime/Foundation/Public")
+set(inputSource "Source/Runtime/Input")
+file(COPY "${PANGU_ENGINE_SOURCE_DIR}/${inputSource}/Private/Content" DESTINATION "${mirror}/${inputSource}/Private")
+foreach(header IN ITEMS InputAction.h InputEvent.h InputMapping.h InputManifest.h)
+    file(COPY "${PANGU_ENGINE_SOURCE_DIR}/${inputSource}/Public/${header}" DESTINATION "${mirror}/${inputSource}/Public")
+endforeach()
 set(cookSource "Source/Runtime/ECS")
 file(COPY "${PANGU_ENGINE_SOURCE_DIR}/${cookSource}/Private/Content" DESTINATION "${mirror}/${cookSource}/Private")
 foreach(header IN ITEMS SceneBuiltinSchema.h SceneContentTypes.h SceneTransform.h)
@@ -128,7 +135,7 @@ if(CMAKE_HOST_WIN32)
 endif()
 set(tool "${binary}/BuildTools/PanguBuildTool/PanguBuildTool${executableSuffix}")
 foreach(toolInput IN ITEMS BuildTools/PanguBuildTool/Private/PluginJson.cpp "${platformHeader}"
-        "${cookSource}/Private/Content/SceneDocumentCodec.cpp")
+        "${cookSource}/Private/Content/SceneDocumentCodec.cpp" "${inputSource}/Private/Content/InputRecipe.cpp")
     file(
         TIMESTAMP "${tool}"
         before

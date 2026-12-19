@@ -31,6 +31,9 @@ abstract class StageForgeAssets : DefaultTask() {
     @get:Input
     abstract val compiledAssetFiles: SetProperty<String>
 
+    @get:Input
+    abstract val inputSources: SetProperty<String>
+
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val projectAssets: ConfigurableFileCollection
@@ -66,7 +69,10 @@ abstract class StageForgeAssets : DefaultTask() {
                     rename { member.substringAfterLast('/') }
                 }
             }
-            into("Assets") { from(projectAssets) }
+            into("Assets") {
+                from(projectAssets)
+                exclude { it.relativePath.pathString in inputSources.get() }
+            }
             into("Config") { from(projectConfig) }
         }
     }
@@ -203,7 +209,11 @@ androidComponents.onVariants { variant ->
         gpuData.set(forge.file("Common_3/OS/Android/android_gpu.data"))
         gpuConfig.set(androidTemplate.file("GPUCfg/gpu.cfg"))
         compiledAssetFiles.convention(emptySet())
+        inputSources.convention(emptySet())
         if (selectedProject != null) {
+            inputSources.set(providers.fileContents(nativeShaderRoot.file("InputSources.txt")).asText.map {
+                it.lineSequence().filter(String::isNotEmpty).toSet()
+            })
             projectAssets.from(selectedProject.resolve("Assets"))
             projectConfig.from(selectedProject.resolve("Config"))
             compiledShaders.set(layout.dir(providers.fileContents(nativeShaderRoot.file("ShaderRoot.txt")).asText.map { file(it) }))
@@ -225,6 +235,7 @@ androidComponents.onVariants { variant ->
         )
         tasks.matching { it.name in assetConsumers }.configureEach {
             inputs.property("panguCompiledAssetFiles", stageForgeAssets.flatMap { it.compiledAssetFiles })
+            inputs.property("panguInputSourceFiles", stageForgeAssets.flatMap { it.inputSources })
         }
     }
 }

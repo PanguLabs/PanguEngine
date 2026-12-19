@@ -7,6 +7,7 @@
 #include <GameEntry.h>
 #include <HostOperation.h>
 #include <HostStartupConfig.h>
+#include <InputModule.h>
 #include <LogTypes.h>
 #include <ModuleDescriptor.h>
 #include <PanguApplication.h>
@@ -235,7 +236,11 @@ Status RunGameGraphics(const engine::EngineHost& host, GraphicsApplicationPlatfo
 
 Status RunGraphicsApplication(GraphicsApplicationPlatform& platform, GameEntry& entry) noexcept
 {
-    const std::array<module::QueryModuleFn, 2> queries{renderer::QueryRendererModule, QueryApplicationModule};
+    const std::array<module::QueryModuleFn, 3> queries{
+        renderer::QueryRendererModule,
+        input::QueryInputModule,
+        QueryApplicationModule,
+    };
     const engine::HostStartupConfig config{
         .AdditionalResidentQueries = queries,
         .ResidentBindings = {},

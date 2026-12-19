@@ -32,6 +32,11 @@ void World::RequestStop() noexcept { Scene.Retire(); }
 
 Result<bool> World::Progress(double deltaSeconds) noexcept
 {
+    return Progress(deltaSeconds, [] noexcept -> Status { return {}; });
+}
+
+Result<ecs_ftime_t> World::BeginProgress(double deltaSeconds) noexcept
+{
     if (const auto admission = Scene.CheckAdmission(); !admission)
     {
         return std::unexpected(admission.error());
@@ -52,6 +57,16 @@ Result<bool> World::Progress(double deltaSeconds) noexcept
         return std::unexpected(safe.error());
     }
     Scene.Progressing = true;
+    return delta;
+}
+
+Result<bool> World::FinishProgress(ecs_ftime_t delta, Status prepared) noexcept
+{
+    if (!prepared)
+    {
+        Scene.Progressing = false;
+        return std::unexpected(prepared.error());
+    }
     const bool running = NativeWorld.progress(delta);
     Scene.Progressing = false;
     // 即使系统调用 quit，本轮 flecs 遍历已经结束，仍需处理安全点。

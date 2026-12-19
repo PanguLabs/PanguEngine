@@ -84,6 +84,12 @@ file(COPY "${projectFixtures}/FixtureEnginePlugins/" DESTINATION "${engine}/Plug
 file(COPY "${PANGU_ENGINE_SOURCE_DIR}/Tests/BuildSystem/Fixtures/ProjectBehavior"
     DESTINATION "${engine}/Projects")
 set(source "${engine}/Projects/ProjectBehavior")
+if(platform STREQUAL iOS)
+    set(inputId "00000000000000000000000000000001")
+    file(MAKE_DIRECTORY "${source}/Assets/Input")
+    file(COPY "${PANGU_ENGINE_SOURCE_DIR}/Tests/Input/Fixtures/Gameplay.input.json" DESTINATION "${source}/Assets/Input")
+    file(APPEND "${source}/Project.toml" "\n[assets]\ninputMappings = [{id='${inputId}', path='Input/Gameplay.input.json'}]\n")
+endif()
 file(
     APPEND "${source}/cmake/PanguProject/Project.cmake"
     [=[
@@ -150,6 +156,14 @@ _pangu_run_project_command(PASS "" "${CMAKE_COMMAND}" --build "${producer}"
 foreach(target IN ITEMS MobileHost MyGameEcsHost)
     _pangu_build_project_fixture("${target}")
 endforeach()
+if(platform STREQUAL iOS)
+    _pangu_build_project_fixture(ProjectBehaviorForGame)
+    set(bundle "${binary}/Bin/ProjectBehavior.app")
+    if(EXISTS "${bundle}/Assets/Input/Gameplay.input.json" OR NOT EXISTS "${bundle}/CompiledAssets/Input/index.json"
+            OR NOT EXISTS "${bundle}/CompiledAssets/Input/${inputId}.input.recipe")
+        message(FATAL_ERROR "Incorrect packaged input mapping members in ${bundle}")
+    endif()
+endif()
 if(PANGU_TARGET_PRESET STREQUAL "android-arm64")
     _pangu_build_project_fixture(MobileHostCaller)
     _pangu_build_project_fixture(MyGameEcsHostCaller)

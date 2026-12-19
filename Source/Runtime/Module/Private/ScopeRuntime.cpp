@@ -439,8 +439,11 @@ struct ScopeRuntime::State
         return std::ranges::any_of(Modules,
                                    [&](auto& module)
                                    {
-                                       if (module.Record->Descriptor.Id == id ||
-                                           module.Record->State == ModuleState::kUnloaded)
+                                       if (module.Record->Descriptor.Id == id)
+                                       {
+                                           return module.Record->Uses.load(std::memory_order_acquire) != 0;
+                                       }
+                                       if (module.Record->State == ModuleState::kUnloaded)
                                        {
                                            return false;
                                        }
@@ -1155,6 +1158,7 @@ struct ScopeRuntime::State
                         ++count;
                     }
                 }
+                count += module.Record->Uses.load(std::memory_order_acquire);
                 if (count != 0)
                 {
                     AddWait(report, {.Kind = ModuleWaitKind::kDependency,

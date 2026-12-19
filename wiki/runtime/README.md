@@ -9,6 +9,7 @@
 | 功能领域 | 已确定 | 尚未冻结 |
 | --- | --- | --- |
 | ECS | **flecs v4.2.0**。已交付并验收原生 API、登记、推进与 World 关闭顺序。[首版 World 契约](ecs.md) | 公开 C++ API/ABI、后续 Meta/Task 集成 |
+| Input | [平台无关输入与动作映射](input.md)，包括合成输入、模拟步与源/Recipe 加载 | 原生设备接线与窗口、编辑器集成 |
 | Rendering | 底层库采用 **The Forge v1.63**，固定提交 [`7443530ef7e888771f307de74b7872becfd64450`](https://github.com/ConfettiFX/The-Forge/tree/7443530ef7e888771f307de74b7872becfd64450)。正式场景管线已选用 [TVB 2.0](../decisions/0023-visibility-buffer-2.md)，待接入。首版清屏呈现的目标平台为 Windows、Linux、macOS、Android 和 iOS。Windows 已通过实际窗口呈现验收。Linux 和 Android 的图形应用使用 Forge Vulkan，参见[真机测试入口](../../Tests/Renderer/README.md)和[平台验证记录](../../docs/superpowers/plans/2026-11-20-renderer-forge-igraphics.md)。 | Renderer 接口、TVB 2.0 的平台覆盖、Shader/Material、场景与编辑器预览 |
 
 ECS 的桌面运行和移动链接覆盖见[最终验收](../../docs/superpowers/plans/2026-11-18-ecs-world.md#ecs-交付验收)。Renderer 首版由 Engine 向 Project 提供 Application 入口，源码位于 `Source/Runtime/Application/`。Renderer 采用原版 Forge `IGraphics` 公开接口，平台验收口径见 [Renderer 接入规格](../../docs/superpowers/specs/2026-11-20-renderer-forge-igraphics-design.md)。
@@ -29,7 +30,7 @@ Prefab 更新按稳定身份保留各次放置的显式字段覆盖。源删除�
 
 ## 待独立规范
 
-Asset/Resource/Streaming、VFS/Package、Input、Physics、Audio、UI、Editor、Gameplay、Networking 等根据实现进展分别撰写规范。目录中的功能组织既不要求一个目录等于一个 Module，也不要求每种功能注册 Service。
+Asset/Resource/Streaming、VFS/Package、Physics、Audio、UI、Editor、Gameplay、Networking 等根据实现进展分别撰写规范。目录中的功能组织既不要求一个目录等于一个 Module，也不要求每种功能注册 Service。
 
 ## 跨层依赖
 

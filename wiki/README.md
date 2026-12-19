@@ -56,6 +56,7 @@
 
 ## Runtime
 
+- [平台无关输入与动作映射](runtime/input.md) 记录模拟步借用、会话寿命、映射加载及部署校验。
 - [Runtime 功能目录](runtime/README.md)：flecs / The Forge 选型；具体集成实现尚未冻结。
 
 ## 架构决策记录（ADR）

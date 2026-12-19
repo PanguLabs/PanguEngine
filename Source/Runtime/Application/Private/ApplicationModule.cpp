@@ -1,5 +1,6 @@
 #include <ApplicationModule.h>
 
+#include <InputModule.h>
 #include <ModuleDescriptor.h>
 #include <RendererModule.h>
 #include <Result.h>
@@ -11,6 +12,7 @@ namespace pg::app
 namespace
 {
 constexpr std::array kDependencies{
+    module::ModuleDependency{.Id = input::kInputModuleId, .Version = {.Major = 1}},
     module::ModuleDependency{.Id = renderer::kRendererModuleId, .Version = {.Major = 1}},
 };
 constexpr module::ModuleDefinition kDefinition{

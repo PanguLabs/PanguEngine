@@ -233,12 +233,56 @@ Outcome CheckDesiredAssetSpellings(const fs::path& root, const fs::path& rawProb
     }
     return {};
 }
+
+Outcome CollectExcludedFiles(const fs::path& root, const fs::path& exclusions, DirectoryEntries& directories,
+                             const RetiringFiles& retiringFiles, Members& blockers)
+{
+    const auto excluded = ReadMembers(exclusions);
+    if (!excluded)
+    {
+        return std::unexpected(excluded.error());
+    }
+    for (const auto& key : *excluded)
+    {
+        const auto inspect = [&](const fs::path& actual, const fs::path&, bool file) -> VisitOutcome
+        {
+            std::error_code error;
+            const auto status = fs::symlink_status(actual, error);
+            if (status.type() == fs::file_type::not_found)
+            {
+                return PathWalk::kStop;
+            }
+            if (error)
+            {
+                return std::unexpected("Cannot inspect excluded package member: " + PathToUtf8(actual));
+            }
+            if (!file)
+            {
+                return fs::is_directory(status) ? PathWalk::kContinue : PathWalk::kStop;
+            }
+            const auto owner = retiringFiles.find(actual);
+            if (!fs::is_regular_file(status) || owner == retiringFiles.end())
+            {
+                return std::unexpected("Excluded package destination occupied: " + PathToUtf8(actual));
+            }
+            // 排除键可用另一种拼写访问同一目录项，按原归属键校验摘要与执行清退。
+            blockers.insert(owner->second);
+            return PathWalk::kContinue;
+        };
+        if (auto checked = VisitMember(root, project::PackageMemberSpelling(root, key), directories, inspect); !checked)
+        {
+            return checked;
+        }
+    }
+    return {};
+}
 } // namespace
 
 std::expected<void, std::string> PreflightRenderAssetDeployment(const fs::path& root, const fs::path& outputs,
                                                                 const fs::path& verifiedOwners,
                                                                 const fs::path& requiredRetirements,
-                                                                const fs::path& rawSpellingProbe)
+                                                                const fs::path& rawSpellingProbe,
+                                                                const fs::path& excludedMembers)
 {
     const auto desired = ReadMembers(outputs);
     const auto verified = ReadMembers(verifiedOwners);
@@ -324,6 +368,13 @@ std::expected<void, std::string> PreflightRenderAssetDeployment(const fs::path& 
             return checked;
         }
     }
+    if (!excludedMembers.empty())
+    {
+        if (auto checked = CollectExcludedFiles(root, excludedMembers, directories, retiringFiles, blockers); !checked)
+        {
+            return checked;
+        }
+    }
     if (!requiredRetirements.empty())
     {
         std::ofstream report(requiredRetirements);
@@ -389,8 +440,17 @@ std::expected<void, std::string> CheckRenderAssetDestination(const fs::path& roo
                                                              const fs::path& outputs, const fs::path& candidate,
                                                              std::string_view kind)
 {
-    if (!HasCompleteRenderAssetPayload(candidate, kind))
+    if ((kind == "input" && (key.parent_path() != "Input" || candidate.filename() != key.filename())) ||
+        (kind == "input-index" && key != "Input/index.json"))
     {
+        return std::unexpected("Invalid input deployment member: " + PathToUtf8(key));
+    }
+    if (!HasCompleteRenderAssetPayload(candidate, kind, outputs))
+    {
+        if (kind == "input" || kind == "input-index")
+        {
+            return std::unexpected("Invalid input deployment payload: " + PathToUtf8(key));
+        }
         return std::unexpected(
             (kind == "scene" ? "Invalid scene recipe" : "Incomplete Forge " + std::string(kind) + " payload") +
             " for " + PathToUtf8(key));

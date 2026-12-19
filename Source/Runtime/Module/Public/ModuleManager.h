@@ -4,6 +4,7 @@
 #include <ModuleDescriptor.h>
 #include <ModuleMetaBorrow.h>
 #include <ModuleOperation.h>
+#include <ModuleUse.h>
 #include <PanguModuleExport.h>
 #include <Result.h>
 #include <filesystem>
@@ -109,6 +110,7 @@ public:
     [[nodiscard]] Status BeginUnload(ModuleHandle handle, ModuleOperationReport& destination) noexcept;
     [[nodiscard]] Status TryFinishUnload(ModuleHandle handle, ModuleOperationReport& destination) noexcept;
     [[nodiscard]] Result<ModuleCodePin> TryPinForBusiness(ModuleHandle handle) const noexcept;
+    [[nodiscard]] Result<ModuleUse> AcquireUse(ModuleHandle handle) const noexcept;
     [[nodiscard]] std::optional<ModuleHandle> Find(ModuleId id) const noexcept;
     [[nodiscard]] Result<ModuleSnapshot> Inspect(ModuleHandle handle) const noexcept;
     [[nodiscard]] std::vector<ModuleHandle> Modules() const;

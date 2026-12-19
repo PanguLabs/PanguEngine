@@ -1,0 +1,11 @@
+cmake_minimum_required(VERSION 4.0)
+include("${PANGU_ENGINE_SOURCE_DIR}/cmake/ValidateBuildEnvironment.cmake")
+include("${PANGU_ENGINE_SOURCE_DIR}/cmake/PanguProjectConsumer.cmake")
+set(PANGU_PROJECT_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/Project.toml")
+pangu_initialize_project_launcher()
+project(InputProject LANGUAGES C CXX)
+if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    message(FATAL_ERROR "InputProject requires Clang")
+endif()
+pangu_configure_project_consumer(MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/Project.toml"
+    ENGINE_ROOT "${PANGU_ENGINE_SOURCE_DIR}" ENGINE_BUILD "${PANGU_ENGINE_BUILD_ROOT}")

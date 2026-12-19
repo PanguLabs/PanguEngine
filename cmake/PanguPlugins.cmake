@@ -77,6 +77,7 @@ function(pangu_discover_plugins)
     file(REAL_PATH "${toolRoot}/../../Source/Runtime/Foundation/Public/PanguPlatform.h" platformHeader)
     file(REAL_PATH "${toolRoot}/../../Source/Runtime/Foundation/Public/PortableAssetPath.h" assetPathHeader)
     get_filename_component(sceneSource "${toolRoot}/../../Source/Runtime/ECS" ABSOLUTE)
+    get_filename_component(inputSource "${toolRoot}/../../Source/Runtime/Input" ABSOLUTE)
     set(thirdParty "${toolRoot}/../../Source/ThirdParty/TomlPlusPlus")
     file(REAL_PATH "${thirdParty}" thirdParty)
     file(REAL_PATH "${toolRoot}/../../Source/ThirdParty/NlohmannJson" jsonSource)
@@ -104,6 +105,24 @@ function(pangu_discover_plugins)
         "${toolRoot}/Private/RenderAssetPayload.h"
         "${toolRoot}/Private/SceneCook.cpp"
         "${toolRoot}/Private/SceneCook.h"
+        "${toolRoot}/Private/CookFiles.cpp"
+        "${toolRoot}/Private/CookFiles.h"
+        "${toolRoot}/Private/InputCook.cpp"
+        "${toolRoot}/Private/InputCook.h"
+        "${inputSource}/Public/InputAction.h"
+        "${inputSource}/Public/InputEvent.h"
+        "${inputSource}/Public/InputMapping.h"
+        "${inputSource}/Public/InputManifest.h"
+        "${inputSource}/Private/Content/BindingSchema.h"
+        "${inputSource}/Private/Content/BindingValidation.cpp"
+        "${inputSource}/Private/Content/InputRecipe.cpp"
+        "${inputSource}/Private/Content/InputIndex.cpp"
+        "${inputSource}/Private/Content/InputIndex.h"
+        "${inputSource}/Private/Content/InputRecipe.h"
+        "${inputSource}/Private/Content/MappingCodec.cpp"
+        "${inputSource}/Private/Content/MappingCodec.h"
+        "${inputSource}/Private/Content/MappingIdentity.h"
+        "${inputSource}/Private/Content/MappingJson.h"
         "${sceneSource}/Public/SceneBuiltinSchema.h"
         "${sceneSource}/Public/SceneContentTypes.h"
         "${sceneSource}/Public/SceneTransform.h"

@@ -18,6 +18,7 @@
 #endif
 #ifdef PG_PROJECT_HAS_APPLICATION
 #include <ApplicationModule.h>
+#include <InputModule.h>
 #include <RendererModule.h>
 #endif
 #if defined(PG_PROJECT_HAS_APPLICATION) || defined(PG_PROJECT_EDITOR_SCENE)
@@ -760,14 +761,21 @@ int LaunchProject(const fs::path& manifest, [[maybe_unused]] const fs::path& sce
 #endif
     std::span<const module::QueryModuleFn> residentQueries;
 #ifdef PG_PROJECT_HAS_APPLICATION
-    const std::array queries{renderer::QueryRendererModule, app::QueryApplicationModule, ecs::QueryEcsModule};
+    const std::array queries{
+        renderer::QueryRendererModule,
+        input::QueryInputModule,
+        app::QueryApplicationModule,
+        ecs::QueryEcsModule,
+    };
     if (selection.Owner.IsValid())
     {
         residentQueries = queries;
     }
 #ifdef PG_PROJECT_DESKTOP_EDITOR
-    const std::array editorQueries{renderer::QueryRendererModule, app::QueryApplicationModule, ecs::QueryEcsModule,
-                                   editor::QuerySceneEditorModule};
+    const std::array editorQueries{
+        renderer::QueryRendererModule, input::QueryInputModule,        app::QueryApplicationModule,
+        ecs::QueryEcsModule,           editor::QuerySceneEditorModule,
+    };
     if (desktopEdit)
     {
         residentQueries = editorQueries;

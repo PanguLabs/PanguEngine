@@ -415,6 +415,10 @@ function(pangu_deploy_project_game projectTarget host)
         "${PANGU_PROJECT_OWNER_SOURCE}/Config/*"
         "${PANGU_PROJECT_OWNER_SOURCE}/Assets/*"
     )
+    get_property(mappingSources TARGET "${projectTarget}" PROPERTY PANGU_INPUT_MAPPING_SOURCES)
+    foreach(key IN LISTS mappingSources)
+        list(REMOVE_ITEM resources "Assets/${key}")
+    endforeach()
     set(packageManifest "${state}/Project.run.json")
     list(JOIN resources "\n" resourceLines)
     file(CONFIGURE OUTPUT "${state}/Resources.txt" CONTENT "@resourceLines@" @ONLY NEWLINE_STYLE LF)

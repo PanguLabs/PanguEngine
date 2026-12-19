@@ -1,6 +1,7 @@
 #include "ProjectManifest.h"
 #include "AssetCaseFolding.h"
 #include "AssetUnicodeNormalization.h"
+#include "MappingIdentity.h"
 #include "PathEncoding.h"
 #include "PluginJson.h"
 #include "PluginManifest.h"
@@ -9,7 +10,16 @@
 // toml++ 通过公开的聚合头提供解析接口，include-cleaner 无法识别该边界。
 #include <toml++/toml.h> // IWYU pragma: keep
 
+#include <InputManifest.h>
+#include <InputMapping.h>
+#include <PanguPlatform.h>
 #include <PortableAssetPath.h>
+#if PG_PLATFORM_WINDOWS
+#include <Windows.h> // IWYU pragma: keep
+#include <fileapi.h>
+#include <handleapi.h>
+#include <minwinbase.h>
+#endif
 #include <SceneContentTypes.h>
 #include <algorithm>
 #include <array>
@@ -58,6 +68,7 @@ struct ProjectManifest
     std::vector<std::string> BaseColorTextures;
     std::vector<SceneAssetEntry> SceneAssets;
     std::optional<std::string> SceneSchema;
+    input::InputManifest Input;
 };
 
 [[nodiscard]] std::unexpected<std::string> Failure(const fs::path& path, std::string_view reason)
@@ -436,9 +447,18 @@ struct AssetField
     return {};
 }
 
+struct RegisteredAssetClaims
+{
+    std::set<input::MappingId> Ids;
+    AssetOutputs Sources;
+    AssetOutputs Outputs;
+    AssetDirectorySpellings SourceDirectories;
+    AssetDirectorySpellings OutputDirectories;
+};
+
 [[nodiscard]] std::expected<std::vector<std::string>, std::string>
 ParseAssetPaths(toml::node_view<const toml::node> node, AssetField field, const fs::path& manifest,
-                AssetOutputs& outputs)
+                AssetOutputs& outputs, RegisteredAssetClaims* inputClaims)
 {
     std::vector<std::string> assets;
     if (!node)
@@ -460,6 +480,15 @@ ParseAssetPaths(toml::node_view<const toml::node> node, AssetField field, const 
         {
             return std::unexpected(key.error());
         }
+        if (inputClaims != nullptr)
+        {
+            if (auto claimed =
+                    ClaimAssetPath(*key, manifest, field, entry, inputClaims->Sources, inputClaims->SourceDirectories);
+                !claimed)
+            {
+                return std::unexpected(std::move(claimed.error()));
+            }
+        }
         auto output = *key;
         output.replace_extension(field.OutputExtension);
         if (const auto claimed = ClaimAssetPath(output, manifest, field, entry, outputs, directories); !claimed)
@@ -475,17 +504,9 @@ ParseAssetPaths(toml::node_view<const toml::node> node, AssetField field, const 
     return assets;
 }
 
-struct SceneAssetClaims
-{
-    std::set<scene::AssetId> Ids;
-    AssetOutputs Sources;
-    AssetOutputs Outputs;
-    AssetDirectorySpellings SourceDirectories;
-    AssetDirectorySpellings OutputDirectories;
-};
-
-[[nodiscard]] std::expected<std::string, std::string>
-ReadSceneAssetKey(const toml::node& path, AssetField field, const fs::path& manifest, SceneAssetClaims& claims)
+[[nodiscard]] std::expected<std::string, std::string> ReadRegisteredAssetKey(const toml::node& path, AssetField field,
+                                                                             const fs::path& manifest,
+                                                                             RegisteredAssetClaims& claims)
 {
     const auto key = ParseAssetKey(path, field, manifest);
     if (!key)
@@ -504,21 +525,15 @@ ReadSceneAssetKey(const toml::node& path, AssetField field, const fs::path& mani
     return PathToUtf8(*key, true);
 }
 
-[[nodiscard]] std::expected<void, std::string> ParseSceneAssets(toml::node_view<const toml::node> node,
-                                                                scene::DocumentKind kind, const fs::path& manifest,
-                                                                SceneAssetClaims& claims,
-                                                                std::vector<SceneAssetEntry>& assets)
+template <typename Add>
+[[nodiscard]] std::expected<void, std::string> ParseRegisteredAssets(toml::node_view<const toml::node> node,
+                                                                     AssetField field, const fs::path& manifest,
+                                                                     RegisteredAssetClaims& claims, Add add)
 {
     if (!node)
     {
         return {};
     }
-    const bool isScene = kind == scene::DocumentKind::kScene;
-    const AssetField field{
-        .Name = isScene ? "assets.scenes" : "assets.prefabs",
-        .InputExtension = isScene ? ".scene.json" : ".prefab.json",
-        .OutputExtension = ".recipe",
-    };
     const auto* array = node.as_array();
     if (array == nullptr)
     {
@@ -529,34 +544,118 @@ ReadSceneAssetKey(const toml::node& path, AssetField field, const fs::path& mani
         const auto* table = entry.as_table();
         const auto idText = Field(table, "id").value<std::string>();
         const auto path = Field(table, "path");
-        scene::AssetId id;
-        if (table == nullptr || table->size() != 2 || !idText || !scene::detail::ParseSceneId(*idText, id) ||
-            !claims.Ids.insert(id).second || !path)
+        const auto id = idText ? input::content::ParseMappingId(*idText) : std::nullopt;
+        if (table == nullptr || table->size() != 2 || !id || !claims.Ids.insert(*id).second || !path)
         {
             return AssetFailure(manifest, field.Name, entry, "must declare a unique nonzero 32-digit hex id and path");
         }
-        auto key = ReadSceneAssetKey(*path.node(), field, manifest, claims);
+        auto key = ReadRegisteredAssetKey(*path.node(), field, manifest, claims);
         if (!key)
         {
             return std::unexpected(std::move(key).error());
         }
-        std::string member;
-        if (isScene)
+        if (auto added = add(*id, *idText, *path.node(), *std::move(key)); !added)
         {
-            const auto relative = key->starts_with("Scenes/") ? *key : "Scenes/" + *key;
-            auto output = fs::path{std::u8string(relative.begin(), relative.end())};
-            output.replace_extension(field.OutputExtension);
-            if (auto claimed =
-                    ClaimAssetPath(output, manifest, field, *path.node(), claims.Outputs, claims.OutputDirectories);
-                !claimed)
-            {
-                return std::unexpected(std::move(claimed).error());
-            }
-            member = PathToUtf8(output, true);
+            return added;
         }
-        assets.push_back({.Id = id, .Kind = kind, .Key = *std::move(key), .Member = std::move(member)});
     }
     return {};
+}
+
+[[nodiscard]] std::expected<void, std::string> ParseSceneAssets(toml::node_view<const toml::node> node,
+                                                                scene::DocumentKind kind, const fs::path& manifest,
+                                                                RegisteredAssetClaims& claims,
+                                                                std::vector<SceneAssetEntry>& assets)
+{
+    const bool isScene = kind == scene::DocumentKind::kScene;
+    const AssetField field{
+        .Name = isScene ? "assets.scenes" : "assets.prefabs",
+        .InputExtension = isScene ? ".scene.json" : ".prefab.json",
+        .OutputExtension = ".recipe",
+    };
+    return ParseRegisteredAssets(
+        node, field, manifest, claims,
+        [&](input::MappingId, const std::string& idText, const toml::node& path,
+            std::string key) -> std::expected<void, std::string>
+        {
+            scene::AssetId id;
+            if (!scene::detail::ParseSceneId(idText, id))
+            {
+                return AssetFailure(manifest, field.Name, path, "invalid scene asset id");
+            }
+            std::string member;
+            if (isScene)
+            {
+                const auto relative = key.starts_with("Scenes/") ? key : "Scenes/" + key;
+                auto output = fs::path{std::u8string(relative.begin(), relative.end())};
+                output.replace_extension(field.OutputExtension);
+                if (auto claimed =
+                        ClaimAssetPath(output, manifest, field, path, claims.Outputs, claims.OutputDirectories);
+                    !claimed)
+                {
+                    return std::unexpected(std::move(claimed).error());
+                }
+                member = PathToUtf8(output, true);
+            }
+            assets.push_back({.Id = id, .Kind = kind, .Key = std::move(key), .Member = std::move(member)});
+            return {};
+        });
+}
+
+[[nodiscard]] std::expected<input::InputManifest, std::string> ParseInputManifest(const toml::table& root,
+                                                                                  const toml::table* assets,
+                                                                                  const fs::path& path,
+                                                                                  RegisteredAssetClaims& claims)
+{
+    input::InputManifest result;
+    std::set<input::MappingId> declared;
+    constexpr AssetField kMapping{
+        .Name = "assets.inputMappings",
+        .InputExtension = ".input.json",
+        .OutputExtension = {},
+    };
+    auto read = ParseRegisteredAssets(Field(assets, "inputMappings"), kMapping, path, claims,
+                                      [&](input::MappingId id, const std::string&, const toml::node&,
+                                          std::string key) -> std::expected<void, std::string>
+                                      {
+                                          declared.insert(id);
+                                          result.Mappings.push_back({.Id = id, .Path = std::move(key)});
+                                          return {};
+                                      });
+    if (!read)
+    {
+        return std::unexpected(std::move(read.error()));
+    }
+    const auto input = Field(&root, "input");
+    if (input && !input.is_table())
+    {
+        return Failure(path, "[input] must be a table");
+    }
+    const auto initial = Field(input.as_table(), "initialMappings");
+    if (!initial)
+    {
+        return result;
+    }
+    if (!initial.is_array())
+    {
+        return Failure(path, "input.initialMappings must be an array of {id, priority} tables");
+    }
+    for (const auto& entry : *initial.as_array())
+    {
+        const auto* table = entry.as_table();
+        const auto text = Field(table, "id").value<std::string>();
+        const auto id = text ? input::content::ParseMappingId(*text) : std::nullopt;
+        const auto priorityNode = Field(table, "priority");
+        const auto priority = priorityNode.value<std::int32_t>();
+        if (table == nullptr || table->size() != 2 || !id || !priorityNode.is_integer() || !priority ||
+            declared.erase(*id) == 0)
+        {
+            return AssetFailure(path, "input.initialMappings", entry,
+                                "expected a unique registered mapping id and signed 32-bit integer priority");
+        }
+        result.InitialMappings.push_back({.Id = *id, .Priority = *priority});
+    }
+    return result;
 }
 
 [[nodiscard]] std::expected<ProjectManifest, std::string> ParseManifest(const fs::path& path)
@@ -630,9 +729,13 @@ ReadSceneAssetKey(const toml::node& path, AssetField field, const fs::path& mani
     {
         return AssetFailure(path, "assets", *assets.node(), "must be a table");
     }
+    RegisteredAssetClaims claims;
+    const auto* mappings = Field(assets.as_table(), "inputMappings").as_array();
+    // 输入源随项目共享 Assets 命名空间；没有输入登记的旧项目沿用原有挂载行为。
+    auto* inputClaims = mappings != nullptr && !mappings->empty() ? &claims : nullptr;
     AssetOutputs outputs;
     constexpr AssetField kMesh{.Name = "assets.meshes", .InputExtension = ".gltf", .OutputExtension = ".bin"};
-    auto meshes = ParseAssetPaths(Field(assets.as_table(), "meshes"), kMesh, path, outputs);
+    auto meshes = ParseAssetPaths(Field(assets.as_table(), "meshes"), kMesh, path, outputs, inputClaims);
     if (!meshes)
     {
         return std::unexpected(std::move(meshes).error());
@@ -642,17 +745,17 @@ ReadSceneAssetKey(const toml::node& path, AssetField field, const fs::path& mani
         .InputExtension = ".png",
         .OutputExtension = ".tex",
     };
-    auto textures = ParseAssetPaths(Field(assets.as_table(), "baseColorTextures"), kTexture, path, outputs);
+    auto textures =
+        ParseAssetPaths(Field(assets.as_table(), "baseColorTextures"), kTexture, path, outputs, inputClaims);
     if (!textures)
     {
         return std::unexpected(std::move(textures).error());
     }
-    SceneAssetClaims sceneClaims;
     std::vector<SceneAssetEntry> sceneAssets;
     for (const auto& [key, kind] :
          {std::pair{"scenes", scene::DocumentKind::kScene}, std::pair{"prefabs", scene::DocumentKind::kPrefab}})
     {
-        if (auto read = ParseSceneAssets(Field(assets.as_table(), key), kind, path, sceneClaims, sceneAssets); !read)
+        if (auto read = ParseSceneAssets(Field(assets.as_table(), key), kind, path, claims, sceneAssets); !read)
         {
             return std::unexpected(std::move(read).error());
         }
@@ -661,12 +764,17 @@ ReadSceneAssetKey(const toml::node& path, AssetField field, const fs::path& mani
     if (const auto schema = Field(assets.as_table(), "sceneSchema"))
     {
         const AssetField field{.Name = "assets.sceneSchema", .InputExtension = ".json", .OutputExtension = {}};
-        auto key = ReadSceneAssetKey(*schema.node(), field, path, sceneClaims);
+        auto key = ReadRegisteredAssetKey(*schema.node(), field, path, claims);
         if (!key)
         {
             return std::unexpected(std::move(key).error());
         }
         sceneSchema = *std::move(key);
+    }
+    auto input = ParseInputManifest(root, assets.as_table(), path, claims);
+    if (!input)
+    {
+        return std::unexpected(std::move(input.error()));
     }
     return ProjectManifest{
         .Path = path,
@@ -679,6 +787,7 @@ ReadSceneAssetKey(const toml::node& path, AssetField field, const fs::path& mani
         .BaseColorTextures = *std::move(textures),
         .SceneAssets = std::move(sceneAssets),
         .SceneSchema = std::move(sceneSchema),
+        .Input = *std::move(input),
     };
 }
 
@@ -813,6 +922,46 @@ void AppendSceneAssets(std::string& output, std::span<const SceneAssetEntry> ass
     output += ']';
 }
 
+// 发布工具枚举目录项，清单却可能通过大小写、规范等价或 NTFS 短名访问该项。
+// 按分量取枚举拼写，保留独立硬链接和符号链接各自的逻辑名称。
+[[nodiscard]] fs::path SourceEntrySpelling(const fs::path& parent, const fs::path& name)
+{
+    const auto requested = parent / name;
+#if PG_PLATFORM_WINDOWS
+    WIN32_FIND_DATAW entry{};
+    auto* const handle = FindFirstFileW(requested.c_str(), &entry);
+    if (handle != INVALID_HANDLE_VALUE)
+    {
+        FindClose(handle);
+        return entry.cFileName;
+    }
+#else
+    std::error_code error;
+    if (fs::exists(requested, error))
+    {
+        const auto folded = FoldAssetOutput(name);
+        fs::path alias;
+        for (fs::directory_iterator it(parent, error), end; !error && it != end; it.increment(error))
+        {
+            const auto candidate = it->path().filename();
+            if (candidate == name)
+            {
+                return name;
+            }
+            if (FoldAssetOutput(candidate) == folded && fs::equivalent(it->path(), requested, error))
+            {
+                alias = candidate;
+            }
+        }
+        if (!alias.empty())
+        {
+            return alias;
+        }
+    }
+#endif
+    return name;
+}
+
 [[nodiscard]] std::string ToJson(std::span<const ProjectManifest> projects)
 {
     std::string output{"["};
@@ -859,11 +1008,57 @@ void AppendSceneAssets(std::string& output, std::span<const SceneAssetEntry> ass
             output += R"(,"sceneSchema":)";
             AppendQuoted(output, *project.SceneSchema);
         }
+        if (!project.Input.Mappings.empty())
+        {
+            output += R"(,"inputMappings":[)";
+            for (const auto& entry : project.Input.Mappings)
+            {
+                if (output.back() != '[')
+                {
+                    output += ',';
+                }
+                output += R"({"id":)";
+                AppendQuoted(output, input::content::FormatMappingId(entry.Id));
+                output += R"(,"path":)";
+                AppendQuoted(output, entry.Path);
+                const fs::path member{std::u8string(entry.Path.begin(), entry.Path.end())};
+                const auto spelling =
+                    PathToUtf8(PackageMemberSpelling(project.Path.parent_path() / "Assets", member), true);
+                if (spelling != entry.Path)
+                {
+                    output += R"(,"sourceMember":)";
+                    AppendQuoted(output, spelling);
+                }
+                output += '}';
+            }
+            output += R"(]},"input":{"initialMappings":[)";
+            for (const auto& entry : project.Input.InitialMappings)
+            {
+                if (output.back() != '[')
+                {
+                    output += ',';
+                }
+                output += R"({"id":)";
+                AppendQuoted(output, input::content::FormatMappingId(entry.Id));
+                output += R"(,"priority":)" + std::to_string(entry.Priority) + '}';
+            }
+            output += ']';
+        }
         output += "}}";
     }
     return output + ']';
 }
 } // namespace
+
+fs::path PackageMemberSpelling(const fs::path& root, const fs::path& member)
+{
+    fs::path result;
+    for (const auto& name : member)
+    {
+        result /= SourceEntrySpelling(root / result, name);
+    }
+    return result;
+}
 
 std::expected<void, std::string> AssetDirectorySpellings::AddParents(const fs::path& output)
 {
@@ -879,6 +1074,22 @@ std::expected<void, std::string> AssetDirectorySpellings::AddParents(const fs::p
         }
     }
     return {};
+}
+
+std::expected<input::InputManifest, std::string> ReadInputManifest(const fs::path& manifest)
+{
+    std::error_code error;
+    const auto path = fs::absolute(manifest, error).lexically_normal();
+    if (error)
+    {
+        return Failure(manifest, error.message());
+    }
+    auto project = ParseManifest(path);
+    if (!project)
+    {
+        return std::unexpected(std::move(project.error()));
+    }
+    return std::move(project->Input);
 }
 
 std::expected<SceneAssetManifest, std::string> ReadSceneAssetManifest(const fs::path& manifest)
