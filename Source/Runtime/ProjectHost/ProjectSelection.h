@@ -1,6 +1,10 @@
 #pragma once
 
 #include <ModuleIdentity.h>
+#ifdef PG_PROJECT_DESKTOP_SETTINGS
+#include <InputManifest.h>
+#include <WindowTypes.h>
+#endif
 #include <map>
 #include <string>
 #include <vector>
@@ -16,6 +20,10 @@ struct ProjectSelection
     std::string AssetRoot;
     std::map<std::string, std::string> AssetFiles;
     module::ModuleId Owner{};
+#ifdef PG_PROJECT_DESKTOP_SETTINGS
+    window::Settings Window{};
+    input::InputManifest Input{};
+#endif
 };
 
 [[nodiscard]] ProjectSelection LinkedGameSelection();

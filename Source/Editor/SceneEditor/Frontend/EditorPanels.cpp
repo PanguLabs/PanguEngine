@@ -1,4 +1,5 @@
 #include "EditorPanels.h"
+#include "EditorPlatform.h"
 #include "EditorPlay.h"
 #include <EditorAssetIndex.h>
 #include <SceneContent.h>
@@ -355,6 +356,7 @@ unsigned EditorPanels::Draw(const EditorAssetIndex& assets, SceneDocumentSession
     }
     DrawOpenDecision();
     DrawCloseDecision(confirmClose, documents);
+    EditorPlatform::DrawPreedit();
     return dockspace;
 }
 
@@ -632,7 +634,10 @@ void EditorPanels::DrawPosition(SceneDocumentSession& documents, const scene::Re
 void EditorPanels::DrawAssets(const EditorAssetIndex& assets, SceneDocumentSession* documents)
 {
     ImGui::SetNextItemWidth(235.0F * ImGui::GetStyle().FontScaleDpi);
-    ImGui::InputTextWithHint("##AssetSearch", "Search assets", Query.data(), Query.size());
+    constexpr const char* kSearch = "##AssetSearch";
+    // 预编辑不写入查询缓冲，ImGui 仍会把空字段的提示画在组合串下方。
+    const bool composing = ImGui::GetActiveID() == ImGui::GetID(kSearch) && EditorPlatform::HasPreedit();
+    ImGui::InputTextWithHint(kSearch, composing ? nullptr : "Search assets", Query.data(), Query.size());
     ImGui::SameLine();
     RefreshRequested |= ImGui::Button("Refresh");
     if (const auto* selected = assets.FindEntry(SelectedAsset);

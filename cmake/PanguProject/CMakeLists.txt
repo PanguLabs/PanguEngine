@@ -5,6 +5,11 @@ if(ANDROID AND PANGU_ANDROID_GRADLE_LAUNCHER AND PANGU_LINK_MODE STREQUAL Modula
     include("${CMAKE_CURRENT_LIST_DIR}/../PanguAndroidSwappy.cmake")
     _pangu_stage_android_renderer()
 endif()
+if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    message(FATAL_ERROR "Pangu project targets require Clang.")
+endif()
+include("${CMAKE_CURRENT_LIST_DIR}/../PanguProjectRun.cmake")
+pangu_project_desktop_settings(desktopSettingsJson "${projectDescription}")
 set(projectTarget "${PANGU_PROJECT_NAME}For${PANGU_TARGET_KIND}")
 add_custom_target("${projectTarget}")
 if(TARGET PanguProjectHost)
@@ -196,7 +201,6 @@ if(ANDROID)
     endif()
 endif()
 if(PANGU_LINK_MODE STREQUAL Modular)
-    include("${CMAKE_CURRENT_LIST_DIR}/../PanguProjectRun.cmake")
     pangu_project_run_manifest(
         "${projectTarget}"
         ${projectModules}
@@ -212,7 +216,6 @@ if(projectGraphicsHost AND PANGU_TARGET_KIND STREQUAL Game)
     if(PANGU_LINK_MODE STREQUAL Modular)
         set(hostTarget PanguProjectHost)
     else()
-        include("${CMAKE_CURRENT_LIST_DIR}/../PanguProjectRun.cmake")
         pangu_project_run_manifest(
             "${projectTarget}"
             ${projectModules}

@@ -91,6 +91,11 @@ foreach(
     )
 endforeach()
 
+if(WIN32)
+    pangu_add_owned_subdirectory(SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Source/Runtime/Window"
+        OWNER engine RELATIVE_BINARY_DIR Source/Runtime/Window EXCLUDE_FROM_ALL)
+endif()
+
 include(CTest)
 if(NOT BUILD_TESTING)
     # CMake 不会在关闭测试时覆盖旧注册，清空根入口以避免复用构建树时暴露旧测试。
@@ -148,10 +153,21 @@ else()
     endif()
     add_custom_target("Pangu${PANGU_TARGET_KIND}" ALL DEPENDS PanguApplication PanguECS)
 endif()
+if(WIN32 AND PANGU_ENGINE_PRODUCER AND PANGU_TARGET_KIND STREQUAL "Game")
+    # 独立消费者按需请求图形入口；纯输入工程的默认生产图无需构建该入口。
+    if(PANGU_LINK_MODE STREQUAL "Modular")
+        set_target_properties(PanguGame PanguProjectHost PanguProjectHostEngineEntry PROPERTIES EXCLUDE_FROM_ALL ON)
+    else()
+        set_target_properties(PanguGameHostSupport PanguGameHostSupportEngineEntry PROPERTIES EXCLUDE_FROM_ALL ON)
+    endif()
+endif()
 if(NOT (ANDROID OR IOS) OR PANGU_ENGINE_PRODUCER)
     include(cmake/PanguSharedHost.cmake)
     pangu_begin_engine_publication()
     set(engineModules Foundation Log Module Input EngineHost ECS Renderer Application)
+    if(WIN32)
+        list(APPEND engineModules Window)
+    endif()
     list(TRANSFORM engineModules PREPEND Pangu OUTPUT_VARIABLE engineModuleTargets)
     set(requestedModules ${PANGU_ENGINE_MODULES})
     pangu_resolve_engine_modules(engineRequestedTargets ${requestedModules})

@@ -1,14 +1,22 @@
+#include "DesktopEvents.h"
+#include "DesktopInput.h"
+#include "DesktopSurface.h"
 #include "EditorInput.h"
 #include "EditorOverlay.h"
 #include "EditorPanels.h"
+#include "EditorPlatform.h"
 #include "EditorPlay.h"
+#include "EditorRouter.h"
 #include "EditorScenePreview.h"
-#include "NativeSurface.h"
+#include "GamepadSource.h"
+#include "PlayInput.h"
 #include "SceneEditor.h"
-#include "Win32WindowSupport.h"
+#include "Win32Drawable.h"
+#include "WindowController.h"
 #include <EditorAssetIndex.h>
 #include <Error.h>
 #include <HostOperation.h>
+#include <InputEvent.h>
 #include <LogConfig.h>
 #include <ModuleError.h>
 #include <RenderScene.h>
@@ -22,212 +30,59 @@
 #include <SceneGraph.h>
 #include <ScenePlaySession.h>
 #include <ScopeIdentity.h>
+#include <Window.h>
+#include <WindowTypes.h>
 #include <algorithm>
-#include <basetsd.h>
 #include <chrono>
 #include <cstdint>
 #include <expected>
 #include <format>
 #include <imgui.h>
 #include <imgui_internal.h>
-#include <libloaderapi.h>
-#include <minwindef.h>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
-#include <winbase.h>
-#include <windef.h>
-#include <winuser.h>
+#include <utility>
+#include <variant>
 
 namespace pg::editor
 {
 namespace
 {
-using app::detail::Win32WindowError;
+
 using namespace renderer;
 
-constexpr auto kWindowClass = L"PanguSceneEditor";
-constexpr auto kWindowTitle = L"Pangu Scene Editor";
+class EditorWindowDriver final : public app::detail::NativeWindowDriver
+{
+public:
+    EditorWindowDriver(window::Window& window, const EditorPlatform& platform)
+        : NativeWindowDriver(window)
+        , Platform(platform)
+    {
+    }
+    [[nodiscard]] bool HostOwnsCapture() const noexcept override { return Platform.AnyButtonDown(); }
+
+private:
+    const EditorPlatform& Platform;
+};
+
+constexpr auto kWindowTitle = "Pangu Scene Editor";
 constexpr LinearColor kSceneBackground{.R = 0.014F, .G = 0.018F, .B = 0.024F, .A = 1.0F};
 
-[[nodiscard]] RenderView ViewForScene(unsigned dockspace)
+[[nodiscard]] RenderView ViewForScene(unsigned dockspace, const ImDrawData& draw, PixelSize framebuffer)
 {
-    const auto* viewport = ImGui::GetMainViewport();
     const auto* center = ImGui::DockBuilderGetCentralNode(dockspace);
-    if (center == nullptr || viewport->Size.x <= 0.0F || viewport->Size.y <= 0.0F)
+    if (center == nullptr)
     {
         return {};
     }
-    const auto x = (center->Pos.x - viewport->Pos.x + (center->Size.x * 0.5F)) / viewport->Size.x;
-    const auto y = (center->Pos.y - viewport->Pos.y + (center->Size.y * 0.5F)) / viewport->Size.y;
-    const auto scaleX = center->Size.x / viewport->Size.x;
-    const auto scaleY = center->Size.y / viewport->Size.y;
-    return {
-        .WorldToClip =
-            {
-                .Elements =
-                    {
-                        scaleX,
-                        0,
-                        0,
-                        0,
-                        0,
-                        scaleY,
-                        0,
-                        0,
-                        0,
-                        0,
-                        1,
-                        0,
-                        (2 * x) - 1,
-                        1 - (2 * y),
-                        0,
-                        1,
-                    },
-            },
-    };
-}
-
-LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
-{
-    if (message == WM_NCCREATE)
+    const auto rectangle = center->Rect();
+    if (const auto scene = EditorScenePreview::Viewport(rectangle.ToVec4(), draw, framebuffer))
     {
-        // Win32 通过 LPARAM 和 GWLP_USERDATA 传递窗口私有对象地址。
-        // NOLINTBEGIN(cppcoreguidelines-pro-type-reinterpret-cast, performance-no-int-to-ptr)
-        const auto* create = reinterpret_cast<const CREATESTRUCTW*>(lParam);
-        SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(create->lpCreateParams));
-        // NOLINTEND(cppcoreguidelines-pro-type-reinterpret-cast, performance-no-int-to-ptr)
+        return scene->View;
     }
-    if (message == WM_DPICHANGED)
-    {
-        app::detail::ResizeForWin32DpiChange(window, lParam);
-        return 0;
-    }
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast, performance-no-int-to-ptr)
-    auto* input = reinterpret_cast<EditorInput*>(GetWindowLongPtrW(window, GWLP_USERDATA));
-    if (input != nullptr)
-    {
-        if (message == WM_CLOSE)
-        {
-            // 等待作者文档决定和 Renderer 退休，期间保留 HWND。
-            input->RequestClose();
-            return 0;
-        }
-        if (const auto result = input->HandleMessage(window, message, wParam, lParam); result != 0)
-        {
-            return result;
-        }
-    }
-    return DefWindowProcW(window, message, wParam, lParam);
-}
-
-class EditorWindow
-{
-public:
-    EditorWindow() = default;
-    EditorWindow(const EditorWindow&) = delete;
-    EditorWindow& operator=(const EditorWindow&) = delete;
-    EditorWindow(EditorWindow&&) = delete;
-    EditorWindow& operator=(EditorWindow&&) = delete;
-    ~EditorWindow()
-    {
-        if (Handle != nullptr)
-        {
-            DestroyWindow(Handle);
-        }
-        if (Class != 0)
-        {
-            UnregisterClassW(kWindowClass, Instance);
-        }
-    }
-
-    [[nodiscard]] pg::Status Create(EditorInput& input)
-    {
-        if (const auto dpi = app::detail::EnableWin32DpiAwareness(); !dpi)
-        {
-            return dpi;
-        }
-        Instance = GetModuleHandleW(nullptr);
-        if (Instance == nullptr)
-        {
-            return Win32WindowError();
-        }
-        WNDCLASSW description{};
-        description.lpfnWndProc = WindowProc;
-        description.hInstance = Instance;
-        description.hCursor = LoadCursor(nullptr, IDC_ARROW);
-        description.lpszClassName = kWindowClass;
-        Class = RegisterClassW(&description);
-        if (Class == 0)
-        {
-            return Win32WindowError();
-        }
-
-        constexpr auto kStyle = WS_OVERLAPPEDWINDOW;
-        constexpr int kInitialWidth = 1120;
-        constexpr int kInitialHeight = 720;
-        const auto dpi = GetDpiForSystem();
-        RECT frame{
-            .left = 0,
-            .top = 0,
-            .right = MulDiv(kInitialWidth, static_cast<int>(dpi), USER_DEFAULT_SCREEN_DPI),
-            .bottom = MulDiv(kInitialHeight, static_cast<int>(dpi), USER_DEFAULT_SCREEN_DPI),
-        };
-        if (AdjustWindowRectExForDpi(&frame, kStyle, FALSE, 0, dpi) == FALSE)
-        {
-            return Win32WindowError();
-        }
-        Handle = CreateWindowW(kWindowClass, kWindowTitle, kStyle, CW_USEDEFAULT, CW_USEDEFAULT,
-                               frame.right - frame.left, frame.bottom - frame.top, nullptr, nullptr, Instance, &input);
-        return Handle != nullptr ? pg::Status{} : Win32WindowError();
-    }
-
-    [[nodiscard]] HWND Get() const noexcept { return Handle; }
-
-    [[nodiscard]] Result<EditorWindowMetrics> Metrics() const
-    {
-        if (IsIconic(Handle) != FALSE)
-        {
-            return EditorWindowMetrics{};
-        }
-        const auto framebuffer = app::detail::Win32ClientPixels(Handle);
-        if (!framebuffer)
-        {
-            return std::unexpected(framebuffer.error());
-        }
-        const auto dpi = GetDpiForWindow(Handle);
-        if (dpi == 0)
-        {
-            return app::detail::WindowError();
-        }
-        const auto scale = static_cast<float>(dpi) / USER_DEFAULT_SCREEN_DPI;
-        return EditorWindowMetrics{
-            .LogicalWidth = static_cast<float>(framebuffer->Width) / scale,
-            .LogicalHeight = static_cast<float>(framebuffer->Height) / scale,
-            .DpiScale = scale,
-            .Framebuffer = *framebuffer,
-        };
-    }
-
-private:
-    HINSTANCE Instance{};
-    HWND Handle{};
-    ATOM Class{};
-};
-
-[[nodiscard]] bool PumpEditorEvents(EditorInput& input)
-{
-    MSG message{};
-    while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE) != FALSE)
-    {
-        if (message.message == WM_QUIT)
-        {
-            return false;
-        }
-        input.Dispatch(message);
-    }
-    return true;
+    return {};
 }
 
 [[nodiscard]] std::string SceneDiagnostic(const EditorAssetIndex& assets, const scene::SceneReport& report,
@@ -258,35 +113,33 @@ private:
 [[nodiscard]] bool IsBusy(Error error) noexcept
 {
     return error == module::MakeModuleError(module::ModuleError::kBusy) ||
-           error == MakeRendererError(RendererStage::kScene, RendererError::kBusy);
+           (error.Domain() == kRendererErrorDomain && GetRendererCause(error) == RendererError::kBusy);
 }
 
-[[nodiscard]] DirtyChoice ConfirmCloseWithoutGraphics(HWND window)
+[[nodiscard]] pg::Status RunEditorFrames(engine::EngineHost& host, window::Window& window, RendererSession& session,
+                                         app::detail::DesktopEvents& events, EditorPlatform& platform,
+                                         const EditorProject& project, std::optional<std::string_view> initialScene)
 {
-    const auto choice = MessageBoxW(window, L"Graphics unavailable. Save changes before closing?", kWindowTitle,
-                                    MB_YESNOCANCEL | MB_ICONWARNING);
-    switch (choice)
+    EditorWindowDriver driver(window, platform);
+    app::detail::DesktopInput desktop;
+    app::detail::Win32GamepadSource pads;
+    PlayInput input(host, desktop, project, [&](std::string_view name) { return ReadPlayAsset(project, name); });
+    if (auto bound = input.BindDriver(driver); !bound)
     {
-    case IDYES:
-        return DirtyChoice::kSave;
-    case IDNO:
-        return DirtyChoice::kDiscard;
-    default:
-        return DirtyChoice::kCancel;
+        return bound;
     }
-}
-
-[[nodiscard]] pg::Status RunEditorFrames(engine::EngineHost& host, const EditorWindow& window, RendererSession& session,
-                                         EditorInput& input, const EditorProject& project,
-                                         std::optional<std::string_view> initialScene)
-{
+    EditorRouter router(desktop, platform, input);
+    auto& play = input.Play();
+    window::Point pointer{};
+    unsigned dockspace{};
+    auto lastFrame = EditorPlay::Clock::now();
     EditorAssetIndex assets;
     EditorPanels panels;
     EditorOverlay overlay;
     SceneDocumentSession documents(host, assets, project.Directory, project.Schema, project.GameModule);
     EditorScenePreview preview;
     EditorScenePreview game;
-    EditorPlay play;
+
     engine::HostOperationReport hostReport;
     panels.ShowRefreshResult(assets.RefreshProject(project.Directory, project.DeclaredAssets));
     if (initialScene)
@@ -294,9 +147,7 @@ private:
         panels.ShowOpenResult(*initialScene, documents.OpenScene(*initialScene, DirtyChoice::kAsk));
     }
 
-    SurfaceId attachment;
-    PixelSize attachedSize{};
-    std::uint64_t surfaceGeneration{};
+    std::optional<app::detail::DesktopSurface> surface(std::in_place, session);
     module::ScopeHandle previewScope;
     module::ScopeHandle gameScope;
     std::uint64_t syncedRevision{};
@@ -307,14 +158,17 @@ private:
     {
         if (!graphicsUnavailable)
         {
-            input.GiveEditorFocus();
+            if (const auto focus = desktop.Focus(desktop.EditorContext()); !focus)
+            {
+                play.RequestStop();
+            }
         }
         graphicsUnavailable = true;
         restartRenderer = true;
         play.ResetClock();
         const auto title =
-            std::format(L"{} - recovering graphics ({:x}/{})", kWindowTitle, error.Domain().Value(), error.Code());
-        SetWindowTextW(window.Get(), title.c_str());
+            std::format("{} - recovering graphics ({:x}/{})", kWindowTitle, error.Domain().Value(), error.Code());
+        [[maybe_unused]] const auto renamed = window.Apply(0, title);
         std::this_thread::sleep_for(std::chrono::milliseconds{100});
     };
     const auto stop = [&] -> pg::Status
@@ -323,37 +177,71 @@ private:
         {
             return detached;
         }
-        return play.FinishStop(*documents.Play(), hostReport);
+        return input.FinishStop(*documents.Play(), hostReport);
     };
 
     const auto run = [&] -> pg::Status
     {
-        while (PumpEditorEvents(input))
+        while (true)
         {
-            if (input.TakeCloseRequest())
+            if (auto pumped = window.Pump(); !pumped)
             {
-                play.RequestClose(documents);
-                if (play.ConfirmingClose() && IsIconic(window.Get()) != FALSE)
+                return pumped;
+            }
+            if (auto polled = events.PollGamepads(pads); !polled)
+            {
+                return polled;
+            }
+            for (const auto& event : events.Drain())
+            {
+                if (const auto* sample = std::get_if<input::Event>(&event))
                 {
-                    ShowWindow(window.Get(), SW_RESTORE);
-                }
-                if (play.ConfirmingClose() && graphicsUnavailable)
-                {
-                    const auto resolved = play.ResolveClose(documents, ConfirmCloseWithoutGraphics(window.Get()));
-                    panels.ShowSaveResult(documents.Key(), resolved);
-                    if (!resolved)
+                    if (const auto* position = std::get_if<input::MousePositionEvent>(&sample->Payload))
                     {
-                        MessageBoxW(window.Get(), L"Saving failed. Your edits are still open.", kWindowTitle,
-                                    MB_OK | MB_ICONERROR);
+                        pointer = {.X = position->Position.X, .Y = position->Position.Y};
                     }
-                    if (!play.Closing())
+                }
+                const auto hit = dockspace != 0 && !graphicsUnavailable ? HitTest(dockspace, pointer) : UiHit::kEditor;
+                if (auto status = router.Dispatch(event, hit); !status)
+                {
+                    return status;
+                }
+                if (const auto* message = std::get_if<window::WindowEvent>(&event);
+                    message && (message->Kind == window::EventKind::kCloseRequested ||
+                                message->Kind == window::EventKind::kSurfaceInvalidated))
+                {
+                    play.RequestClose(documents);
+                }
+            }
+            if (const auto processed = play.ProcessRequests(); !processed)
+            {
+                panels.ShowPlayDiagnostic(
+                    PlayError("Could not process play requests for", documents.Key(), processed.error()));
+            }
+            if (play.ConfirmingClose() && (graphicsUnavailable || window.Current().Minimized))
+            {
+                const auto answer = window.ConfirmUnsaved("Graphics unavailable. Save changes before closing?");
+                auto choice = DirtyChoice::kCancel;
+                if (answer == window::DialogChoice::kSave)
+                {
+                    choice = DirtyChoice::kSave;
+                }
+                else if (answer == window::DialogChoice::kDiscard)
+                {
+                    choice = DirtyChoice::kDiscard;
+                }
+                const auto resolved = play.ResolveClose(documents, choice);
+                panels.ShowSaveResult(documents.Key(), resolved);
+                if (!resolved)
+                {
+                    [[maybe_unused]] const auto shown = window.ShowError("Saving failed. Your edits are still open.");
+                }
+                if (!play.Closing())
+                {
+                    static_cast<void>(panels.TakeCloseChoice());
+                    if (!ImGui::GetCurrentContext()->OpenPopupStack.empty())
                     {
-                        input.CancelClose();
-                        static_cast<void>(panels.TakeCloseChoice());
-                        if (!ImGui::GetCurrentContext()->OpenPopupStack.empty())
-                        {
-                            ImGui::ClosePopupToLevel(0, true);
-                        }
+                        ImGui::ClosePopupToLevel(0, true);
                     }
                 }
             }
@@ -363,7 +251,6 @@ private:
             }
             if (restartRenderer)
             {
-                attachment = {};
                 if (const auto restarted =
                         EditorScenePreview::RestartRenderer(session, project.Renderer, preview, game);
                     !restarted)
@@ -371,6 +258,7 @@ private:
                     retryGraphics(restarted.error());
                     continue;
                 }
+                surface.emplace(session);
                 restartRenderer = false;
                 previewScope = {};
                 if (play.Mode() == EditorPlay::State::kPlaying)
@@ -390,46 +278,30 @@ private:
                     return stopped;
                 }
             }
-            const auto metrics = window.Metrics();
-            if (!metrics)
+            const auto metrics = window.Current();
+            const auto target = app::detail::BorrowDrawable(window);
+            if (!target)
             {
-                return std::unexpected(metrics.error());
+                return std::unexpected(target.error());
             }
-            const auto size = metrics->Framebuffer;
-            if (attachment.IsValid() && (attachedSize.Width != size.Width || attachedSize.Height != size.Height))
+            if (const auto sync = surface->Sync(*target, metrics.Id); !sync)
             {
-                if (const auto detached = session.Detach(attachment); !detached)
+                if (!IsBusy(sync.error()))
                 {
-                    retryGraphics(detached.error());
-                    continue;
-                }
-                attachment = {};
-            }
-            if (size.Width == 0 || size.Height == 0)
-            {
-                play.ResetClock();
-                if (play.Mode() == EditorPlay::State::kStopping)
-                {
-                    std::this_thread::sleep_for(std::chrono::milliseconds{1});
-                }
-                else if (WaitMessage() == FALSE)
-                {
-                    return Win32WindowError();
+                    retryGraphics(sync.error());
                 }
                 continue;
             }
-            if (!attachment.IsValid())
+            const auto size = target->Size;
+            if (size.Width == 0 || size.Height == 0)
             {
-                attachment = SurfaceId{++surfaceGeneration};
-                const NativeSurface surface{Win32Surface{.Window = window.Get()}};
-                if (const auto attached = session.Attach(attachment, surface, size); !attached)
+                play.ResetClock();
+                if (auto waited = window.Wait(std::chrono::milliseconds{16}); !waited)
                 {
-                    retryGraphics(attached.error());
-                    continue;
+                    return waited;
                 }
-                attachedSize = size;
+                continue;
             }
-
             auto* scene = documents.Play();
             const auto scope = scene != nullptr ? scene->PreviewReport().World : module::ScopeHandle{};
             const auto retired = [&] -> pg::Status
@@ -463,25 +335,18 @@ private:
             std::optional<SceneId> drawable;
             if (scene != nullptr && play.Mode() == EditorPlay::State::kPlaying)
             {
-                const auto stepped = play.Step(*scene, EditorPlay::Clock::now(), input.GameKeys());
+                const auto stepped = input.Step(*scene, EditorPlay::Clock::now());
                 if (!stepped)
                 {
                     panels.ShowPlayDiagnostic(
                         PlayError("Could not advance play for", documents.Key(), stepped.error()));
                 }
-                else if (*stepped)
-                {
-                    input.ConsumeGameKeys();
-                }
+
                 if (play.Mode() == EditorPlay::State::kPlaying)
                 {
                     [[maybe_unused]] const auto synced = game.Sync(session, scene->PlayWorld());
                     drawable = game.Drawable();
                     viewDiagnostic = game.Diagnostic();
-                }
-                else
-                {
-                    input.EndPlay();
                 }
             }
             else if (scene != nullptr && play.Mode() == EditorPlay::State::kEditing)
@@ -489,10 +354,11 @@ private:
                 viewDiagnostic = SceneDiagnostic(assets, scene->PreviewReport(), preview.Diagnostic());
             }
 
-            input.NewFrame(*metrics);
-            const auto dockspace = panels.Draw(assets, &documents, viewDiagnostic, play.Mode(), play.ConfirmingClose());
+            const auto now = EditorPlay::Clock::now();
+            platform.NewFrame(metrics, std::chrono::duration<float>(now - lastFrame).count());
+            lastFrame = now;
+            dockspace = panels.Draw(assets, &documents, viewDiagnostic, play.Mode(), play.ConfirmingClose());
             ImGui::Render();
-            input.SetSceneHitRegion(dockspace);
 
             if (scene != nullptr && play.Mode() == EditorPlay::State::kEditing)
             {
@@ -505,13 +371,15 @@ private:
                 drawable = preview.Drawable();
             }
 
-            const auto draw = overlay.Prepare(*ImGui::GetDrawData(), size, device);
+            const auto& drawData = *ImGui::GetDrawData();
+            const auto draw = overlay.Prepare(drawData, size, device);
             if (!draw)
             {
                 retryGraphics(session.DeviceLostError().value_or(draw.error()));
                 continue;
             }
-            const auto frame = session.PresentOverlay(drawable, ViewForScene(dockspace), kSceneBackground, *draw);
+            const auto frame =
+                session.PresentOverlay(drawable, ViewForScene(dockspace, drawData, size), kSceneBackground, *draw);
             if (!frame)
             {
                 retryGraphics(frame.error());
@@ -522,24 +390,17 @@ private:
                 overlay.ConfirmPresented();
                 if (graphicsUnavailable)
                 {
-                    SetWindowTextW(window.Get(), kWindowTitle);
+                    [[maybe_unused]] const auto renamed = window.Apply(0, std::string{kWindowTitle});
                     graphicsUnavailable = false;
                 }
             }
-            else if (*frame == FrameResult::kReattach)
-            {
-                attachment = {};
-            }
+            surface->OnFrame(*frame);
             const auto action = panels.TakePlayAction();
             const auto refresh = panels.TakeRefreshRequest();
             const auto open = panels.TakeOpenRequest();
             if (const auto choice = panels.TakeCloseChoice())
             {
                 panels.ShowSaveResult(documents.Key(), play.ResolveClose(documents, *choice));
-                if (!play.Closing())
-                {
-                    input.CancelClose();
-                }
                 continue;
             }
             if (play.ConfirmingClose())
@@ -554,7 +415,6 @@ private:
             {
                 if (*action == PlayAction::kStop)
                 {
-                    input.EndPlay();
                     play.RequestStop();
                 }
                 else if (const auto conflict = documents.CurrentIdentityConflict())
@@ -564,18 +424,20 @@ private:
                 else
                 {
                     scene::SceneReport report;
-                    if (const auto started = play.Start(*scene, report, EditorPlay::Clock::now()); started)
+                    if (const auto started = router.StartPlay(*scene, report, EditorPlay::Clock::now()); started)
                     {
                         panels.ShowPlayDiagnostic({});
                         gameScope = report.World;
                         [[maybe_unused]] const auto bound = game.Bind(host, session, gameScope);
                         play.ResetClock();
-                        input.BeginPlay();
                     }
                     else
                     {
                         panels.ShowPlayDiagnostic(SceneDiagnostic(
-                            assets, report, PlayError("Could not start play for", documents.Key(), started.error())));
+                            assets, report,
+                            input.Diagnostic().empty()
+                                ? PlayError("Could not start play for", documents.Key(), started.error())
+                                : input.Diagnostic()));
                     }
                 }
             }
@@ -586,13 +448,12 @@ private:
         }
         return {};
     }();
-    input.EndPlay();
     play.RequestStop();
     const auto closed = [&] -> pg::Status
     {
         if (restartRenderer)
         {
-            attachment = {};
+            surface.reset();
             if (const auto released = EditorScenePreview::CloseRenderer(session, preview, game); !released)
             {
                 return released;
@@ -619,7 +480,7 @@ private:
         retired = closed();
     }
     // Close 会同样释放附件，这里先显式退休活跃交换链。
-    const auto detached = attachment.IsValid() ? session.Detach(attachment) : pg::Status{};
+    const auto detached = surface ? surface->Retire() : pg::Status{};
     if (!run)
     {
         return run;
@@ -641,24 +502,26 @@ pg::Status RunSceneEditor(engine::EngineHost& host, const EditorProject& project
     {
         return std::unexpected(borrow.error());
     }
-    EditorWindow window;
-    EditorInput input;
-    if (const auto created = window.Create(input); !created)
+    app::detail::DesktopEvents events;
+    window::Window window;
+    if (auto created = window.Open({.Title = kWindowTitle, .Content = {.Width = 1120, .Height = 720}},
+                                   window::Role::kEditor, events);
+        !created)
     {
         return created;
     }
-    if (!input.Open(window.Get()))
+    EditorPlatform platform;
+    if (auto opened = platform.Open(window); !opened)
     {
-        return app::detail::WindowError();
+        return opened;
     }
-
     auto& session = **borrow;
     if (const auto opened = session.Open(project.Renderer); !opened)
     {
         return opened;
     }
-    ShowWindow(window.Get(), SW_SHOW);
-    const auto frames = RunEditorFrames(host, window, session, input, project, initialScene);
+
+    const auto frames = RunEditorFrames(host, window, session, events, platform, project, initialScene);
     const auto closed = session.Close();
     return frames ? closed : frames;
 }

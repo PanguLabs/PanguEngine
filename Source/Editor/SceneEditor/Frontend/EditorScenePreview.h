@@ -1,12 +1,17 @@
 #pragma once
 
+#include <OverlayDraw.h>
 #include <RenderScene.h>
+#include <RendererTypes.h>
 #include <Result.h>
 #include <ScopeAccess.h>
 #include <ScopeIdentity.h>
 #include <WorldRenderScene.h>
 #include <optional>
 #include <string>
+
+struct ImDrawData;
+struct ImVec4;
 
 namespace pg::engine
 {
@@ -20,10 +25,18 @@ struct RendererOpenDesc;
 
 namespace pg::editor
 {
+struct SceneViewport
+{
+    renderer::OverlayRect Pixels;
+    renderer::RenderView View;
+};
+
 // 每个预览或试玩 World 持有一份绑定。解除绑定后才能退休 World。
 class EditorScenePreview final
 {
 public:
+    [[nodiscard]] static std::optional<SceneViewport> Viewport(ImVec4 logical, const ImDrawData& draw,
+                                                               renderer::PixelSize framebuffer);
     [[nodiscard]] pg::Status Bind(const engine::EngineHost& host, renderer::RendererSession& renderer,
                                   module::ScopeHandle scope);
     [[nodiscard]] pg::Status Sync(renderer::RendererSession& renderer, const module::ScopeAccess<ecs::World>& world);

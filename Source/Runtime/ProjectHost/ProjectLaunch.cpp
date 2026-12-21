@@ -1,6 +1,14 @@
 #include "ProjectLaunch.h"
 #include "ProjectHost.h"
 #include "ProjectSelection.h"
+#ifdef PG_PROJECT_DESKTOP_SETTINGS
+#include "DesktopLaunch.h"
+#include "ProjectArguments.h"
+#include <InputManifest.h>
+#include <InputMapping.h>
+#include <WindowModule.h>
+#include <iterator>
+#endif
 #include <PanguPlatform.h>
 
 #ifdef PG_PROJECT_DESKTOP_EDITOR
@@ -10,7 +18,12 @@
 #endif
 #ifdef PG_PROJECT_GRAPHICS_HOST
 #include "GameSceneRecipe.h"
+#ifdef PG_PROJECT_DESKTOP_SETTINGS
+#include "DesktopGame.h"
+#include "GameInputAssets.h"
+#else
 #include "PlatformGame.h"
+#endif
 #include <GameEntry.h>
 #include <RendererTypes.h>
 #include <cstdio>
@@ -38,12 +51,14 @@
 #include <ScenePlaySession.h>
 #include <SceneWorkspace.h>
 #include <World.h>
-#include <algorithm>
 #include <chrono>
 #include <ios>
 #include <map>
 #include <set>
 #include <thread>
+#endif
+#if defined(PG_PROJECT_DESKTOP_SETTINGS) || defined(PG_PROJECT_EDITOR_SCENE)
+#include <algorithm>
 #include <utility>
 #endif
 
@@ -212,7 +227,12 @@ bool ReadProjectRun(const fs::path& path, const fs::path& manifest, std::string_
                     std::vector<module::ModuleLoadCandidate>& modules, ProjectSelection& selection)
 {
     std::ifstream input{path};
+#ifdef PG_PROJECT_DESKTOP_SETTINGS
+    const std::string document{std::istreambuf_iterator<char>{input}, {}};
+    const auto run = Json::parse(document, nullptr, false);
+#else
     const auto run = Json::parse(input, nullptr, false);
+#endif
     if (!run.is_object() || !run.contains("project") || !run.at("project").is_string() || !run.contains("kind") ||
         run.at("kind") != PG_PROJECT_HOST_KIND)
     {
@@ -274,6 +294,27 @@ bool ReadProjectRun(const fs::path& path, const fs::path& manifest, std::string_
         std::cerr << "Invalid project shaderRoot: " << Utf8(path) << '\n';
         return false;
     }
+#ifdef PG_PROJECT_DESKTOP_SETTINGS
+    ProjectSelection desktop;
+    std::string diagnostic;
+    if (!ReadDesktopSettings(document, desktop, diagnostic))
+    {
+        std::cerr << Utf8(path) << ": " << diagnostic << '\n';
+        return false;
+    }
+    const auto sameMapping = [](const input::MappingAsset& a, const input::MappingAsset& b)
+    { return a.Id == b.Id && a.Path == b.Path; };
+    const auto sameInitial = [](const input::MappingActivation& a, const input::MappingActivation& b)
+    { return a.Id == b.Id && a.Priority == b.Priority; };
+    if (selection.Owner.IsValid() &&
+        (desktop.Window != selection.Window ||
+         !std::ranges::equal(desktop.Input.Mappings, selection.Input.Mappings, sameMapping) ||
+         !std::ranges::equal(desktop.Input.InitialMappings, selection.Input.InitialMappings, sameInitial)))
+    {
+        std::cerr << "Deployment does not match linked project " << selection.Name << '\n';
+        return false;
+    }
+#endif
     selection = {
         .Name = name,
         .ModuleText = gameId,
@@ -282,6 +323,10 @@ bool ReadProjectRun(const fs::path& path, const fs::path& manifest, std::string_
         .AssetRoot = {},
         .AssetFiles = {},
         .Owner = *owner,
+#ifdef PG_PROJECT_DESKTOP_SETTINGS
+        .Window = std::move(desktop.Window),
+        .Input = std::move(desktop.Input),
+#endif
     };
     if (run.contains("assetRoot") || run.contains("assetFiles"))
     {
@@ -645,6 +690,7 @@ void ReportEditorScene(const scene::SceneReport& report, const std::map<scene::A
                 .AssetRoot = selection.AssetRoot,
                 .AssetFiles = selection.AssetFiles,
             },
+        .Input = selection.Input,
     };
     const auto key = Utf8(sceneKey);
     const auto result =
@@ -673,15 +719,28 @@ void ReportEditorScene(const scene::SceneReport& report, const std::map<scene::A
     {
         return std::unexpected(recipe.error());
     }
-    const auto game = app::RunGame(host, selection.Owner, selection.Name, sceneUtf8, app::detail::RunPlatformGame,
-                                   {
-                                       .ShaderRoot = selection.ShaderRoot,
-                                       .ProjectName = selection.Name,
-                                       .ShaderFiles = selection.ShaderFiles,
-                                       .AssetRoot = selection.AssetRoot,
-                                       .AssetFiles = selection.AssetFiles,
-                                   },
-                                   *recipe ? &recipe->value() : nullptr);
+    const renderer::RendererOpenDesc desc{
+        .ShaderRoot = selection.ShaderRoot,
+        .ProjectName = selection.Name,
+        .ShaderFiles = selection.ShaderFiles,
+        .AssetRoot = selection.AssetRoot,
+        .AssetFiles = selection.AssetFiles,
+    };
+    const auto* sceneRecipe = *recipe ? &recipe->value() : nullptr;
+#ifdef PG_PROJECT_DESKTOP_SETTINGS
+    std::string diagnostic;
+    const auto mappings = ReadGameInput(selection, diagnostic);
+    if (!mappings)
+    {
+        std::println(stderr, "Game input {}: {}", selection.Name, diagnostic);
+        return std::unexpected(mappings.error());
+    }
+    app::detail::DesktopGame desktop(selection.Window);
+    const auto game = desktop.Run(host, selection.Owner, selection.Name, sceneUtf8, desc, sceneRecipe, *mappings);
+#else
+    const auto game =
+        app::RunGame(host, selection.Owner, selection.Name, sceneUtf8, app::detail::RunPlatformGame, desc, sceneRecipe);
+#endif
     if (!game)
     {
         const auto cause = game.error();
@@ -696,7 +755,8 @@ void ReportEditorScene(const scene::SceneReport& report, const std::map<scene::A
     return game;
 }
 #endif
-int LaunchProject(const fs::path& manifest, [[maybe_unused]] const fs::path& scene, [[maybe_unused]] bool desktopEdit)
+int LaunchProject(const fs::path& manifest, [[maybe_unused]] const fs::path& scene, [[maybe_unused]] bool desktopEdit,
+                  [[maybe_unused]] const GameArguments* gameArgs = nullptr)
 {
     std::vector<module::ModuleLoadCandidate> modules;
 #ifdef PG_PROJECT_STATIC_CATALOG
@@ -707,6 +767,13 @@ int LaunchProject(const fs::path& manifest, [[maybe_unused]] const fs::path& sce
     }
 #ifdef PG_PROJECT_LINKED_GAME
     auto selection = LinkedGameSelection();
+#ifdef PG_PROJECT_DESKTOP_SETTINGS
+    if (!selection.Owner.IsValid())
+    {
+        std::fputs("Invalid linked desktop Game selection\n", stderr);
+        return EXIT_FAILURE;
+    }
+#endif
 #else
     ProjectSelection selection{};
 #endif
@@ -749,7 +816,15 @@ int LaunchProject(const fs::path& manifest, [[maybe_unused]] const fs::path& sce
         {
             selection.AssetRoot = Utf8(package.parent_path() / NativePath(selection.AssetRoot));
         }
-        if (fs::exists(package, error) && !ReadProjectRun(package, {}, {}, modules, selection))
+        const bool hasPackage = fs::exists(package, error);
+#if defined(PG_PROJECT_DESKTOP_SETTINGS) && !defined(PG_PROJECT_STATIC_CATALOG)
+        if (!hasPackage)
+        {
+            std::cerr << "Missing project deployment: " << Utf8(package) << '\n';
+            return EXIT_FAILURE;
+        }
+#endif
+        if (hasPackage && !ReadProjectRun(package, {}, {}, modules, selection))
         {
             return EXIT_FAILURE;
         }
@@ -759,13 +834,26 @@ int LaunchProject(const fs::path& manifest, [[maybe_unused]] const fs::path& sce
         }
     }
 #endif
+#if defined(PG_PROJECT_DESKTOP_SETTINGS) && defined(PG_PROJECT_GRAPHICS_HOST)
+    if (gameArgs != nullptr)
+    {
+        std::string diagnostic;
+        const auto settings = ResolveWindow(selection.Window, *gameArgs, true, diagnostic);
+        if (!settings)
+        {
+            std::cerr << diagnostic << '\n';
+            return EXIT_FAILURE;
+        }
+        selection.Window = *settings;
+    }
+#endif
     std::span<const module::QueryModuleFn> residentQueries;
 #ifdef PG_PROJECT_HAS_APPLICATION
     const std::array queries{
-        renderer::QueryRendererModule,
-        input::QueryInputModule,
-        app::QueryApplicationModule,
-        ecs::QueryEcsModule,
+        renderer::QueryRendererModule, input::QueryInputModule, app::QueryApplicationModule, ecs::QueryEcsModule,
+#if defined(PG_PROJECT_DESKTOP_SETTINGS) && defined(PG_PROJECT_GRAPHICS_HOST)
+        window::QueryWindowModule,
+#endif
     };
     if (selection.Owner.IsValid())
     {
@@ -774,7 +862,7 @@ int LaunchProject(const fs::path& manifest, [[maybe_unused]] const fs::path& sce
 #ifdef PG_PROJECT_DESKTOP_EDITOR
     const std::array editorQueries{
         renderer::QueryRendererModule, input::QueryInputModule,        app::QueryApplicationModule,
-        ecs::QueryEcsModule,           editor::QuerySceneEditorModule,
+        ecs::QueryEcsModule,           editor::QuerySceneEditorModule, window::QueryWindowModule,
     };
     if (desktopEdit)
     {
@@ -860,6 +948,10 @@ int LaunchProject(const fs::path& manifest, [[maybe_unused]] const fs::path& sce
     return result.Outcome ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 } // namespace
+
+#if defined(PG_PROJECT_DESKTOP_SETTINGS) && defined(PG_PROJECT_GRAPHICS_HOST)
+int LaunchGame(const GameArguments& args) { return LaunchProject(args.Project, args.Scene, false, &args); }
+#endif
 
 int Launch(const std::filesystem::path& manifest, const std::filesystem::path& scene)
 {

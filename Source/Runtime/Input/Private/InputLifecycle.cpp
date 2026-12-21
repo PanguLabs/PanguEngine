@@ -164,6 +164,22 @@ Status InputSystem::SetFocus(std::optional<ContextId> owner)
     return {};
 }
 
+Status InputSystem::LoseWindowFocus()
+{
+    if (auto status = SetFocus(std::nullopt); !status)
+    {
+        return status;
+    }
+    // 键鼠由窗口消息驱动，下一次非重复按下是新的边沿。持续轮询的手柄仍须回中。
+    std::erase_if(State->Physical,
+                  [](const auto& entry)
+                  {
+                      return !entry.second.HeldOnConnect && (std::holds_alternative<PhysicalKey>(entry.first.Control) ||
+                                                             std::holds_alternative<MouseButton>(entry.first.Control));
+                  });
+    return {};
+}
+
 Status InputSystem::SetSuspended(ContextId id, bool suspended)
 {
     const auto found = State->Contexts.find(id);

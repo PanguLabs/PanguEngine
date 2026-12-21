@@ -1,6 +1,7 @@
 #pragma once
 
 #include <EditorAssetIndex.h>
+#include <InputManifest.h>
 #include <ModuleIdentity.h>
 #include <RendererTypes.h>
 #include <Result.h>
@@ -25,6 +26,7 @@ struct EditorProject
     scene::FieldSchema Schema;
     std::vector<DeclaredAsset> DeclaredAssets;
     renderer::RendererOpenDesc Renderer;
+    input::InputManifest Input{};
 };
 
 [[nodiscard]] pg::Status RunSceneEditor(engine::EngineHost& host, const EditorProject& project,

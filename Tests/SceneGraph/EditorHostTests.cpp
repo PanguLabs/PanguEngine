@@ -1,14 +1,22 @@
-﻿#include "../ECS/EcsHostFixture.h"
+#include "../ECS/EcsHostFixture.h"
+#include "../Input/InputFixture.h"
+#include "DesktopEvents.h"
 #include "EditorInput.h"
 #include "EditorOverlay.h"
 #include "EditorPanels.h"
+#include "EditorPlatform.h"
 #include "EditorPlay.h"
+#include "EditorRouter.h"
 #include "EditorScenePreview.h"
 #include "FakeFrameBackend.h"
 #include "NativeSurface.h"
+#include "NativeView.h"
+#include "PlayInputFixture.h"
 #include "ProjectArguments.h"
 #include "RendererDeclaration.h"
 #include "SceneEditorModule.h"
+#include "WindowController.h"
+#include "WindowState.h"
 #include <ApplicationModule.h>
 #include <EcsModule.h>
 #include <EditorAssetIndex.h>
@@ -16,8 +24,11 @@
 #include <Error.h>
 #include <HostOperation.h>
 #include <HostStartupConfig.h>
+#include <InputContext.h>
+#include <InputEvent.h>
 #include <InputModule.h>
 #include <LogConfig.h>
+#include <LogTypes.h>
 #include <ModuleDescriptor.h>
 #include <ModuleIdentity.h>
 #include <OverlayDraw.h>
@@ -30,12 +41,15 @@
 #include <SceneBuiltinSchema.h>
 #include <SceneContentTypes.h>
 #include <SceneDocumentSession.h>
+#include <SceneEditor.h>
 #include <SceneGraph.h>
 #include <ScenePlaySession.h>
 #include <SceneWorkspace.h>
 #include <ScopeBuildContext.h>
 #include <ScopeFactory.h>
 #include <ScopeIdentity.h>
+#include <Window.h>
+#include <WindowModule.h>
 #include <World.h>
 #include <WorldInput.h>
 #include <algorithm>
@@ -54,12 +68,13 @@
 #include <libloaderapi.h>
 #include <memory>
 #include <minwindef.h>
-#include <ranges>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <variant>
 #include <vector>
+#include <windef.h>
 #include <winuser.h>
 
 static_assert(IMGUI_VERSION_NUM == 19310);
@@ -297,7 +312,7 @@ TEST(EditorHost, FocusRoundTripCancelsPositionDraft)
     ASSERT_STREQ(input->TextA.Data, "7");
     ASSERT_FALSE(documents.Workspace()->IsDirty(documents.Root()));
 
-    // Win32 后端在同一消息泵中收到 WM_KILLFOCUS 和 WM_SETFOCUS 时依次投递这两个事件。
+    // 同一批次的失焦和重获焦点都必须保留。
     io.AddFocusEvent(false);
     io.AddFocusEvent(true);
     frame();
@@ -310,185 +325,225 @@ TEST(EditorHost, FocusRoundTripCancelsPositionDraft)
     EXPECT_FALSE(documents.Workspace()->CanUndo());
     EXPECT_TRUE(documents.Close());
 }
-using pg::editor::DecodeWindowInput;
-using pg::editor::EditorInput;
 using pg::editor::InputFocus;
 using pg::editor::InputRoute;
 using pg::editor::UiHit;
-
-[[nodiscard]] pg::editor::WindowInputEvent InputMessage(UINT message, WPARAM key = 0, LPARAM state = 0)
+using pg::input::MouseButton;
+using pg::input::PhysicalKey;
+pg::input::Event Sample(pg::input::EventPayload payload)
 {
-    const auto event = DecodeWindowInput(message, key, state);
-    EXPECT_TRUE(event);
-    return event.value_or(pg::editor::WindowInputEvent{});
+    return {.Timestamp = {}, .DeviceId = 1, .WindowId = 1, .Payload = std::move(payload)};
 }
-
-TEST(EditorInput, FocusClickConsumesRelease)
+pg::input::Event Button(MouseButton button, bool down)
 {
-    EditorInput input;
-    input.BeginPlay();
-    input.GiveEditorFocus();
-    EXPECT_EQ(input.Route(InputMessage(WM_LBUTTONDOWN, 0, 0), UiHit::kScene), InputRoute::kFocusOnly);
-    EXPECT_EQ(input.Focus(), InputFocus::kGame);
-    EXPECT_EQ(input.Route(InputMessage(WM_LBUTTONUP, 0, 0), UiHit::kEditor), InputRoute::kFocusOnly);
-    EXPECT_TRUE(input.GameKeys().empty());
-    EXPECT_EQ(input.Route(InputMessage(WM_LBUTTONDOWN, 0, 0), UiHit::kScene), InputRoute::kGame);
-    EXPECT_EQ(input.Route(InputMessage(WM_LBUTTONUP, 0, 0), UiHit::kEditor), InputRoute::kGame);
-    ASSERT_EQ(input.GameKeys().size(), 2U);
-    EXPECT_TRUE(input.GameKeys().front().Pressed);
-    EXPECT_FALSE(input.GameKeys().back().Pressed);
+    return Sample(pg::input::MouseButtonEvent{.Button = button, .Down = down});
 }
-
-TEST(EditorInput, EscapeAndToolbar)
+pg::input::Event Key(PhysicalKey key, bool down, bool repeat = false, bool ime = false)
 {
-    EditorInput input;
-    input.BeginPlay();
-    EXPECT_EQ(input.Route(InputMessage(WM_LBUTTONDOWN, 0, 0), UiHit::kScene), InputRoute::kGame);
-    EXPECT_EQ(input.Route(InputMessage(WM_KEYDOWN, VK_ESCAPE, 0), UiHit::kScene), InputRoute::kFocusOnly);
-    EXPECT_EQ(input.Focus(), InputFocus::kEditor);
-    EXPECT_EQ(input.Route(InputMessage(WM_LBUTTONUP, 0, 0), UiHit::kScene), InputRoute::kFocusOnly);
-    EXPECT_EQ(input.Route(InputMessage(WM_KEYUP, VK_ESCAPE, 0), UiHit::kScene), InputRoute::kFocusOnly);
-    EXPECT_EQ(input.Route(InputMessage(WM_LBUTTONDOWN, 0, 0), UiHit::kScene), InputRoute::kFocusOnly);
-    EXPECT_EQ(input.Route(InputMessage(WM_LBUTTONUP, 0, 0), UiHit::kScene), InputRoute::kFocusOnly);
-    EXPECT_EQ(input.Route(InputMessage(WM_LBUTTONDOWN, 0, 0), UiHit::kEditor), InputRoute::kEditor);
-    EXPECT_EQ(input.Route(InputMessage(WM_LBUTTONUP, 0, 0), UiHit::kScene), InputRoute::kEditor);
-    EXPECT_EQ(input.Route(InputMessage(WM_KEYDOWN, 'E', 0), UiHit::kEditor), InputRoute::kEditor);
-    EXPECT_TRUE(std::ranges::equal(input.GameKeys() | std::views::transform(&pg::app::KeyTransition::Pressed),
-                                   std::array{true, false}));
+    return Sample(
+        pg::input::KeyEvent{.Physical = key, .Logical = {}, .Down = down, .Repeat = repeat, .ConsumedByIme = ime});
 }
-
-TEST(EditorInput, EditorDragKeepsSceneClickAndKeysInEditor)
+pg::window::WindowEvent Notice(pg::window::EventKind kind)
 {
-    EditorInput input;
-    input.BeginPlay();
-    EXPECT_EQ(input.Route(InputMessage(WM_LBUTTONDOWN), UiHit::kEditor), InputRoute::kEditor);
-    EXPECT_EQ(input.Route(InputMessage(WM_RBUTTONDOWN), UiHit::kScene), InputRoute::kEditor);
-    EXPECT_EQ(input.Focus(), InputFocus::kEditor);
-    EXPECT_EQ(input.Route(InputMessage(WM_KEYDOWN, 'E'), UiHit::kScene), InputRoute::kEditor);
-    EXPECT_EQ(input.Route(InputMessage(WM_KEYUP, 'E'), UiHit::kScene), InputRoute::kEditor);
-    EXPECT_EQ(input.Route(InputMessage(WM_LBUTTONUP), UiHit::kScene), InputRoute::kEditor);
-    EXPECT_EQ(input.Route(InputMessage(WM_RBUTTONUP), UiHit::kScene), InputRoute::kEditor);
-    EXPECT_TRUE(input.GameKeys().empty());
-    EXPECT_EQ(input.Route(InputMessage(WM_LBUTTONDOWN), UiHit::kScene), InputRoute::kFocusOnly);
+    return {.NativeGeneration = 1, .Actual = {.Id = 1}, .Kind = kind, .Timestamp = {}};
 }
-
-TEST(EditorInput, CaptureLossPreservesGameKeyTransitions)
+struct EditorRoutingHost : pg::input::test::play_fixture::PlayInput
 {
-    EditorInput input;
-    input.BeginPlay();
-    EXPECT_EQ(input.Route(InputMessage(WM_LBUTTONDOWN), UiHit::kScene), InputRoute::kGame);
-    EXPECT_EQ(input.Route(InputMessage(WM_KEYDOWN, 'E'), UiHit::kScene), InputRoute::kGame);
-    EXPECT_EQ(input.Route(InputMessage(WM_CAPTURECHANGED), UiHit::kScene), InputRoute::kEditor);
-    EXPECT_EQ(input.Focus(), InputFocus::kGame);
-    EXPECT_EQ(input.Route(InputMessage(WM_LBUTTONUP), UiHit::kEditor), InputRoute::kFocusOnly);
-    EXPECT_EQ(input.Route(InputMessage(WM_SYSKEYUP, 'E'), UiHit::kScene), InputRoute::kGame);
-    EXPECT_TRUE(std::ranges::equal(input.GameKeys() | std::views::transform(&pg::app::KeyTransition::Pressed),
-                                   std::array{true, true, false, false}));
+    pg::editor::EditorPlatform Platform;
+    pg::editor::EditorRouter Router{Desktop, Platform, Play};
+
+protected:
+    void SetUp() override
+    {
+        ASSERT_NO_FATAL_FAILURE(PlayInput::SetUp());
+        ASSERT_TRUE(Session.OpenPreview(Host, Workspace, pg::input::test::play_fixture::kRoot, Report));
+        ASSERT_TRUE(Router.StartPlay(Session, Report, Now));
+    }
+};
+TEST_F(EditorRoutingHost, EscapeAndToolbar)
+{
+    const auto down = Button(MouseButton::kLeft, true);
+    const auto up = Button(MouseButton::kLeft, false);
+    for (const bool pressed : {true, false})
+    {
+        ASSERT_TRUE(Router.Dispatch(Key(PhysicalKey::kEscape, pressed, false, true), UiHit::kScene));
+    }
+    EXPECT_EQ(Router.Focus(), InputFocus::kGame);
+    EXPECT_EQ(Router.Route(down, UiHit::kScene), InputRoute::kGame);
+    EXPECT_EQ(Router.Route(Key(PhysicalKey::kEscape, true), UiHit::kScene), InputRoute::kFocusOnly);
+    EXPECT_EQ(Router.Focus(), InputFocus::kEditor);
+    EXPECT_EQ(Router.Route(up, UiHit::kScene), InputRoute::kFocusOnly);
+    EXPECT_EQ(Router.Route(Key(PhysicalKey::kEscape, false), UiHit::kScene), InputRoute::kFocusOnly);
+    EXPECT_EQ(Router.Route(down, UiHit::kScene), InputRoute::kFocusOnly);
+    EXPECT_EQ(Router.Route(up, UiHit::kEditor), InputRoute::kFocusOnly);
+    EXPECT_EQ(Router.Route(down, UiHit::kEditor), InputRoute::kEditor);
+    EXPECT_EQ(Router.Route(up, UiHit::kScene), InputRoute::kEditor);
+    EXPECT_EQ(Router.Route(Key(PhysicalKey::kE, true), UiHit::kEditor), InputRoute::kEditor);
+}
+TEST_F(EditorRoutingHost, EditorDragKeepsSceneClickAndKeysInEditor)
+{
+    EXPECT_EQ(Router.Route(Button(MouseButton::kLeft, true), UiHit::kEditor), InputRoute::kEditor);
+    EXPECT_EQ(Router.Route(Button(MouseButton::kRight, true), UiHit::kScene), InputRoute::kEditor);
+    EXPECT_EQ(Router.Focus(), InputFocus::kEditor);
+    for (const bool down : {true, false})
+    {
+        EXPECT_EQ(Router.Route(Key(PhysicalKey::kE, down), UiHit::kScene), InputRoute::kEditor);
+    }
+    for (const auto button : {MouseButton::kLeft, MouseButton::kRight})
+    {
+        EXPECT_EQ(Router.Route(Button(button, false), UiHit::kScene), InputRoute::kEditor);
+    }
+    EXPECT_EQ(Router.Route(Button(MouseButton::kLeft, true), UiHit::kScene), InputRoute::kFocusOnly);
+}
+TEST_F(EditorRoutingHost, CaptureLossPreservesGameKeyboardEvents)
+{
+    ASSERT_TRUE(Router.Dispatch(Button(MouseButton::kLeft, true), UiHit::kScene));
+    ASSERT_TRUE(Router.Dispatch(Key(PhysicalKey::kE, true), UiHit::kScene));
+    ASSERT_TRUE(Router.Dispatch(Notice(pg::window::EventKind::kCaptureLost), UiHit::kScene));
+    EXPECT_EQ(Router.Focus(), InputFocus::kGame);
+    EXPECT_EQ(Router.Route(Button(MouseButton::kLeft, false), UiHit::kEditor), InputRoute::kFocusOnly);
+    CheckStep(1, true);
+    ASSERT_TRUE(Router.Dispatch(Key(PhysicalKey::kE, false), UiHit::kScene));
+    CheckStep(0, false);
+}
+TEST_F(EditorRoutingHost, OrderedSystemReleaseAndFocusLoss)
+{
+    for (const auto& event : {
+             Key(PhysicalKey::kE, true),
+             Key(PhysicalKey::kE, true, true),
+             Key(PhysicalKey::kE, false),
+             Key(PhysicalKey::kE, true),
+             Button(MouseButton::kRight, true),
+         })
+    {
+        ASSERT_TRUE(Router.Dispatch(event, UiHit::kScene));
+    }
+    ASSERT_TRUE(Router.Dispatch(Notice(pg::window::EventKind::kFocusLost), UiHit::kScene));
+    EXPECT_EQ(Router.Focus(), InputFocus::kEditor);
+    EXPECT_EQ(Router.Route(Button(MouseButton::kRight, false), UiHit::kEditor), InputRoute::kFocusOnly);
+    const auto step = Desktop.System().BeginStep(Play.Context());
+    ASSERT_TRUE(step);
+    const auto changes = step->Changes(pg::input::test::kInteract);
+    ASSERT_FALSE(changes.empty());
+    EXPECT_EQ(changes.back().Reason, pg::input::CancelReason::kFocusLost);
+    EXPECT_EQ(step->PressCount(pg::input::test::kInteract), 2U);
+    ASSERT_TRUE(Desktop.System().EndStep(Play.Context()));
 }
 
 class NativeInputWindows
 {
 public:
+    void Open()
+    {
+        const std::array queries{pg::window::QueryWindowModule, pg::input::QueryInputModule};
+        pg::engine::HostStartupConfig config{};
+        config.AdditionalResidentQueries = queries;
+        config.Logging.Enabled = pg::log::OutputMask::kNone;
+        config.Logging.Required = pg::log::OutputMask::kNone;
+        ASSERT_TRUE(Host.Start(config, Report));
+        ASSERT_TRUE(Native.Open({.Title = "Input Test", .Content = {320, 240}}, pg::window::Role::kEditor, Events));
+        SetForegroundWindow(Handle());
+        SetFocus(Handle());
+        ASSERT_EQ(GetFocus(), Handle());
+        ASSERT_TRUE(Platform.Open(Native, {}));
+        ASSERT_TRUE(Play.BindDriver(Driver));
+        Other = CreateWindowExW(0, L"STATIC", L"Capture destination", WS_POPUP, 0, 0, 320, 240, nullptr, nullptr,
+                                GetModuleHandleW(nullptr), nullptr);
+        ASSERT_NE(Other, nullptr);
+        Dispatch();
+    }
     NativeInputWindows() = default;
     NativeInputWindows(const NativeInputWindows&) = delete;
     NativeInputWindows& operator=(const NativeInputWindows&) = delete;
     NativeInputWindows(NativeInputWindows&&) = delete;
     NativeInputWindows& operator=(NativeInputWindows&&) = delete;
-
     ~NativeInputWindows()
     {
-        if (Editor != nullptr)
-        {
-            RemovePropW(Editor, kInputWindow);
-            DestroyWindow(Editor);
-        }
         if (Other != nullptr)
         {
             DestroyWindow(Other);
         }
-        if (Class != 0)
+        EXPECT_TRUE(Native.Close());
+        EXPECT_TRUE(Host.BeginShutdown(Report));
+        EXPECT_TRUE(Host.TryFinishShutdown(Report));
+    }
+    [[nodiscard]] HWND Handle() const { return pg::window::detail::BorrowNative(Native).Handle; }
+    unsigned CaptureChanges()
+    {
+        Dispatch();
+        return CaptureChangeCount;
+    }
+    void MoveCapture()
+    {
+        EXPECT_EQ(SetCapture(Other), Handle());
+        EXPECT_EQ(GetCapture(), Other);
+        Dispatch();
+    }
+    void Send(UINT message, WPARAM keyOrButtons = 0, LPARAM data = 0)
+    {
+        if (message == WM_MOUSEMOVE || message == WM_LBUTTONDOWN || message == WM_LBUTTONUP)
         {
-            UnregisterClassW(kInputWindow, Instance);
+            const auto scale = Native.Current().Scale;
+            data = MAKELPARAM(static_cast<int>(LOWORD(data) * scale), static_cast<int>(HIWORD(data) * scale));
+        }
+        SendMessageW(Handle(), message, keyOrButtons, data);
+        Dispatch();
+        if (message == WM_LBUTTONDOWN && GetForegroundWindow() != Handle())
+        {
+            // 隔离测试桌面无前台窗口时，先验证拒绝，再用生产捕获原语驱动同步释放。
+            ASSERT_NE(GetCapture(), Handle());
+            ASSERT_TRUE(pg::window::detail::AcquireFocusedCapture(Handle()));
         }
     }
-
-    void Open(EditorInput& input)
+    void BeginFrame()
     {
-        ASSERT_NE(Instance, nullptr);
-        WNDCLASSW description{};
-        description.lpfnWndProc = OnMessage;
-        description.hInstance = Instance;
-        description.lpszClassName = kInputWindow;
-        Class = RegisterClassW(&description);
-        ASSERT_NE(Class, 0);
-        Editor = CreateWindowExW(0, kInputWindow, L"Editor input", WS_POPUP, 0, 0, 320, 240, nullptr, nullptr, Instance,
-                                 nullptr);
-        ASSERT_NE(Editor, nullptr);
-        Other = CreateWindowExW(0, kInputWindow, L"Capture destination", WS_POPUP, 0, 0, 320, 240, nullptr, nullptr,
-                                Instance, nullptr);
-        ASSERT_NE(Other, nullptr);
-        Input = &input;
-        ASSERT_NE(SetPropW(Editor, kInputWindow, this), FALSE);
-        ASSERT_TRUE(input.Open(Editor));
-        ImGui::GetIO().IniFilename = nullptr;
+        Dispatch();
+        Platform.NewFrame(Native.Current(), 1.F / 60.F);
     }
-
-    [[nodiscard]] HWND Handle() const noexcept { return Editor; }
-    [[nodiscard]] unsigned CaptureChanges() const noexcept { return CaptureChangeCount; }
-
-    void MoveCapture() const
-    {
-        EXPECT_EQ(SetCapture(Other), Editor);
-        EXPECT_EQ(GetCapture(), Other);
-    }
-
-    void Send(UINT message, WPARAM keyOrButtons = 0, LPARAM data = 0) const
-    {
-        SendMessageW(Editor, message, keyOrButtons, data);
-    }
-
-    void BeginFrame() const
-    {
-        Input->NewFrame({.LogicalWidth = 320, .LogicalHeight = 240, .DpiScale = 1, .Framebuffer = {320, 240}});
-    }
-
-    void Frame() const
+    void Frame()
     {
         BeginFrame();
         ImGui::Render();
     }
 
 private:
-    static LRESULT CALLBACK OnMessage(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
+    void Dispatch()
     {
-        if (auto* state = static_cast<NativeInputWindows*>(GetPropW(window, kInputWindow)))
+        for (;;)
         {
-            if (message == WM_CAPTURECHANGED)
+            const auto pending = Events.Drain();
+            if (pending.empty())
             {
-                ++state->CaptureChangeCount;
+                break;
             }
-            if (const auto result = state->Input->HandleMessage(window, message, wParam, lParam); result != 0)
+            for (const auto& event : pending)
             {
-                return result;
+                if (const auto* notice = std::get_if<pg::window::WindowEvent>(&event);
+                    notice != nullptr && notice->Kind == pg::window::EventKind::kCaptureLost)
+                {
+                    ++CaptureChangeCount;
+                }
+                ASSERT_TRUE(Router.Dispatch(event, UiHit::kEditor));
             }
         }
-        return DefWindowProcW(window, message, wParam, lParam);
     }
-
-    static constexpr auto kInputWindow = L"PanguEditorInputTest";
-    HINSTANCE Instance{GetModuleHandleW(nullptr)};
-    ATOM Class{};
-    HWND Editor{};
+    pg::engine::EngineHost Host;
+    pg::engine::HostOperationReport Report;
+    pg::app::detail::DesktopEvents Events;
+    pg::window::Window Native;
+    pg::app::detail::NativeWindowDriver Driver{Native};
+    pg::app::detail::DesktopInput Desktop;
+    pg::editor::EditorProject Project{};
+    pg::editor::PlayInput Play{Host, Desktop, Project, {}};
+    pg::editor::EditorPlatform Platform;
+    pg::editor::EditorRouter Router{Desktop, Platform, Play};
     HWND Other{};
-    EditorInput* Input{};
     unsigned CaptureChangeCount{};
 };
-
 TEST(EditorInput, NativeCaptureTransferClearsMouseWithoutClearingKeyboard)
 {
     NativeInputWindows windows;
-    EditorInput input;
-    ASSERT_NO_FATAL_FAILURE(windows.Open(input));
+    ASSERT_NO_FATAL_FAILURE(windows.Open());
     windows.Send(WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(32, 32));
     ASSERT_EQ(GetCapture(), windows.Handle());
     windows.Frame();
@@ -523,17 +578,12 @@ TEST(EditorInput, NativeCaptureTransferClearsMouseWithoutClearingKeyboard)
     windows.Frame();
     EXPECT_FALSE(ImGui::IsMouseDown(ImGuiMouseButton_Left));
     EXPECT_TRUE(ImGui::IsKeyDown(ImGuiKey_A));
-
-    input.BeginPlay();
-    input.GiveEditorFocus();
-    EXPECT_EQ(input.Route(InputMessage(WM_RBUTTONDOWN), UiHit::kScene), InputRoute::kFocusOnly);
 }
 
 TEST(EditorInput, NativeButtonReleaseSurvivesSynchronousCaptureChange)
 {
     NativeInputWindows windows;
-    EditorInput input;
-    ASSERT_NO_FATAL_FAILURE(windows.Open(input));
+    ASSERT_NO_FATAL_FAILURE(windows.Open());
     windows.Send(WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(32, 32));
     ASSERT_EQ(GetCapture(), windows.Handle());
     windows.Frame();
@@ -541,7 +591,7 @@ TEST(EditorInput, NativeButtonReleaseSurvivesSynchronousCaptureChange)
 
     windows.Send(WM_LBUTTONUP, 0, MAKELPARAM(32, 32));
     EXPECT_EQ(GetCapture(), nullptr);
-    ASSERT_EQ(windows.CaptureChanges(), 1U);
+    ASSERT_EQ(windows.CaptureChanges(), 0U);
     windows.Frame();
     EXPECT_TRUE(ImGui::IsMouseReleased(ImGuiMouseButton_Left));
 }
@@ -556,9 +606,8 @@ enum class NativeDragEnd : std::uint8_t
 void CheckNativeDragDrop(NativeDragEnd end)
 {
     NativeInputWindows windows;
-    EditorInput input;
-    ASSERT_NO_FATAL_FAILURE(windows.Open(input));
-    constexpr auto kPayload = "EditorInputDrag";
+    ASSERT_NO_FATAL_FAILURE(windows.Open());
+    static constexpr auto kPayload = "EditorInputDrag";
     bool preview{};
     bool delivered{};
     const auto draw = [&]
@@ -622,7 +671,7 @@ void CheckNativeDragDrop(NativeDragEnd end)
     case NativeDragEnd::kButtonRelease:
         windows.Send(WM_LBUTTONUP, 0, MAKELPARAM(211, 65));
         ASSERT_EQ(GetCapture(), nullptr);
-        ASSERT_EQ(windows.CaptureChanges(), 1U);
+        ASSERT_EQ(windows.CaptureChanges(), 0U);
         break;
     }
     draw();
@@ -639,8 +688,7 @@ TEST(EditorInput, NativeButtonReleaseDeliversActiveDrag) { CheckNativeDragDrop(N
 TEST(EditorInput, NativeCaptureTransferEndsWindowMoveBeforeNextPress)
 {
     NativeInputWindows windows;
-    EditorInput input;
-    ASSERT_NO_FATAL_FAILURE(windows.Open(input));
+    ASSERT_NO_FATAL_FAILURE(windows.Open());
     const auto draw = [&]
     {
         windows.BeginFrame();
@@ -670,48 +718,23 @@ TEST(EditorInput, NativeCaptureTransferEndsWindowMoveBeforeNextPress)
     EXPECT_FLOAT_EQ(window->Pos.y, 20.0F);
 }
 
-TEST(EditorInput, OrderedSystemReleaseAndFocusLoss)
-{
-    EditorInput input;
-    input.BeginPlay();
-    const auto keyDown = InputMessage(WM_SYSKEYDOWN, 'E', 0);
-    const auto repeat = InputMessage(WM_SYSKEYDOWN, 'E', static_cast<LPARAM>(std::uint32_t{1} << 30U));
-    const auto keyUp = InputMessage(WM_SYSKEYUP, 'E', 0);
-    EXPECT_EQ(input.Route(keyDown, UiHit::kScene), InputRoute::kGame);
-    EXPECT_EQ(input.Route(repeat, UiHit::kScene), InputRoute::kGame);
-    EXPECT_EQ(input.Route(keyUp, UiHit::kScene), InputRoute::kGame);
-    EXPECT_EQ(input.Route(InputMessage(WM_KEYDOWN, 'E'), UiHit::kScene), InputRoute::kGame);
-    EXPECT_EQ(input.Route(InputMessage(WM_RBUTTONDOWN, 0, 0), UiHit::kScene), InputRoute::kGame);
-    EXPECT_EQ(input.Route(InputMessage(WM_KILLFOCUS, 0, 0), UiHit::kScene), InputRoute::kEditor);
-    EXPECT_EQ(input.Focus(), InputFocus::kEditor);
-    EXPECT_EQ(input.Route(InputMessage(WM_RBUTTONUP, 0, 0), UiHit::kEditor), InputRoute::kFocusOnly);
-    ASSERT_EQ(input.GameKeys().size(), 6U);
-    EXPECT_TRUE(std::ranges::equal(input.GameKeys() | std::views::transform(&pg::app::KeyTransition::Pressed),
-                                   std::array{true, false, true, true, false, false}));
-}
-
-TEST(EditorInput, ClosingKeepsInputInEditor)
-{
-    EditorInput input;
-    input.BeginPlay();
-    input.RequestClose();
-    EXPECT_TRUE(input.TakeCloseRequest());
-    EXPECT_FALSE(input.TakeCloseRequest());
-    EXPECT_EQ(input.Route(InputMessage(WM_LBUTTONDOWN, 0, 0), UiHit::kScene), InputRoute::kEditor);
-    EXPECT_EQ(input.Route(InputMessage(WM_LBUTTONUP, 0, 0), UiHit::kScene), InputRoute::kEditor);
-    EXPECT_EQ(input.Focus(), InputFocus::kEditor);
-    input.CancelClose();
-    EXPECT_EQ(input.Route(InputMessage(WM_LBUTTONDOWN, 0, 0), UiHit::kScene), InputRoute::kFocusOnly);
-}
-
-class EditorPlay : public testing::Test
+struct EditorPlay : testing::Test
 {
 protected:
-    virtual pg::Status StartHost() { return pg::ecs::test::StartEcsHost(Host, HostReport); }
+    virtual pg::Status StartHost()
+    {
+        const std::array queries{pg::ecs::QueryEcsModule, pg::input::QueryInputModule};
+        pg::engine::HostStartupConfig config{};
+        config.AdditionalResidentQueries = queries;
+        config.Logging.Enabled = pg::log::OutputMask::kNone;
+        config.Logging.Required = pg::log::OutputMask::kNone;
+        return Host.Start(config, HostReport);
+    }
 
     void SetUp() override
     {
         ASSERT_TRUE(StartHost());
+        ASSERT_TRUE(Input.BindDriver(Driver));
         Project = std::filesystem::absolute("PlayProject");
         const auto& project = Project;
         std::filesystem::create_directories(project / "Assets");
@@ -738,6 +761,10 @@ protected:
     {
         if (Documents)
         {
+            if (Input.Context() != 0)
+            {
+                EXPECT_TRUE(Input.FinishStop(*Documents->Play(), HostReport));
+            }
             EXPECT_TRUE(Documents->Close());
             Documents.reset();
         }
@@ -745,6 +772,7 @@ protected:
         EXPECT_TRUE(Host.TryFinishShutdown(HostReport));
     }
 
+public:
     static constexpr std::string_view kScene = "play.scene.json";
     const pg::scene::ResolvedTarget Door{.Instance = {}, .Object = {.Placements = {}, .Node = {.Low = 2}}};
     pg::engine::EngineHost Host;
@@ -752,6 +780,12 @@ protected:
     pg::editor::EditorAssetIndex Assets;
     std::unique_ptr<pg::editor::SceneDocumentSession> Documents;
     std::filesystem::path Project;
+    pg::input::test::play_fixture::Driver Driver;
+    pg::app::detail::DesktopInput Desktop;
+    pg::editor::EditorProject Settings{};
+    pg::editor::PlayInput Input{Host, Desktop, Settings, {}};
+    pg::editor::EditorPlatform Platform;
+    pg::editor::EditorRouter Router{Desktop, Platform, Input};
 };
 
 TEST_F(EditorPlay, DoubleClickRollbackRestoresInspector)
@@ -887,8 +921,10 @@ TEST_F(EditorPlay, DoubleClickRollbackRestoresInspector)
 
 TEST_F(EditorPlay, SimulationSlotSurvivesTableMigration)
 {
-    const auto& session = *Documents->Play();
-    const auto world = session.PreviewWorld().TryBorrow();
+    auto& session = *Documents->Play();
+    pg::scene::SceneReport report;
+    ASSERT_TRUE(Router.StartPlay(session, report, {}));
+    const auto world = session.PlayWorld().TryBorrow();
     ASSERT_TRUE(world);
     const auto& native = (*world)->Native();
     const auto tag = native.entity();
@@ -901,23 +937,24 @@ TEST_F(EditorPlay, SimulationSlotSurvivesTableMigration)
                 const auto slot = it.world().lookup("::PanguSimulationSlot");
                 it.world().entity(slot.id()).add(tag.id());
             });
-    ASSERT_TRUE(pg::app::AdvanceSimulation(**world, 0.01, {}));
+    using namespace std::chrono_literals;
+    const pg::editor::EditorPlay::Clock::time_point start{};
+    ASSERT_EQ(Input.Step(session, start + 10ms), true);
     EXPECT_TRUE(native.lookup("::PanguSimulationSlot").has(tag));
-    EXPECT_TRUE(pg::app::AdvanceSimulation(**world, 0.01, {}));
+    ASSERT_EQ(Input.Step(session, start + 20ms), true);
 }
 
 TEST_F(EditorPlay, MouseTransitionsReachSimulationInOrder)
 {
     using namespace std::chrono_literals;
-    using pg::app::Key;
     const pg::editor::EditorPlay::Clock::time_point start{};
     auto& session = *Documents->Play();
-    pg::editor::EditorPlay play;
     pg::scene::SceneReport report;
-    ASSERT_TRUE(play.Start(session, report, start));
+    ASSERT_TRUE(Router.StartPlay(session, report, start));
     const auto world = session.PlayWorld().TryBorrow();
     ASSERT_TRUE(world);
-    std::vector<pg::app::KeyTransition> observed;
+    std::vector<pg::input::MouseButtonEvent> observed;
+    std::vector<bool> keys;
     (*world)
         ->Native()
         .system("ObserveMouseTransitions")
@@ -926,46 +963,51 @@ TEST_F(EditorPlay, MouseTransitionsReachSimulationInOrder)
             [&](flecs::iter&)
             {
                 const auto step = pg::app::ReadSimulationInput(**world);
-                ASSERT_TRUE(step);
-                EXPECT_FALSE(step->Actions.has_value());
-                observed.append_range(step->Keys);
+                ASSERT_TRUE(step && step->Actions);
+                for (const auto& event : step->Actions->RawEvents())
+                {
+                    if (const auto* button = std::get_if<pg::input::MouseButtonEvent>(&event.Payload))
+                    {
+                        observed.push_back(*button);
+                    }
+                    if (const auto* key = std::get_if<pg::input::KeyEvent>(&event.Payload))
+                    {
+                        keys.push_back(key->Down);
+                    }
+                }
             });
-
-    EditorInput input;
-    input.BeginPlay();
-    input.GiveEditorFocus();
-    const auto send = [&](UINT msg, WPARAM key = 0) { return input.Route(InputMessage(msg, key), UiHit::kScene); };
-    EXPECT_EQ(send(WM_LBUTTONDOWN), InputRoute::kFocusOnly);
-    EXPECT_EQ(send(WM_LBUTTONUP), InputRoute::kFocusOnly);
-    EXPECT_TRUE(input.GameKeys().empty());
-    EXPECT_EQ(send(WM_LBUTTONDOWN), InputRoute::kGame);
-    EXPECT_EQ(send(WM_RBUTTONDOWN), InputRoute::kGame);
-    EXPECT_EQ(send(WM_MBUTTONDOWN), InputRoute::kGame);
-    EXPECT_EQ(send(WM_XBUTTONDOWN, MAKEWPARAM(0, XBUTTON1)), InputRoute::kGame);
-    EXPECT_EQ(send(WM_XBUTTONDOWN, MAKEWPARAM(0, XBUTTON2)), InputRoute::kGame);
-    EXPECT_EQ(send(WM_RBUTTONUP), InputRoute::kGame);
-    EXPECT_EQ(send(WM_LBUTTONUP), InputRoute::kGame);
-    const auto first = play.Step(session, start + 10ms, input.GameKeys());
-    ASSERT_TRUE(first && *first);
-    input.ConsumeGameKeys();
-    EXPECT_EQ(send(WM_KILLFOCUS), InputRoute::kEditor);
-    EXPECT_EQ(send(WM_MBUTTONUP), InputRoute::kFocusOnly);
-    EXPECT_EQ(send(WM_XBUTTONUP, MAKEWPARAM(0, XBUTTON1)), InputRoute::kFocusOnly);
-    EXPECT_EQ(send(WM_XBUTTONUP, MAKEWPARAM(0, XBUTTON2)), InputRoute::kFocusOnly);
-    EXPECT_EQ(send(WM_LBUTTONDOWN), InputRoute::kFocusOnly);
-    EXPECT_EQ(send(WM_LBUTTONUP), InputRoute::kFocusOnly);
-    EXPECT_EQ(send(WM_KEYDOWN, 'E'), InputRoute::kGame);
-    EXPECT_EQ(send(WM_KEYUP, 'E'), InputRoute::kGame);
-    const auto resumed = play.Step(session, start + 20ms, input.GameKeys());
-    ASSERT_TRUE(resumed && *resumed);
-
-    EXPECT_TRUE(std::ranges::equal(observed | std::views::transform(&pg::app::KeyTransition::Key),
-                                   std::array{Key::kMouseLeft, Key::kMouseRight, Key::kMouseMiddle, Key::kMouseX1,
-                                              Key::kMouseX2, Key::kMouseRight, Key::kMouseLeft, Key::kMouseMiddle,
-                                              Key::kMouseX1, Key::kMouseX2, Key::kE, Key::kE}));
-    EXPECT_TRUE(
-        std::ranges::equal(observed | std::views::transform(&pg::app::KeyTransition::Pressed),
-                           std::array{true, true, true, true, true, false, false, false, false, false, true, false}));
+    ASSERT_TRUE(Desktop.Focus(Desktop.EditorContext()));
+    const auto click = [&]
+    {
+        for (const bool down : {true, false})
+        {
+            ASSERT_TRUE(Router.Dispatch(Button(MouseButton::kLeft, down), UiHit::kScene));
+        }
+    };
+    click();
+    using enum MouseButton;
+    constexpr std::array kButtons{kLeft, kRight, kMiddle, kBack, kForward, kRight, kLeft};
+    for (std::size_t i = 0; i < kButtons.size(); ++i)
+    {
+        ASSERT_TRUE(Router.Dispatch(Button(kButtons.at(i), i < 5), UiHit::kScene));
+    }
+    ASSERT_EQ(Input.Step(session, start + 10ms), true);
+    ASSERT_TRUE(Router.Dispatch(Notice(pg::window::EventKind::kFocusLost), UiHit::kEditor));
+    for (const auto button : {kMiddle, kBack, kForward})
+    {
+        ASSERT_TRUE(Router.Dispatch(Button(button, false), UiHit::kEditor));
+    }
+    ASSERT_TRUE(Router.Dispatch(Notice(pg::window::EventKind::kFocusGained), UiHit::kEditor));
+    click();
+    for (const bool down : {true, false})
+    {
+        ASSERT_TRUE(Router.Dispatch(Key(PhysicalKey::kE, down), UiHit::kScene));
+    }
+    ASSERT_EQ(Input.Step(session, start + 20ms), true);
+    EXPECT_TRUE(std::ranges::equal(observed, kButtons, {}, &pg::input::MouseButtonEvent::Button));
+    EXPECT_TRUE(std::ranges::equal(observed, std::array{true, true, true, true, true, false, false}, {},
+                                   &pg::input::MouseButtonEvent::Down));
+    EXPECT_EQ(keys, (std::vector<bool>{true, false}));
 }
 
 const pg::module::ModuleDefinition* QueryFakeEditorRenderer() noexcept
@@ -1009,6 +1051,7 @@ protected:
             pg::input::QueryInputModule,
             pg::app::QueryApplicationModule,
             pg::editor::QuerySceneEditorModule,
+            pg::window::QueryWindowModule,
         };
         return Host.Start({.AdditionalResidentQueries = queries,
                            .ResidentBindings = {},
@@ -1026,10 +1069,9 @@ TEST_F(EditorRecovery, DeviceLossAndFailedOpenPreserveBothWorlds)
     using pg::editor::EditorScenePreview;
     ASSERT_TRUE(Documents->SetLocalPosition(Door, {2.0, 0.0, 0.0}));
     auto& scene = *Documents->Play();
-    pg::editor::EditorPlay play;
     const pg::editor::EditorPlay::Clock::time_point start{};
     pg::scene::SceneReport report;
-    ASSERT_TRUE(play.Start(scene, report, start));
+    ASSERT_TRUE(Router.StartPlay(scene, report, start));
     const auto renderer = AcquireRenderer(Host);
     ASSERT_TRUE(renderer);
     const auto borrow = renderer->TryBorrow();
@@ -1122,10 +1164,10 @@ TEST_F(EditorPlay, CloseCancelPreservesWorld)
     using pg::editor::DirtyChoice;
     ASSERT_TRUE(Documents->SetLocalPosition(Door, {2.0, 0.0, 0.0}));
     auto& session = *Documents->Play();
-    pg::editor::EditorPlay play;
+    auto& play = Input.Play();
     pg::scene::SceneReport report;
     const pg::editor::EditorPlay::Clock::time_point start{};
-    ASSERT_TRUE(play.Start(session, report, start));
+    ASSERT_TRUE(Router.StartPlay(session, report, start));
     const auto node = session.FindPlay(Door);
     ASSERT_TRUE(node);
     double progressed{};
@@ -1146,23 +1188,26 @@ TEST_F(EditorPlay, CloseCancelPreservesWorld)
                     pose.Elements.at(12) = 2.0 + progressed;
                     ASSERT_TRUE(pg::app::QueueLocalTransform(**world, *node, pose));
                 });
-        const auto step = play.Step(session, start + 500ms, {});
+        const auto step = Input.Step(session, start + 500ms);
         ASSERT_TRUE(step && *step);
         ASSERT_NEAR(progressed, 0.5, 1.e-8);
         play.RequestClose(*Documents);
         ASSERT_TRUE(play.ConfirmingClose());
-        const auto paused = play.Step(session, start + 10500ms, {});
+        EXPECT_EQ(Router.Route(Button(MouseButton::kLeft, true), UiHit::kScene), InputRoute::kEditor);
+        EXPECT_EQ(Router.Route(Button(MouseButton::kLeft, false), UiHit::kScene), InputRoute::kEditor);
+        const auto paused = Input.Step(session, start + 10500ms);
         ASSERT_TRUE(paused && !*paused);
         ASSERT_TRUE(play.ResolveClose(*Documents, DirtyChoice::kCancel));
+        EXPECT_EQ(Router.Route(Button(MouseButton::kLeft, true), UiHit::kScene), InputRoute::kFocusOnly);
         const auto worldAfterCancel = session.PlayWorld().TryBorrow();
         ASSERT_TRUE(worldAfterCancel);
         EXPECT_EQ(worldAfterCancel->Get(), world->Get());
-        const auto first = play.Step(session, start + 10500ms, {});
+        const auto first = Input.Step(session, start + 10500ms);
         ASSERT_TRUE(first && !*first);
         const auto pose = (*world)->Scenes().WorldTransform(*node);
         ASSERT_TRUE(pose);
         EXPECT_NEAR(pose->Elements.at(12), 2.5, 1.e-8);
-        const auto resumed = play.Step(session, start + 10750ms, {});
+        const auto resumed = Input.Step(session, start + 10750ms);
         ASSERT_TRUE(resumed && *resumed);
         EXPECT_NEAR(progressed, 0.75, 1.e-8);
     }
@@ -1174,9 +1219,9 @@ TEST_F(EditorPlay, BusyStopRetainsStateAndRestarts)
 {
     using pg::editor::EditorPlay;
     auto& session = *Documents->Play();
-    EditorPlay play;
+    auto& play = Input.Play();
     pg::scene::SceneReport report;
-    ASSERT_TRUE(play.Start(session, report, {}));
+    ASSERT_TRUE(Router.StartPlay(session, report, {}));
     const auto first = session.FindPlay(Door);
     ASSERT_TRUE(first);
     {
@@ -1188,7 +1233,7 @@ TEST_F(EditorPlay, BusyStopRetainsStateAndRestarts)
     }
     ASSERT_TRUE(play.FinishStop(session, HostReport));
     EXPECT_EQ(play.Mode(), EditorPlay::State::kEditing);
-    ASSERT_TRUE(play.Start(session, report, {}));
+    ASSERT_TRUE(Router.StartPlay(session, report, {}));
     const auto second = session.FindPlay(Door);
     ASSERT_TRUE(second);
     EXPECT_NE(first->World, second->World);
@@ -1203,10 +1248,10 @@ TEST_F(EditorPlay, SaveFailureResumesAndSaveWritesAuthoringPose)
     using pg::editor::DirtyChoice;
     ASSERT_TRUE(Documents->SetLocalPosition(Door, {2.0, 0.0, 0.0}));
     auto& session = *Documents->Play();
-    pg::editor::EditorPlay play;
+    auto& play = Input.Play();
     pg::scene::SceneReport report;
     const pg::editor::EditorPlay::Clock::time_point start{};
-    ASSERT_TRUE(play.Start(session, report, start));
+    ASSERT_TRUE(Router.StartPlay(session, report, start));
     const auto node = session.FindPlay(Door);
     ASSERT_TRUE(node);
     {
@@ -1227,7 +1272,7 @@ TEST_F(EditorPlay, SaveFailureResumesAndSaveWritesAuthoringPose)
         EXPECT_EQ(session.FindPlay(Door), node);
         EXPECT_TRUE(Documents->Workspace()->IsDirty(Documents->Root()));
         EXPECT_TRUE(Documents->Workspace()->CanUndo());
-        const auto first = play.Step(session, start + 10s, {});
+        const auto first = Input.Step(session, start + 10s);
         ASSERT_TRUE(first && !*first);
         const auto pose = (*world)->Scenes().WorldTransform(*node);
         ASSERT_TRUE(pose);
@@ -1237,6 +1282,7 @@ TEST_F(EditorPlay, SaveFailureResumesAndSaveWritesAuthoringPose)
     ASSERT_TRUE(play.ResolveClose(*Documents, DirtyChoice::kSave));
     EXPECT_TRUE(play.Closing());
     EXPECT_FALSE(Documents->Workspace()->IsDirty(Documents->Root()));
+    ASSERT_TRUE(Input.FinishStop(session, HostReport));
     ASSERT_TRUE(Documents->Close());
     ASSERT_EQ(Documents->OpenScene(kScene, DirtyChoice::kAsk).State, pg::editor::EditorOpenState::kOpened);
     const auto& recipe = Documents->AuthoringScene()->Recipe;
@@ -1251,15 +1297,15 @@ TEST_F(EditorPlay, WorldExitRequestsStop)
 {
     using namespace std::chrono_literals;
     auto& session = *Documents->Play();
-    pg::editor::EditorPlay play;
+    auto& play = Input.Play();
     pg::scene::SceneReport report;
     const pg::editor::EditorPlay::Clock::time_point start{};
-    ASSERT_TRUE(play.Start(session, report, start));
+    ASSERT_TRUE(Router.StartPlay(session, report, start));
     {
         const auto world = session.PlayWorld().TryBorrow();
         ASSERT_TRUE(world);
         (*world)->Native().quit();
-        const auto step = play.Step(session, start + 10ms, {});
+        const auto step = Input.Step(session, start + 10ms);
         ASSERT_TRUE(step && *step);
         EXPECT_EQ(play.Mode(), pg::editor::EditorPlay::State::kStopping);
     }

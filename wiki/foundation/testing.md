@@ -6,7 +6,7 @@
 
 需要可用图形设备或原生窗口的测试分别标记 `requires.gpu` 和 `requires.window`。Windows Renderer 的真实设备和窗口用例在 full 集合中运行。
 
-桌面测试使用 `<平台 BuildRoot>/Tests/<测试单元>/` 作为稳定的 CTest 工作目录。GoogleTest 按用例登记，在各自的目录写入 `result.xml`。脚本测试的夹具、子构建和日志放在所属测试单元内，重跑时刷新产物。同级 `.owner` 文件记录完整 CTest 名称，用于检测目录冲突。直接批量运行时也须指定 BuildRoot 内工作目录。并发仅保证单一验证会话内经过隔离的测试；不得同时运行多个共享同一 BuildRoot 的 configure、build 或 test 会话。显式 BuildTools 的同一工具测试组共用 PRE_TEST 发现和 CTest 临时目录，使用工具级资源锁串行，不同工具可并行。嵌套构建应计入处理器预算。
+桌面测试使用 `<平台 BuildRoot>/Tests/<测试单元>/` 作为稳定的 CTest 工作目录。为避免嵌套构建的 Windows 对象路径过长，`Window.GameAcceptance` 和 `SceneGraph.InteractiveEditor` 的测试单元目录分别固定为 `WA` 和 `IE`，所有者仍为完整测试名，生产构建也在各自目录内。GoogleTest 按用例登记，在各自的目录写入 `result.xml`。脚本测试的夹具、子构建和日志放在所属测试单元内，重跑时刷新产物。同级 `.owner` 文件记录完整 CTest 名称，用于检测目录冲突。直接批量运行时也须指定 BuildRoot 内工作目录。并发仅保证单一验证会话内经过隔离的测试；不得同时运行多个共享同一 BuildRoot 的 configure、build 或 test 会话。显式 BuildTools 的同一工具测试组共用 PRE_TEST 发现和 CTest 临时目录，使用工具级资源锁串行，不同工具可并行。嵌套构建应计入处理器预算。
 
 桌面使用根 preset 的 `<platform>-fast`、`<platform>-precommit`、`<platform>-full` workflow，依次配置、构建和执行。它们通过 `<platform>-tests` 在 `<平台 BuildRoot>/Tests/Engine/` 配置 Engine 测试图，产品 preset 默认关闭测试。正式 Engine full 需要 BUILD_TESTING、PANGU_BUILD_ENGINE_TESTS 均开启；接入 Engine 测试时始终配置 Toolchain 探针。fast 60 秒及 precommit 5 分钟是测试执行优化目标，构建单独记录，超时不删除覆盖。空测试选择应失败。详细命令和维护约定见 Tests README。
 

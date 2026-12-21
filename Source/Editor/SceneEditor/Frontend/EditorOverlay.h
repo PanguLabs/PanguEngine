@@ -7,6 +7,7 @@
 #include <vector>
 
 struct ImDrawData;
+struct ImVec4;
 struct ImTextureData;
 
 namespace pg::editor
@@ -15,6 +16,8 @@ class EditorOverlay
 {
 public:
     static void Configure();
+    [[nodiscard]] static renderer::OverlayRect ClipRect(const ImDrawData& draw, ImVec4 area,
+                                                        renderer::PixelSize framebuffer);
     [[nodiscard]] Result<renderer::OverlayDraw> Prepare(const ImDrawData& draw, renderer::PixelSize framebuffer,
                                                         std::uint64_t generation);
     void ConfirmPresented();

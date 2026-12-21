@@ -36,6 +36,7 @@
 | [0025](0025-ecs-scene-graph.md) | 用原生 flecs 表达 SceneGraph，按 Scene 实例卸载 | Accepted（首版已实施） | [World 与 SceneGraph](../runtime/ecs.md) |
 | [0026](0026-prefab-instance-overrides.md) | Prefab 源更新保留显式实例覆盖，删除冲突须在发布前解决 | Accepted（首版已实施） | [SceneGraph 规格中的 Prefab 章节](../../docs/superpowers/specs/2026-12-12-ecs-scene-graph-design.md#prefab-实例化源更新与覆盖) |
 | [0027](0027-module-declaration-use.md) | 事务数据声明与 Module 卸载接纳保护 | Accepted（首版已实施） | [Module API](../core/module-api.md) |
+| [0028](0028-desktop-window-routing.md) | 桌面消息泵与输入所有权 | Accepted（Windows 首版已实施） | [桌面窗口](../runtime/window.md) |
 
 ## 推荐格式
 

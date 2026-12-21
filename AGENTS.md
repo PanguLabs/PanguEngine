@@ -41,16 +41,20 @@
 
 ## Agent 工作方式
 
-- **子 Agent（Subagent）的模型能力不得超过主 Agent。** 模型能力同档时，子 Agent 的推理强度不得超过主 Agent。子 Agent 的模型能力较低时，可按任务需要适度提高推理档位。
+- **子 Agent（Subagent）的模型能力不得超过主 Agent。** 派发前先核对主 Agent 实际使用的模型和推理档位，再按以下规则选择子 Agent。
 
-  以下示例按 GPT-6.2 系列的官方定位，将面向复杂任务的 `gpt-6.2-astra`（Astra）视为比面向日常工作的 `gpt-6.2-sol`（Sol）更高的模型能力档位。 [OpenAI 发布说明](https://openai.com/index/introducing-gpt-6-2-astra-sol/)
+  1. 按模型类别判断能力档位。同一类别的不同版本按同档处理。以 `gpt-x.y-astra` 和 `gpt-x.y-sol` 为例，`x.y` 表示版本号，Astra 的能力档位高于 Sol。
+  2. 在符合能力上限且能胜任任务的模型中，优先使用最新可用版本。
+  3. 同档时，子 Agent 的推理强度不得超过主 Agent。只有子 Agent 的模型能力档位更低时，才可按任务需要适度提高推理档位。
+
+  下表示例中，`x.y` 代表最新可用版本，`x.z` 代表旧版本（`z < y`）。
 
   | 主 Agent（模型 / 推理档位） | 子 Agent（模型 / 推理档位） | 判定 |
   | --- | --- | --- |
-  | `gpt-6.2-sol / high` | `gpt-6.2-sol / high` | 符合，模型和推理档位相同 |
-  | `gpt-6.2-sol / high` | `gpt-6.2-sol / xhigh` | 超出推理强度上限 |
-  | `gpt-6.2-astra / high` | `gpt-6.2-sol / high` | 符合，模型能力较低且推理档位相同 |
-  | `gpt-6.2-astra / high` | `gpt-6.2-sol / xhigh` | 符合，模型能力较低，可按任务需要提高推理档位 |
+  | `gpt-x.y-astra / medium` | `gpt-x.y-astra / medium`（最新版） | 符合，同档且优先使用最新可用版本 |
+  | `gpt-x.y-astra / medium` | `gpt-x.z-astra / high`（旧版） | 不符合，同属 Astra，旧版本也不得超过 `medium` |
+  | `gpt-x.y-astra / medium` | `gpt-x.y-sol / high` | 符合，Sol 能力档位较低，可按需提高推理档位 |
+  | `gpt-x.y-sol / high` | `gpt-x.y-astra / low` | 不符合，Astra 超出主 Agent 的模型能力上限 |
 
 - 本项目可通过 **Codex** 或 **ChatGPT Web + Desktop Commander** 进入。
 - 从 **Codex** 进入时，使用当前 Agent 提供的本地文件和终端工具。

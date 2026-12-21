@@ -9,6 +9,18 @@ metadata:
 
 Comprehensive coding standards for modern C++ (C++17/20/23) derived from the [C++ Core Guidelines](https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines). Enforces type safety, resource safety, immutability, and clarity.
 
+## PanguEngine 项目适配（优先于下文通用建议）
+
+编写、修改、重构或评审 C++ 前，遵循仓库根目录的 [AGENTS.md](../../../AGENTS.md)，阅读 [C++23 开发原则](../../../wiki/foundation/cpp-guidelines.md)，按任务查阅对应领域的 Wiki 与 ADR。冲突时以项目规范和领域契约为准。保留 MUST / SHOULD / MAY 的原有强度，按条目确认冻结状态，不把草案或示例当作正式 API。
+
+| 遇到的通用建议 | 在 PanguEngine 中如何应用 |
+| --- | --- |
+| E.2、异常示例及 `FileHandle` 构造失败 | 遵循[无异常错误处理](../../../wiki/foundation/error-diagnostics.md)。资源获取可能失败时可用返回 Result 的工厂；公共可恢复失败使用 `std::expected<T, Error>`，不抛出异常。 |
+| NL.10 与示例代码风格 | 命名以 [`.clang-tidy`](../../../.clang-tidy) 为准，排版以 [`.clang-format`](../../../.clang-format) 为准。 |
+| RAII、智能指针与 STL | 按[内存所有权契约](../../../wiki/core/memory-management.md)确认分配域、借用期限、跨 Module ABI 和销毁代码驻留。GPU 资源使用 Handle + Deferred Destruction，不能仅凭 CPU 对象析构就立即销毁。 |
+| 模板与静态分发 | 遵循 Compile-Time First，保留真正依赖运行时状态的选择。 |
+| 异步任务与回调 | 核对线程约束、对象及代码存活期，以及 Module 卸载前的撤销与在途任务 Drain。 |
+
 ## When to Use
 
 - Writing new C++ code (classes, functions, templates)
@@ -702,7 +714,7 @@ std::vector<std::unique_ptr<Point>> indirect_points; // BAD: pointer chasing
 
 ## Quick Reference Checklist
 
-Before marking C++ work complete:
+在 PanguEngine 中，仅检查符合上文项目适配规则的条目。修改 C++ 后按 `AGENTS.md` 执行针对性的 `clang-format`、`clang-tidy`、构建和测试，说明未验证项。清单不能替代工程验证。
 
 - [ ] No raw `new`/`delete` -- use smart pointers or RAII (R.11)
 - [ ] Objects initialized at declaration (ES.20)
@@ -719,6 +731,6 @@ Before marking C++ work complete:
 - [ ] No `using namespace` in headers at global scope (SF.7)
 - [ ] Headers have include guards and are self-contained (SF.8, SF.11)
 - [ ] Locks use RAII (`scoped_lock`/`lock_guard`) (CP.20)
-- [ ] Exceptions are custom types, thrown by value, caught by reference (E.14, E.15)
+- [ ] 按项目无异常契约处理或传播失败；返回 Result/Status 的可失败函数标注 `[[nodiscard]]`
 - [ ] `'\n'` instead of `std::endl` (SL.io.50)
 - [ ] No magic numbers (ES.45)

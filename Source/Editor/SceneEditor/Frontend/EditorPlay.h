@@ -1,19 +1,22 @@
 #pragma once
+#include "GameInput.h"
 
 #include <Result.h>
 #include <SceneDocumentSession.h>
-#include <WorldInput.h>
 #include <chrono>
 #include <cstdint>
 #include <expected>
 #include <optional>
-#include <span>
 
 namespace pg::engine
 {
 struct HostOperationReport;
 }
 
+namespace pg::app::detail
+{
+class DesktopInput;
+}
 namespace pg::editor
 {
 class EditorPlay final
@@ -31,10 +34,9 @@ public:
     [[nodiscard]] State Mode() const noexcept { return PlayState; }
     [[nodiscard]] bool ConfirmingClose() const noexcept { return CloseState == Close::kConfirming; }
     [[nodiscard]] bool Closing() const noexcept { return CloseState == Close::kClosing; }
-    [[nodiscard]] pg::Status Start(ScenePlaySession& session, scene::SceneReport& report, Clock::time_point now);
-    // true 表示本次消费了输入。World 请求退出或无法推进时进入停止状态。
-    [[nodiscard]] pg::Result<bool> Step(ScenePlaySession& session, Clock::time_point now,
-                                        std::span<const app::KeyTransition> keys);
+    // 事件路由结束后执行，即使本帧没有 drawable 或模拟步。
+    [[nodiscard]] pg::Status ProcessRequests();
+    [[nodiscard]] pg::Result<bool> Step(ScenePlaySession& session, Clock::time_point now);
     void ResetClock() noexcept { LastStep.reset(); }
     void RequestStop() noexcept;
     // 主线程结束帧借用并解除渲染绑定之后调用。Busy 时保留停止状态。
@@ -45,6 +47,10 @@ public:
                                                                     DirtyChoice choice);
 
 private:
+    friend class PlayInput;
+    [[nodiscard]] pg::Status Start(ScenePlaySession& session, scene::SceneReport& report, Clock::time_point now);
+    void EndInput();
+    void ResumeEditor();
     enum class Close : std::uint8_t
     {
         kNone,
@@ -55,5 +61,8 @@ private:
     State PlayState{State::kEditing};
     Close CloseState{Close::kNone};
     std::optional<Clock::time_point> LastStep;
+    app::detail::DesktopInput* Desktop{};
+    input::ContextId Editor{};
+    std::optional<app::detail::GameInput> Game;
 };
 } // namespace pg::editor

@@ -17,9 +17,6 @@ using System.Text;
 public static class InteractiveDesktop
 {
     [StructLayout(LayoutKind.Sequential)]
-    private struct Point { public int X, Y; }
-
-    [StructLayout(LayoutKind.Sequential)]
     private struct GuiThreadInfo
     {
         public uint Size, Flags;
@@ -38,7 +35,9 @@ public static class InteractiveDesktop
     [DllImport("user32.dll")]
     public static extern uint GetDpiForWindow(IntPtr window);
     [DllImport("user32.dll")]
-    private static extern bool ClientToScreen(IntPtr window, ref Point point);
+    public static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr window, IntPtr pid);
     [DllImport("user32.dll")]
@@ -97,10 +96,10 @@ public static class InteractiveDesktop
         }
     }
 
-    public static void TextImage(string input, string output)
+    public static void TextImage(string input, string output, bool toolbar, int scale, int threshold)
     {
         using (var image = new Bitmap(input))
-        using (var copy = new Bitmap(image.Width, image.Height, PixelFormat.Format32bppArgb))
+        using (var copy = new Bitmap(image.Width, toolbar ? 36 : image.Height, PixelFormat.Format32bppArgb))
         {
             using (var graphics = Graphics.FromImage(copy))
                 graphics.DrawImageUnscaled(image, 0, 0);
@@ -112,14 +111,15 @@ public static class InteractiveDesktop
                 Marshal.Copy(data.Scan0, pixels, 0, pixels.Length);
                 for (int i = 0; i < pixels.Length; i += 4)
                 {
-                    byte value = pixels[i] > 110 && pixels[i + 1] > 110 && pixels[i + 2] > 110 ? (byte)0 : (byte)255;
+                    byte value = pixels[i] > threshold && pixels[i + 1] > threshold && pixels[i + 2] > threshold ? (byte)0 : (byte)255;
                     pixels[i] = pixels[i + 1] = pixels[i + 2] = value;
                     pixels[i + 3] = 255;
                 }
                 Marshal.Copy(pixels, 0, data.Scan0, pixels.Length);
             }
             finally { copy.UnlockBits(data); }
-            copy.Save(output, ImageFormat.Png);
+            using (var scaled = new Bitmap(copy, copy.Width * scale, copy.Height * scale))
+                scaled.Save(output, ImageFormat.Png);
         }
     }
 
@@ -138,21 +138,20 @@ public static class InteractiveDesktop
 
     public static void Position(IntPtr window, int x, int y)
     {
-        var point = new Point { X = x, Y = y };
-        if (!ClientToScreen(window, ref point))
-            throw new InvalidOperationException("Could not translate the owned client point");
-        // 零滚动量保留定向坐标，不启动后台窗口的鼠标离开追踪。
-        Send(window, 0x020a, 0, (point.Y << 16) | (point.X & 0xffff));
+        Send(window, 0x0200, 0, (y << 16) | (x & 0xffff));
     }
 
-    public static IntPtr CaptureOwner(IntPtr window)
+    private static GuiThreadInfo QueryThread(IntPtr window)
     {
         uint thread = GetWindowThreadProcessId(window, IntPtr.Zero);
         var information = new GuiThreadInfo { Size = (uint)Marshal.SizeOf(typeof(GuiThreadInfo)) };
         if (thread == 0 || !GetGUIThreadInfo(thread, ref information))
             throw new InvalidOperationException("Could not inspect the owned product GUI thread");
-        return information.Capture;
+        return information;
     }
+
+    public static IntPtr CaptureOwner(IntPtr window) { return QueryThread(window).Capture; }
+    public static IntPtr FocusOwner(IntPtr window) { return QueryThread(window).Focus; }
 }
 '@
 
@@ -204,8 +203,17 @@ function Start-Product([string]$arguments, [string]$class) {
     } 'owned product HWND'
     Assert-Window $window
     $actualClass = [InteractiveDesktop]::WindowClass($window)
+    Write-Host "Effective DPI=$([InteractiveDesktop]::GetDpiForWindow($window))"
     if ($actualClass -ne $class) { throw "Wrong window class: '$actualClass', expected '$class'" }
     $script:observedProcesses = $run.ValidateStartupMembers()
+    Assert-Window $window
+    $null = [InteractiveDesktop]::SetForegroundWindow($window)
+    if ([InteractiveDesktop]::GetForegroundWindow() -ne $window) {
+        Assert-Window $window
+        $null = [RendererDesktop]::SetWindowPos($window, [IntPtr]::Zero, 0, 0, 0, 0, 3)
+        Send-Input 6 1
+    }
+    Write-Host "Foreground=$([InteractiveDesktop]::GetForegroundWindow() -eq $window)"
     $members = $run.JobMembers
     Write-Output "Owned PID=$($run.App.Id) HWND=$window class=$actualClass client=$([RendererDesktop]::ClientSize($window)) job=$members; total=$observedProcesses"
 }
@@ -224,11 +232,31 @@ function Set-Pointer([int]$x, [int]$y) {
     [InteractiveDesktop]::Position($window, $x, $y)
 }
 
+function Prepare-EditorClick {
+    Assert-Window $window
+    $focus = [InteractiveDesktop]::FocusOwner($window)
+    if ($focus -eq $window) { return }
+    # 仅在新的点击序列开始前沿用启动时的后台激活。不能在拖拽或按下期间重放输入。
+    if ($focus -ne [IntPtr]::Zero -or [InteractiveDesktop]::IsIconic($window)) {
+        throw 'Editor focus moved to another HWND or the owned window is minimized'
+    }
+    Write-Host 'Restoring editor thread focus before click'
+    Send-Input 6 1
+    Wait-Observed {
+        Assert-Window $window
+        [InteractiveDesktop]::FocusOwner($window) -eq $window
+    } 'editor thread focus before click'
+}
+
 function Click-At([int]$x, [int]$y, [switch]$Double, [int]$hoverMilliseconds = 110) {
+    Prepare-EditorClick
     Set-Pointer $x $y
     Start-Sleep -Milliseconds $hoverMilliseconds
+    # 原生捕获切换可插入真实鼠标位置，按下和释放前都定位到本次观察的控件。
+    Set-Pointer $x $y
     Send-Point 0x201 $x $y 1
     Start-Sleep -Milliseconds 115
+    Send-Point 0x200 $x $y 1
     Send-Point 0x202 $x $y
     if ($Double) {
         Start-Sleep -Milliseconds 75
@@ -255,7 +283,11 @@ function Enter-Text([string]$text) {
 function Save-Picture([string]$name) {
     Assert-Window $window
     $path = Join-Path $Evidence "$name.png"
-    if (![RendererDesktop]::Snapshot($window, $path)) { throw "No client pixels for $name" }
+    # 切换窗口状态或关闭弹窗时 PrintWindow 可能短暂不可用。仅重试取帧，不重发输入。
+    Wait-Observed {
+        Assert-Window $window
+        [RendererDesktop]::Snapshot($window, $path)
+    } "client pixels for $name" 1
     return $path
 }
 
@@ -291,10 +323,10 @@ function Wait-Result($operation, [type]$type) {
     return $task.Result
 }
 
-function Read-ClientText([string]$picture) {
+function Read-ClientText([string]$picture, [bool]$toolbar = $false, [int]$scale = 2, [int]$threshold = 110) {
     $capture = if ($picture) { $picture } else { Save-Picture 'current' }
     $path = Join-Path $Evidence 'ocr.png'
-    [InteractiveDesktop]::TextImage($capture, $path)
+    [InteractiveDesktop]::TextImage($capture, $path, $toolbar, $scale, $threshold)
     $file = Wait-Result ([Windows.Storage.StorageFile]::GetFileFromPathAsync($path)) ([Windows.Storage.StorageFile])
     $stream = Wait-Result ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
     try {
@@ -307,25 +339,47 @@ function Read-ClientText([string]$picture) {
 }
 
 function Normalize-Text([string]$text) {
-    return ($text.ToLowerInvariant() -replace '[^a-z0-9]', '')
+    return ($text.ToLowerInvariant() -replace '[^a-z0-9]', '').Replace('1', 'l').Replace('0', 'o')
 }
 
 function Find-Control([string]$label, [int]$minimumY = 0, [int]$maximumY = 9999, [switch]$Word, [string]$picture) {
+    if (!$picture) { $picture = Save-Picture 'current' }
+    $is96Dpi = [InteractiveDesktop]::GetDpiForWindow($window) -eq 96
+    # 对密集的纹理诊断保留原始字距，避免 OCR 把点号连进相邻字母。
+    $nativeSize = if ($is96Dpi) { $label -eq 'Textures/tile.png' } else { $label -eq 'InvalidSyntax' }
+    $scale = if ($nativeSize) { 1 } else { 2 }
+    # 96 DPI 的小字在单次二值化时容易丢失细笔画。复用同一帧，只接受完整的目标文本。
+    $thresholds = if ($is96Dpi) { 150, 95, 130, 180 } else { 110 }
+    foreach ($threshold in $thresholds) {
+        $observed = Read-ClientText $picture ($maximumY -le 30) $scale $threshold
+        $point = Find-TextPoint $observed $label $minimumY $maximumY $scale -Word:$Word -FoldSimilarLetters:$is96Dpi
+        if ($point) { return $point }
+    }
+    return $null
+}
+
+function Find-TextPoint($observed, [string]$label, [int]$minimumY, [int]$maximumY, [int]$scale, [switch]$Word, [switch]$FoldSimilarLetters) {
     $expected = Normalize-Text $label
-    $observed = Read-ClientText $picture
+    # 小字号下 OCR 将小写 l 和大写 I 混淆，限长文本处理。
+    $fold = $FoldSimilarLetters -and $expected.Length -ge 6
+    if ($fold) { $expected = $expected.Replace('i', 'l') }
     $tokens = @(foreach ($line in $observed.Lines) {
         foreach ($token in $line.Words) {
             $rect = $token.BoundingRect
             $text = Normalize-Text $token.Text
-            if ($text -and $rect.Y -ge $minimumY -and $rect.Y -le $maximumY) {
-                [pscustomobject]@{left = $rect.X; right = $rect.X + $rect.Width; y = $rect.Y + $rect.Height / 2; text = $text}
+            if ($fold) { $text = $text.Replace('i', 'l') }
+            $x = $rect.X / $scale
+            $y = $rect.Y / $scale
+            if ($text -and $y -ge $minimumY -and $y -le $maximumY) {
+                [pscustomobject]@{left = $x; right = $x + $rect.Width / $scale; y = $y + $rect.Height / (2 * $scale); text = $text}
             }
         }
     })
     foreach ($start in $tokens) {
         $point = @{x = [int](($start.left + $start.right) / 2); y = [int]$start.y}
         if ($start.text -eq $expected -or (!$Word -and $start.text.Contains($expected))) { return $point }
-        if ($Word -or !$expected.StartsWith($start.text)) { continue }
+        if (!$expected.StartsWith($start.text) -and
+            ($Word -or !$start.text.EndsWith($expected.Substring(0, [Math]::Min(5, $expected.Length))))) { continue }
         $joined = $start.text
         $right = $start.right
         $neighbors = $tokens | Where-Object {
@@ -334,9 +388,14 @@ function Find-Control([string]$label, [int]$minimumY = 0, [int]$maximumY = 9999,
         foreach ($next in $neighbors) {
             if ($next.left - $right -gt 45) { break }
             $joined += $next.text
+            if ($label -eq 'InvalidSyntax') { $joined = $joined.Replace('sgntax', 'syntax') }
+            # 150% 缩放时 OCR 偶尔将路径分隔符识别为独立的 I。
+            if ($expected.StartsWith('scenes')) { $joined = $joined -replace '^scenes[il](?=variant|duplicate|companion)', 'scenes' }
             $right = $next.right
-            if ($joined.StartsWith($expected)) { return $point }
-            if (!$expected.StartsWith($joined)) { break }
+            if ($joined -eq $expected -or (!$Word -and $joined.Contains($expected))) {
+                $point.x = [int](($start.left + $right) / 2)
+                return $point
+            }
         }
     }
     return $null
@@ -354,6 +413,7 @@ function Wait-Control([string]$label, [int]$minimumY = 0, [int]$maximumY = 9999,
 
 function Click-Control([string]$label, [int]$minimumY = 0, [int]$maximumY = 9999, [switch]$Word, [switch]$Double) {
     $point = Wait-Control $label $minimumY $maximumY -Word:$Word
+    Write-Host "Click $label at $($point.x),$($point.y)"
     Click-At $point.x $point.y -Double:$Double
 }
 
@@ -419,23 +479,37 @@ function Assert-CompiledFiles([string]$before, [string]$label) {
     Assert-Observed ($after -ceq $before) $label
 }
 
-function Search-Assets([string]$query) {
-    $header = Wait-Control 'Assets' 400 9999 -Word
-    $dpi = [InteractiveDesktop]::GetDpiForWindow($window) / 96.0
-    $script:searchY = $header.y + [int](27 * $dpi)
-    Click-At ([int](75 * $dpi)) $searchY
-    if ($script:previousQuery.Length -gt 0) {
-        Send-Key 0x23 0x4f
-        foreach ($character in $script:previousQuery.ToCharArray()) { Send-Key 8 0x0e -hold 35 }
+function Focus-EditorField([int]$x, [int]$y) {
+    Click-At $x $y
+    Assert-Window $window
+    # 若字段点击期间窗口已失焦，只重新定位字段。文本、提交键和保存操作均只发送一次。
+    if ([InteractiveDesktop]::FocusOwner($window) -eq [IntPtr]::Zero) {
+        Click-At $x $y
+        Assert-Window $window
     }
+    if ([InteractiveDesktop]::FocusOwner($window) -ne $window) { throw 'Editor lost focus before text entry' }
+}
+
+function Search-Assets([string]$query) {
+    $refresh = Wait-Control 'Refresh' 400 9999 -Word
+    $dpi = [InteractiveDesktop]::GetDpiForWindow($window) / 96.0
+    $script:searchY = $refresh.y
+    Focus-EditorField ([int](75 * $dpi)) $searchY
+    # Ctrl+A 替换实际内容，不依赖上一次查询长度、插入点或连续退格的帧时序。
+    Send-Input 0x100 0x11 (1 -bor (0x1d -shl 16))
+    try {
+        Send-Key 0x41 0x1e
+    }
+    finally {
+        Send-Input 0x101 0x11 (1 -bor (0x1d -shl 16) -bor [int]0xc0000000)
+    }
+    Start-Sleep -Milliseconds 80
     Enter-Text $query
-    $script:previousQuery = $query
 }
 
 function Refresh-Assets {
-    $header = Wait-Control 'Assets' 400 9999 -Word
-    $dpi = [InteractiveDesktop]::GetDpiForWindow($window) / 96.0
-    Click-At ([int](279 * $dpi)) ($header.y + [int](27 * $dpi))
+    $refresh = Wait-Control 'Refresh' 400 9999 -Word
+    Click-At $refresh.x $refresh.y
 }
 
 function Open-Result([string]$label, [switch]$Single) {
@@ -460,15 +534,19 @@ function Set-DoorPosition([string]$value, [switch]$Tabbed) {
     if ($Tabbed) { Select-EditorTab 'Inspector' 'Local Position' }
     $heading = Wait-Control 'Local Position' 50 350
     $xLabel = Wait-Control 'X' $heading.y ($heading.y + 60) -Word
-    Click-At ($xLabel.x - 32) $xLabel.y
+    Focus-EditorField ($xLabel.x - 32) $xLabel.y
     Enter-Text $value
     $null = Save-Picture 'position-draft'
     Send-Key 0x0d 0x1c -hold 170
     Start-Sleep -Milliseconds 900
 }
 
+function Wait-EditorTab([string]$name) {
+    return Wait-Control $name 14 90 -Word
+}
+
 function Select-EditorTab([string]$name, [string]$content) {
-    $tab = Wait-Control $name 14 90 -Word
+    $tab = Wait-EditorTab $name
     for ($attempt = 0; $attempt -lt 3; ++$attempt) {
         Click-At $tab.x $tab.y -hoverMilliseconds 260
         if (Find-Control $content 50 400) { return }
@@ -483,11 +561,28 @@ function Get-DoorPosition([string]$path) {
     return $position[12]
 }
 
+function Get-DirtyMarker([string[]]$readings) {
+    # 同一帧中只要一次读到星号，就不能判为已保存。未识别标题时保持未知。
+    $dirty = $null
+    foreach ($reading in $readings) {
+        $text = $reading -replace '[^a-zA-Z0-9*]', ''
+        if ($text -match 'variantscenejson(\*?)') {
+            if ($Matches[1] -eq '*') { return $true }
+            $dirty = $false
+        }
+    }
+    return $dirty
+}
+
 function Assert-Dirty([bool]$expected) {
     Wait-Observed {
-        $text = (Read-ClientText).Text
-        $dirty = ($text -replace '[^a-zA-Z0-9*]', '') -match '(?i)variantscenejson\*'
-        $dirty -eq $expected
+        $picture = Save-Picture 'current'
+        $thresholds = if ([InteractiveDesktop]::GetDpiForWindow($window) -eq 96) { 150, 180 } else { 110 }
+        $readings = foreach ($threshold in $thresholds) {
+            (Read-ClientText $picture $true 2 $threshold).Text
+        }
+        $actual = Get-DirtyMarker $readings
+        return $null -ne $actual -and $actual -eq $expected
     } "visible author dirty marker = $expected" 8
     Write-Output "PASS visible author dirty marker = $expected"
 }
@@ -518,34 +613,38 @@ function Resize-Product([int]$width, [int]$height) {
 
 function Merge-Panels {
     for ($attempt = 1; $attempt -le 4; ++$attempt) {
-        $from = Wait-Control 'Inspector' 25 90 -Word
-        $target = Wait-Control 'Hierarchy' 25 90 -Word
+        $from = Wait-EditorTab 'Inspector'
+        $target = Wait-EditorTab 'Hierarchy'
         Assert-Window $window
-        [InteractiveDesktop]::Position($window, $from.x, $from.y)
+        Set-Pointer $from.x $from.y
         Start-Sleep -Milliseconds 220
         Send-Point 0x201 $from.x $from.y 1
         Start-Sleep -Milliseconds 160
         Send-Point 0x202 $from.x $from.y
         Start-Sleep -Milliseconds 450
-        [InteractiveDesktop]::Position($window, $from.x, $from.y)
+        Set-Pointer $from.x $from.y
         Start-Sleep -Milliseconds 120
         Send-Point 0x201 $from.x $from.y 1
         Start-Sleep -Milliseconds 140
         Write-Host "Dock attempt $attempt from $($from.x),$($from.y) to $($target.x),$($target.y); capture=$([InteractiveDesktop]::CaptureOwner($window))"
         $dragY = $from.y + 145
-        [InteractiveDesktop]::Position($window, $from.x, $dragY)
+        Set-Pointer $from.x $dragY
         Start-Sleep -Milliseconds 520
+        Assert-Window $window
+        $foreground = [InteractiveDesktop]::GetForegroundWindow()
         $capture = [InteractiveDesktop]::CaptureOwner($window)
+        $stable = $foreground -eq [InteractiveDesktop]::GetForegroundWindow()
+        $expectedCapture = if ($foreground -eq $window) { $window } else { [IntPtr]::Zero }
         Write-Host "Dock attempt $attempt after undocking; capture=$capture"
         $undockedPicture = Save-Picture "dock-undocked-$attempt"
-        [InteractiveDesktop]::Position($window, $target.x, $target.y)
+        Set-Pointer $target.x $target.y
         Start-Sleep -Milliseconds 280
         Write-Host "Dock attempt $attempt over target; capture=$([InteractiveDesktop]::CaptureOwner($window))"
         $null = Save-Picture "dock-preview-$attempt"
         Send-Point 0x202 $target.x $target.y
         Start-Sleep -Milliseconds 500
         $after = Find-Control 'Inspector' 14 90 -Word
-        if ($after -and $capture -eq $window -and [Math]::Abs($after.y - $target.y) -lt 10 -and [Math]::Abs($after.x - $target.x) -lt 220) {
+        if ($after -and $stable -and $capture -eq $expectedCapture -and [Math]::Abs($after.y - $target.y) -lt 10 -and [Math]::Abs($after.x - $target.x) -lt 220) {
             if (Find-Control 'Inspector' ($dragY - 24) ($dragY + 26) -Word -picture $undockedPicture) {
                 Write-Output 'PASS captured the detached Inspector during the drag'
             }
@@ -558,7 +657,7 @@ function Merge-Panels {
 }
 
 function Assert-SameDock {
-    $layout = Get-Content -Raw -LiteralPath $env:PANGU_EDITOR_LAYOUT_PATH
+    $layout = Get-Content -Raw -LiteralPath "$env:PANGU_EDITOR_LAYOUT_PATH.v2.ini"
     $hierarchy = [regex]::Match($layout, '(?s)\[Window\]\[Hierarchy\][^\[]*?DockId=(0x[0-9A-F]+)')
     $inspector = [regex]::Match($layout, '(?s)\[Window\]\[Inspector\][^\[]*?DockId=(0x[0-9A-F]+)')
     Assert-Observed ($hierarchy.Success -and $inspector.Success -and $hierarchy.Groups[1].Value -eq $inspector.Groups[1].Value) 'persisted Hierarchy and Inspector share one dock node'
@@ -570,8 +669,34 @@ function Assert-RecoveredWindow {
     Wait-Observed { [InteractiveDesktop]::IsIconic($window) } 'owned Editor minimized'
     Send-Input 0x112 0xf120
     Wait-Observed { ![InteractiveDesktop]::IsIconic($window) } 'owned Editor restored'
-    $null = Wait-Control 'Assets' 400 9999 -Word
+    $null = Wait-Control 'Refresh' 400 9999 -Word
     Assert-Pose $before (Read-Panels 'restored' -RequireBoth) 'minimize/restore preserves the rendered author pose' -.01 .01
+}
+
+function Assert-GameClicks([string]$expected, [string]$label) {
+    Assert-Window $window
+    $trace = [regex]::Matches($run.Output, '(?m)^pie-left=(down|up)\r?$')
+    $actual = ($trace | ForEach-Object { $_.Groups[1].Value }) -join ','
+    Assert-Observed ($actual -eq $expected) "$label (PIE left: '$actual', expected '$expected')"
+}
+
+function Request-GameCapture([int]$x, [int]$y) {
+    Assert-Window $window
+    $foreground = [InteractiveDesktop]::GetForegroundWindow()
+    Set-Pointer $x $y
+    Send-Point 0x204 $x $y 2
+    Send-Point 0x205 $x $y
+    Wait-Observed { $run.Output -match 'pie-capture=' } 'PIE capture ticket'
+    Assert-Window $window
+    $capture = [InteractiveDesktop]::CaptureOwner($window)
+    Assert-Observed ($foreground -eq [InteractiveDesktop]::GetForegroundWindow()) 'stable foreground during PIE capture'
+    if ($foreground -eq $window) {
+        Assert-Observed ($run.Output -match 'pie-capture=1 diagnostic=' -and $capture -eq $window) 'PIE acquired native capture before Stop'
+    }
+    else {
+        Assert-Observed ($run.Output -match 'pie-capture=2 diagnostic=Native window does not have focus' -and
+            $capture -eq [IntPtr]::Zero) 'background PIE rejected capture; foreground acquisition and release unverified'
+    }
 }
 
 function Exercise-Play($saved) {
@@ -592,8 +717,27 @@ function Exercise-Play($saved) {
     Assert-Pose $open (Read-Panels 'play-escape' -RequireBoth) 'Esc returns keys to Editor' -.009 .009
 
     $width, $height = [RendererDesktop]::ClientSize($window) -split 'x'
-    Click-At ([int]([int]$width * .5)) ([int]([int]$height * .53))
+    $cx = [int]([int]$width * .5)
+    $cy = [int]([int]$height * .53)
+    Click-At $cx $cy
     Assert-Pose $open (Read-Panels 'play-focus-click' -RequireBoth) 'first viewport click only reacquires focus' -.009 .009
+    Assert-GameClicks '' 'focus click and release stayed out of PIE'
+    Click-At $cx $cy
+    Wait-Observed { $run.Output -match 'pie-left=up' } 'ordinary game click and release'
+    Assert-GameClicks 'down,up' 'focused viewport delivered one complete click'
+    $panel = Wait-EditorTab 'Hierarchy'
+    Set-Pointer $panel.x ($panel.y + 100)
+    Send-Point 0x201 $panel.x ($panel.y + 100) 1
+    Start-Sleep -Milliseconds 160
+    Set-Pointer $cx $cy
+    Start-Sleep -Milliseconds 160
+    Send-Point 0x202 $cx $cy
+    Send-Key 0x45 0x12
+    Start-Sleep -Milliseconds 600
+    Assert-Pose $open (Read-Panels 'panel-drag' -RequireBoth) 'panel drag across scene keeps editor focus' -.009 .009
+    Click-At $cx $cy
+    Assert-GameClicks 'down,up' 'panel drag and refocus pair stayed out of PIE'
+    Assert-Observed ([InteractiveDesktop]::CaptureOwner($window) -eq [IntPtr]::Zero) 'focus click release clears capture'
     Send-Key 0x45 0x12
     $beforeClose = Wait-PanelPose $open 'play-before-close' 'E delivered after focus reacquisition' -.045 -.015
     Send-Input 0x10
@@ -608,14 +752,37 @@ function Exercise-Play($saved) {
     Assert-Pose $beforeClose $resumed 'Cancel preserves PIE pose and excludes paused time' -.028 .01
     Assert-Observed ((File-Hash $scene) -eq $diskHash) 'close cancellation leaves author bytes unchanged'
     $null = Wait-Control 'Stop' 0 30 -Word
+    $locked = [IO.File]::Open($scene, 'Open', 'Read', 'Read')
+    try {
+        Send-Input 0x10
+        # 提示语也以 Save 开头，只在 Cancel 所在的按钮行内定位。
+        $cancel = Wait-Control 'Cancel' 230 750 -Word
+        Click-Control 'Save' ($cancel.y - 12) ($cancel.y + 4) -Word
+        $null = Wait-Control 'Could not save the current scene'
+        $null = Wait-Control 'Stop' 0 30 -Word
+        Assert-Observed ((File-Hash $scene) -eq $diskHash) 'failed close save preserves disk and PIE'
+    }
+    finally { $locked.Dispose() }
+    Click-At $cx $cy
+    Request-GameCapture $cx $cy
+    Assert-GameClicks 'down,up' 'close dialog and refocus pair stayed out of PIE'
     Click-At $stop.x $stop.y
+    Set-Pointer $cx $cy
     $null = Wait-Control 'Play' 0 30 -Word
     Assert-Pose $authored (Read-Panels 'play-stopped' -RequireBoth) 'Stop restores the unsaved author pose' -.01 .01
+    Assert-Observed ([InteractiveDesktop]::CaptureOwner($window) -eq [IntPtr]::Zero) 'Stop leaves no native capture'
     Click-Control 'Play' 0 30 -Word
     $null = Wait-Control 'Stop' 0 30 -Word
     Assert-Pose $playing (Read-Panels 'play-restarted' -RequireBoth) 'second Play starts at the same author pose' -.01 .01
-    Click-Control 'Stop' 0 30 -Word
-    $null = Wait-Control 'Play' 0 30 -Word
+    Assert-Observed ([InteractiveDesktop]::CaptureOwner($window) -eq [IntPtr]::Zero) 'no stale capture on second Play'
+    $exitSignal = Join-Path $projectRoot 'exit-pie'
+    [IO.File]::WriteAllText($exitSignal, '')
+    try {
+        Send-Key 0x45 0x12
+        $null = Wait-Control 'Play' 0 30 -Word
+        Assert-Pose $authored (Read-Panels 'exit-stopped' -RequireBoth) 'ExitGame only stops PIE' -.01 .01
+    }
+    finally { Remove-Item -LiteralPath $exitSignal }
     @{closed = $playing; open = $open} | ConvertTo-Json | Set-Content (Join-Path $Evidence 'pie-pose.json')
 }
 
@@ -623,6 +790,9 @@ function Exercise-DoorMotion($closed, [string]$name, [uint32]$firstRelease = 0x1
     Send-Key 0x45 0x12 $firstRelease
     $forward = Wait-PanelPose $closed "$name-midway-opening" "$name E moves the door before its endpoint" .012 .05
     Send-Key 0x45 0x12
+    Test-Rejection 'swallowed second E' 'missing reversal' {
+        Assert-Pose $forward $forward 'missing reversal' -.055 -.005
+    } | Write-Host
     $null = Wait-PanelPose $forward "$name-reversing" "$name second E moves the door backwards" -.055 -.005
     $null = Wait-PanelPose $closed "$name-reversed" "$name reversing returns to the author pose" -.006 .006
     Send-Key 0x45 0x12
@@ -636,7 +806,6 @@ $Evidence = (New-Item -Path $Evidence -ItemType Directory -Force).FullName
 $env:PANGU_EDITOR_LAYOUT_PATH = Join-Path $Evidence 'layout.ini'
 [RendererDesktop]::UsePhysicalPixels()
 $run = $null
-$previousQuery = ''
 $searchY = 0
 $deployment = Join-Path $projectRoot 'Build/Windows/Editor/Modular/Release'
 $scene = Join-Path $projectRoot 'Assets/Scenes/variant.scene.json'
@@ -648,6 +817,8 @@ $projectArgs = '--project "' + $Project + '"'
 $view = .212, .028, .776, .715
 try {
     if ($Phase -eq 'Edit') {
+        Assert-Observed ((Get-DirtyMarker @($variantKey, "$variantKey *")) -eq $true) 'second OCR reading recovers the dirty marker'
+        Assert-Observed ($null -eq (Get-DirtyMarker @('', 'Save Undo'))) 'unreadable title cannot prove a clean document'
         Start-TextObservation
         $script:run = [ObservedRenderer]::new($Executable, 'interactive-editor', '--acceptance-invalid-option', $projectRoot, $true)
         try { Test-Rejection 'early exit' 'Exited early' { Wait-Observed { $false } 'frame' } }
@@ -686,7 +857,7 @@ try {
         $null = Wait-Control $variantKey 0 30
         $null = Read-Panels 'opened-by-browser' -RequireBoth
         Resize-Product 1480 950
-        $null = Wait-Control 'Hierarchy' 25 90 -Word
+        $null = Wait-EditorTab 'Hierarchy'
         Set-SceneView
         $closed = Read-Panels 'resized' -RequireBoth
         $initialHash = File-Hash $scene
@@ -789,6 +960,7 @@ try {
         $saved = Read-Panels 'saved-author' -RequireBoth
         Exercise-Play $saved
         Assert-RecoveredWindow
+        Assert-Dirty $true
         Click-Control 'Save' 0 30 -Word
         Wait-Observed { (Get-DoorPosition $scene) -eq .62 } 'author pose to reach disk after PIE' 8
         Assert-Dirty $false
@@ -803,7 +975,7 @@ try {
         Start-Product "$projectArgs --edit-scene $variantKey" 'PanguSceneEditor'
         $null = Wait-Control $variantKey 0 30
         Resize-Product 1140 690
-        $null = Wait-Control 'Hierarchy' 25 90 -Word
+        $null = Wait-EditorTab 'Hierarchy'
         Merge-Panels
         Assert-Observed ((File-Hash $scene) -eq $savedHash) 'named launch and docking preserved the saved author bytes'
         Set-DoorPosition '0.60' -Tabbed
@@ -821,7 +993,7 @@ try {
         Start-Product "$projectArgs --edit-scene $variantKey" 'PanguSceneEditor'
         Resize-Product 1480 950
         $null = Wait-Control $variantKey 0 30
-        $null = Wait-Control 'tile.png' 30 420
+        $null = Wait-Control 'Textures/tile.png' 20 420
         $null = Save-Picture 'missing-compiled-texture'
         Assert-Observed ((File-Hash $scene) -eq (Get-Content (Join-Path $Evidence 'merged-author.sha256'))) 'named reopen kept saved author bytes'
         Assert-SameDock
@@ -839,13 +1011,13 @@ try {
         Start-Product "$projectArgs --edit-scene $variantKey" 'PanguSceneEditor'
         Resize-Product 1480 950
         $null = Wait-Control $variantKey 0 30
-        $null = Wait-Control 'Hierarchy' 14 90 -Word
-        $null = Wait-Control 'Inspector' 14 90 -Word
+        $null = Wait-EditorTab 'Hierarchy'
+        $null = Wait-EditorTab 'Inspector'
         Assert-SameDock
         Assert-Observed ((File-Hash $scene) -eq (Get-Content (Join-Path $Evidence 'missing-author.sha256'))) 'explicit texture build and named reopen preserved author bytes'
         Set-SceneView
         $null = Read-Panels 'reopened-after-explicit-build' -RequireBoth
-        Assert-Observed (!(Find-Control 'tile.png' 30 420)) 'recovered texture diagnostic is absent'
+        Assert-Observed (!(Find-Control 'Textures/tile.png' 20 420)) 'recovered texture diagnostic is absent'
         Assert-CompiledFiles $artifacts 'reopen after explicit build left deployed resources unchanged'
         Close-Product
     }
@@ -859,6 +1031,12 @@ try {
             Wait-Observed { $run.Frames -ge 4 } 'standalone Game presents'
             $closed = Read-Panels 'standalone-closed' -RequireBoth
             $open = Exercise-DoorMotion $closed 'standalone' 0x105
+            Send-Input 0x112 0xf020
+            Wait-Observed { [InteractiveDesktop]::IsIconic($window) } 'minimized Game'
+            $frames = $run.Frames
+            Send-Input 0x112 0xf120
+            Wait-Observed { $run.Frames -gt $frames + 5 } 'resumed Game'
+            Assert-Pose $open (Read-Panels 'restored-game' -RequireBoth) 'restored Game preserves open door' -.01 .01
             $pie = Get-Content -Raw (Join-Path $Evidence 'pie-pose.json') | ConvertFrom-Json
             Assert-Pose $pie.closed $closed 'standalone closed matches PIE author pose' -.03 .03
             Assert-Pose $pie.open $open 'standalone open matches PIE endpoint' -.03 .03

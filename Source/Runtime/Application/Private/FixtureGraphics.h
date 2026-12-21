@@ -7,7 +7,9 @@
 #include <RendererTypes.h>
 #include <Result.h>
 
+#include <ModuleDescriptor.h>
 #include <memory>
+#include <span>
 #include <string_view>
 #include <utility>
 
@@ -29,7 +31,8 @@ private:
     const renderer::IndexedQuad* Quad;
 };
 
-[[nodiscard]] inline Status RunFixtureGraphics(GraphicsApplicationPlatform& window) noexcept
+[[nodiscard]] inline Status RunFixtureGraphics(GraphicsApplicationPlatform& window,
+                                               std::span<const module::QueryModuleFn> platformQueries = {}) noexcept
 {
 #ifdef PG_APPLICATION_INDEXED_MESH
     auto game = std::make_unique<FixtureGame>(&kIndexedQuad);
@@ -37,6 +40,6 @@ private:
     auto game = std::make_unique<FixtureGame>();
 #endif
     GameEntry fixture(std::move(game));
-    return RunGraphicsApplication(window, fixture);
+    return RunGraphicsApplication(window, fixture, platformQueries);
 }
 } // namespace pg::app::detail

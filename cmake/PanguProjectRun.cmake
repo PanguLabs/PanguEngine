@@ -1,3 +1,35 @@
+function(pangu_project_desktop_settings output description)
+    string(JSON window GET "${description}" window)
+    string(JSON mappings ERROR_VARIABLE missing GET "${description}" assets inputMappings)
+    if(missing)
+        set(mappings "[]")
+        set(initial "[]")
+    else()
+        string(JSON initial GET "${description}" input initialMappings)
+        string(JSON count LENGTH "${mappings}")
+        if(count GREATER 0)
+            math(EXPR last "${count} - 1")
+            foreach(index RANGE ${last})
+                string(JSON sourceMember ERROR_VARIABLE missing TYPE "${mappings}" ${index} sourceMember)
+                if(NOT missing)
+                    string(JSON mappings REMOVE "${mappings}" ${index} sourceMember)
+                endif()
+            endforeach()
+        endif()
+    endif()
+    set("${output}" "{\"window\":${window},\"assets\":{\"inputMappings\":${mappings}},\"input\":{\"initialMappings\":${initial}}}" PARENT_SCOPE)
+endfunction()
+
+function(pangu_configure_linked_game output)
+    if(WIN32)
+        string(LENGTH "${desktopSettingsJson}" desktopSize)
+        string(HEX "${desktopSettingsJson}" desktopHex)
+        string(REGEX REPLACE "(..)" "0x\\1," desktopBytes "${desktopHex}")
+        string(REGEX REPLACE ",$" "" desktopBytes "${desktopBytes}")
+    endif()
+    configure_file("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../Source/Runtime/ProjectHost/LinkedGame.cpp.in" "${output}" @ONLY)
+endfunction()
+
 function(pangu_project_run_manifest projectTarget)
     set(inputs)
     set(metadata "{\"modules\":[],\"shaders\":[]}")
@@ -85,6 +117,9 @@ function(pangu_project_run_manifest projectTarget)
     endforeach()
     set(recipe "${CMAKE_CURRENT_BINARY_DIR}/Project.run.inputs.json")
     set(output "${PANGU_PROJECT_OWNER_BUILD}/Project.run.json")
+    # 用户标题可能含生成器表达式，仅固定的模块路径交给 file(GENERATE)。
+    set(desktopRecipe "${CMAKE_CURRENT_BINARY_DIR}/Project.desktop.inputs.json")
+    file(CONFIGURE OUTPUT "${desktopRecipe}" CONTENT "@desktopSettingsJson@" @ONLY)
     file(GENERATE OUTPUT "${recipe}" CONTENT "${metadata}")
     set(writer "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/WriteProjectRun.cmake")
     if(TARGET "${projectTarget}_StageAssets")
@@ -97,9 +132,10 @@ function(pangu_project_run_manifest projectTarget)
         OUTPUT
             "${output}"
         COMMAND
-            "${CMAKE_COMMAND}" "-Drecipe=${recipe}" "-Doutput=${output}" -P "${writer}"
+            "${CMAKE_COMMAND}" "-Drecipe=${recipe}" "-DdesktopRecipe=${desktopRecipe}" "-Doutput=${output}" -P "${writer}"
         DEPENDS
             "${recipe}"
+            "${desktopRecipe}"
             "${writer}"
             ${inputs}
         VERBATIM

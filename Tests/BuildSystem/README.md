@@ -3,6 +3,8 @@
 本目录验证 Engine 的构建接线、源码插件与独立 Project 集成、生成代码接线和测试基础设施。
 目录名、CTest 名称和显式专项按被测职责命名。
 
+Windows 下的 `Window.IndependentProject` 使用独立 BuildRoot 验证 Modular 和 Monolithic 正式包，需要可用的 D3D12 桌面、Ninja 和 llvm-readobj。它在清空 PATH 的独立进程中验证窗口请求、实际模块加载、缺失 DLL 和输入资源损坏。后台窗口只有因失焦被拒绝的指针获取请求可不成功。配套的 `Input.IndependentProject` 和 `Renderer.Headless` 检查无窗口边界，`Input.Deployment` 检查资源增量发布。运行前保持 Engine 工作区干净，嵌套构建沿用 `PANGU_TEST_BUILD_JOBS`。
+
 | 目录 / 文件 | 职责 |
 | --- | --- |
 | `ProjectIntegration/` | 桌面启动、构建复用、部署、项目行为与 Android 打包的显式验收 |

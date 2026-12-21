@@ -1,4 +1,5 @@
 #include "EditorPlay.h"
+#include "DesktopInput.h"
 
 #include <Result.h>
 #include <SceneDocumentSession.h>
@@ -8,7 +9,6 @@
 #include <WorldInput.h>
 #include <chrono>
 #include <expected>
-#include <span>
 #include <utility>
 
 namespace pg::editor
@@ -35,12 +35,39 @@ pg::Status EditorPlay::Start(ScenePlaySession& session, scene::SceneReport& repo
     return started;
 }
 
-pg::Result<bool> EditorPlay::Step(ScenePlaySession& session, Clock::time_point now,
-                                  std::span<const app::KeyTransition> keys)
+pg::Status EditorPlay::ProcessRequests()
 {
-    if (PlayState != State::kPlaying || CloseState != Close::kNone)
+    if (!Game || PlayState != State::kPlaying || CloseState != Close::kNone)
+    {
+        return {};
+    }
+    auto* controls = Desktop->Controller();
+    if (auto status = controls->Drain(); !status)
+    {
+        RequestStop();
+        return status;
+    }
+    if (controls->TakeExit())
+    {
+        RequestStop();
+    }
+    return {};
+}
+
+pg::Result<bool> EditorPlay::Step(ScenePlaySession& session, Clock::time_point now)
+{
+    if (!Game || PlayState != State::kPlaying || CloseState != Close::kNone)
     {
         return false;
+    }
+    const auto& game = *Game;
+    if (!Desktop->CanAdvance())
+    {
+        return false;
+    }
+    if (Desktop->TakeClockReset())
+    {
+        ResetClock();
     }
     const auto previous = std::exchange(LastStep, now);
     if (!previous || now <= *previous)
@@ -48,13 +75,22 @@ pg::Result<bool> EditorPlay::Step(ScenePlaySession& session, Clock::time_point n
         return false;
     }
     const auto world = session.PlayWorld().TryBorrow();
+    if (!world)
+    {
+        RequestStop();
+        return std::unexpected(world.error());
+    }
+    const auto delta = std::chrono::duration<double>(now - *previous).count();
     const auto running =
-        world ? app::AdvanceSimulation(**world, std::chrono::duration<double>(now - *previous).count(), keys)
-              : pg::Result<bool>{std::unexpected(world.error())};
+        app::AdvanceInputSimulation(**world, delta, Desktop->System(), game.Context(), game.Requests());
     if (!running)
     {
         RequestStop();
         return std::unexpected(running.error());
+    }
+    if (auto status = ProcessRequests(); !status)
+    {
+        return std::unexpected(status.error());
     }
     if (!*running)
     {
@@ -69,15 +105,36 @@ void EditorPlay::RequestStop() noexcept
     {
         PlayState = State::kStopping;
         ResetClock();
+        if (Game)
+        {
+            Game->BeginStop();
+        }
+    }
+}
+
+void EditorPlay::EndInput()
+{
+    if (Game)
+    {
+        Game->FinishStop();
+        Game.reset();
     }
 }
 
 pg::Status EditorPlay::FinishStop(ScenePlaySession& session, engine::HostOperationReport& report)
 {
+    RequestStop();
     const auto stopped = session.StopPlay(report);
     if (stopped)
     {
         PlayState = State::kEditing;
+        if (Game)
+        {
+            const auto released = Game->StopStatus();
+            EndInput();
+            const auto focused = Desktop->Focus(Editor);
+            return released ? focused : released;
+        }
     }
     return stopped;
 }
@@ -91,6 +148,22 @@ void EditorPlay::RequestClose(SceneDocumentSession& documents)
     const auto* workspace = documents.Workspace();
     CloseState = workspace != nullptr && workspace->IsDirty(documents.Root()) ? Close::kConfirming : Close::kClosing;
     ResetClock();
+    if (Game && ConfirmingClose())
+    {
+        if (!Desktop->Suspend(app::detail::PauseReason::kCloseConfirmation, true) || !Desktop->Focus(Editor))
+        {
+            RequestStop();
+        }
+    }
+}
+
+void EditorPlay::ResumeEditor()
+{
+    if (Desktop != nullptr &&
+        (!Desktop->Focus(Editor) || !Desktop->Suspend(app::detail::PauseReason::kCloseConfirmation, false)))
+    {
+        RequestStop();
+    }
 }
 
 std::expected<void, EditorSaveError> EditorPlay::ResolveClose(SceneDocumentSession& documents, DirtyChoice choice)
@@ -103,12 +176,14 @@ std::expected<void, EditorSaveError> EditorPlay::ResolveClose(SceneDocumentSessi
     ResetClock();
     if (choice == DirtyChoice::kCancel)
     {
+        ResumeEditor();
         return {};
     }
     if (choice == DirtyChoice::kSave)
     {
         if (const auto saved = documents.Save(); !saved)
         {
+            ResumeEditor();
             return saved;
         }
     }

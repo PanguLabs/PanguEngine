@@ -1,5 +1,7 @@
 # Pangu 构建系统
 
+Windows 图形宿主通过 `pangu_attach_desktop_adapter` 私有接入 [Window](../runtime/window.md)。Game 的 Modular 入口依赖 Window DLL，Monolithic 通过宿主支持对象和静态库完成链接，Editor 仅在 Modular 接入。每个最终二进制只编一份桌面适配器。HEADLESS、Cook、纯输入目标不链接 Window 或引入其图形依赖。项目窗口设置和输入映射写入部署描述，独立 Game 仅读取部署的 Recipe，PIE 在 Play 时重新读取源。
+
 测试构建目标与累计运行集合的契约见[测试分类与运行契约](testing.md)；实际命令和维护要求见 [Tests](../../Tests/README.md)。普通 ALL 与测试专用准备目标是不同入口。
 
 Project 通过 `[assets].inputMappings` 登记源映射，通过 `[input].initialMappings` 指定初始激活顺序与优先级。每个登记 ID 独立调用宿主 `PanguBuildTool input-cook`，再由 `input-index` 汇总 Recipe 摘要。部署将索引及成员发布到 `CompiledAssets/Input/`，从普通 Assets 复制集合排除已登记的源。清退旧成员只处理有归属记录且内容仍相符的副本，用户修改会阻止发布。桌面无窗口 Project 可以显式链接 `Pangu::Input`，通用无窗口工具按自身依赖构建。[输入格式与加载契约](../runtime/input.md)

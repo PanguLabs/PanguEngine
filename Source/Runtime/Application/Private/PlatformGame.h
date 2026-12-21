@@ -14,7 +14,9 @@ class GameEntry;
 
 namespace detail
 {
+#ifndef _WIN32
 [[nodiscard]] Status RunPlatformGame(const engine::EngineHost& host, GameEntry& entry,
                                      renderer::RendererOpenDesc desc) noexcept;
+#endif
 } // namespace detail
 } // namespace pg::app

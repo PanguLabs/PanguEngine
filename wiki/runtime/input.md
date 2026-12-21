@@ -1,6 +1,6 @@
 # 平台无关输入与动作映射
 
-**状态**　Partially Frozen。第一阶段实现了无窗口合成输入、动作声明、模拟步查询和双路径资源加载。桌面独立 Project 可以显式消费 `Pangu::Input` 和 `Pangu::EngineHost`。原生窗口事件泵、实际设备适配、PIE 界面、移动包内资产读取器和 OriginGame 按键迁移属于后续阶段。各平台实际验收记录见[实施计划](../../docs/superpowers/plans/2026-12-18-input-mapping-cook.md)。
+**状态**　Partially Frozen。第一阶段实现了无窗口合成输入、动作声明、模拟步查询和双路径资源加载。桌面独立 Project 可以显式消费 `Pangu::Input` 和 `Pangu::EngineHost`。Windows [桌面宿主](window.md) 已接入键鼠、文本、标准手柄采样以及 Game 和 PIE 会话。OriginGame 通过交互动作控制门。独立 Game 加载部署 Recipe，PIE 每次 Play 读取源，会话期间不热换。移动包内资产读取器仍待后续交付。见[第一阶段](../../docs/superpowers/plans/2026-12-18-input-mapping-cook.md)和[Windows 验收记录](../../docs/superpowers/plans/2026-12-19-windows-window-input-d3d12.md)。
 
 ## 宿主调用顺序
 
@@ -9,6 +9,14 @@
 3. 将 bundle 的 `Mappings`、`InitialMappings` 传给 `OpenSession(host, system, ...)`，通过 `SetFocus(session.Context())` 授予焦点。一个宿主线程协调一个 `InputSystem`，设备状态由该系统维护，各上下文独立求值。普通失焦、暂停、捕获丢失、设备断开与系统取消有独立原因。重用设备编号后以重新连接时的采样为准。
 4. 用 `Submit` 交付标准化事件，以接收顺序分配 Sequence，保留 Timestamp。每个模拟步在 `BeginStep` 与 `EndStep` 之间借用 `StepView`，查询该步的 `RawEvents`、有序 `Changes`、`PressCount`、`Held` 和 `Value`。State 轴分量限幅至 [-1, 1]。Delta 用 `double` 缩放并累加原始贡献，在下一步清零。发布单条变化或步总值时，各分量转为 `float`，绝对值超过 `FLT_MAX` 的分量取同号的 `FLT_MAX`。Application 的 `AdvanceInputSimulation` 只在同步推进期间把同一视图借给当前 World。
 5. `QueueMappings` 原子校验整批请求，在该上下文的 `EndStep` 提交。优先级高的映射先处理，同级由较晚激活者优先。撤销贡献产生的变化在下一步可见。上一组活动映射的贡献同时因映射停用和遮挡而被撤销时，取消原因优先使用 `MappingDeactivated`。结束当前步，释放会话及所有借用后再关闭宿主。
+
+## Windows 标准手柄采样
+
+Windows 桌面适配层使用 XInput 标准状态，每轮在窗口消息之后读取槽位 0–3，空闲等待期间也须定期轮询。对应的 DeviceId 为 16–19，WindowId 留空，由宿主按游戏焦点路由。首次发现和重连只交付当前控件快照；断开只交付一次断连事件。已按住的按钮或偏转的轴在释放或回中后才能重新激活动作。
+
+A、B、X、Y 对应 FaceSouth、FaceEast、FaceWest、FaceNorth。适配器还提供肩键、摇杆按键、方向键、Start、Back、双扳机与双摇杆。标准状态不提供 Guide、厂商或产品标识，保留位不参与采样。摇杆向右和向上为正，负向除以 32768，正向除以 32767，扳机除以 255。每次摇杆变化交付完整 XY。死区、数字阈值与迟滞由 Input 求值。[XInput 标准状态](https://learn.microsoft.com/en-us/windows/win32/api/xinput/ns-xinput-xinput_gamepad)
+
+实体手柄校准须记录型号、厂商、驱动版本、双摇杆静止时各轴的原始漂移范围、实测死区和扳机按下与释放的原始值。完成实测前沿用第一阶段映射默认值。
 
 ## 资源与失败处理
 

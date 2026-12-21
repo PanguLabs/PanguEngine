@@ -24,7 +24,19 @@ using namespace renderer;
 // Overlay 绘制固定使用同一管线，重置标记不需要额外命令。
 void ResetRenderState([[maybe_unused]] const ImDrawList* list, [[maybe_unused]] const ImDrawCmd* command) {}
 
-[[nodiscard]] OverlayRect ClipRect(const ImDrawData& draw, ImVec4 area, PixelSize framebuffer)
+[[nodiscard]] OverlayAtlasUpdate Upload(ImTextureData& texture, OverlayTextureId id, OverlayAtlasUpdateKind kind,
+                                        OverlayRect rect)
+{
+    const auto* pixels =
+        static_cast<const std::byte*>(texture.GetPixelsAt(static_cast<int>(rect.X), static_cast<int>(rect.Y)));
+    const auto pitch = static_cast<std::size_t>(texture.GetPitch());
+    const auto rowBytes = static_cast<std::size_t>(rect.Width) * sizeof(ImU32);
+    const auto size = ((static_cast<std::size_t>(rect.Height) - 1U) * pitch) + rowBytes;
+    return {.Kind = kind, .Texture = id, .Region = rect, .RowPitch = pitch, .Pixels = {pixels, size}};
+}
+} // namespace
+
+OverlayRect EditorOverlay::ClipRect(const ImDrawData& draw, ImVec4 area, PixelSize framebuffer)
 {
     const auto width = static_cast<float>(framebuffer.Width);
     const auto height = static_cast<float>(framebuffer.Height);
@@ -39,18 +51,6 @@ void ResetRenderState([[maybe_unused]] const ImDrawList* list, [[maybe_unused]] 
         .Height = static_cast<std::uint32_t>(y1 - y0),
     };
 }
-
-[[nodiscard]] OverlayAtlasUpdate Upload(ImTextureData& texture, OverlayTextureId id, OverlayAtlasUpdateKind kind,
-                                        OverlayRect rect)
-{
-    const auto* pixels =
-        static_cast<const std::byte*>(texture.GetPixelsAt(static_cast<int>(rect.X), static_cast<int>(rect.Y)));
-    const auto pitch = static_cast<std::size_t>(texture.GetPitch());
-    const auto rowBytes = static_cast<std::size_t>(rect.Width) * sizeof(ImU32);
-    const auto size = ((static_cast<std::size_t>(rect.Height) - 1U) * pitch) + rowBytes;
-    return {.Kind = kind, .Texture = id, .Region = rect, .RowPitch = pitch, .Pixels = {pixels, size}};
-}
-} // namespace
 
 void EditorOverlay::Configure()
 {

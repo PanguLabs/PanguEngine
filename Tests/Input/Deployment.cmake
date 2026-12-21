@@ -1,4 +1,5 @@
 cmake_minimum_required(VERSION 4.0)
+include("${engineSource}/cmake/PanguTestBuildJobs.cmake")
 include("${engineSource}/cmake/Testing/TestWorkDirectory.cmake")
 include("${engineSource}/Tests/SceneGraph/SceneProjectFixture.cmake")
 _pangu_begin_test_run("${testRoot}")
@@ -128,7 +129,7 @@ endif()
 
 file(COPY_FILE "${recipe2}" "${testRoot}/second.saved")
 file(WRITE "${recipe2}" "manual changes")
-execute_process(COMMAND "${CMAKE_COMMAND}" --build "${graph}" --target ProjectBehaviorDeployGame
+execute_process(COMMAND "${CMAKE_COMMAND}" --build "${graph}" --parallel "${PANGU_TEST_BUILD_JOBS}" --target ProjectBehaviorDeployGame
     RESULT_VARIABLE status OUTPUT_VARIABLE log ERROR_VARIABLE error)
 file(READ "${recipe2}" kept)
 if(status STREQUAL "0" OR NOT kept STREQUAL "manual changes" OR NOT "${log}${error}" MATCHES "Preserving modified")
@@ -145,7 +146,7 @@ foreach(member IN LISTS members)
 endforeach()
 foreach(changed IN LISTS members)
     file(WRITE "${compiled}/${changed}" "manual edit before retirement")
-    execute_process(COMMAND "${CMAKE_COMMAND}" --build "${graph}" --target ProjectBehaviorDeployGame
+    execute_process(COMMAND "${CMAKE_COMMAND}" --build "${graph}" --parallel "${PANGU_TEST_BUILD_JOBS}" --target ProjectBehaviorDeployGame
         RESULT_VARIABLE status OUTPUT_VARIABLE log ERROR_VARIABLE error)
     if(status STREQUAL "0" OR NOT "${log}${error}" MATCHES "Preserving modified compiled asset")
         message(SEND_ERROR "Removing the last mapping accepted a modified ${changed}: status=${status}")
@@ -190,7 +191,7 @@ endif()
 file(WRITE "${package}/Assets/Input/second.input.json" "user source")
 string(REPLACE "inputMappings = [" "inputMappings = [{id='${second}', path='Input/second.input.json'}" manifest "${manifest}")
 file(WRITE "${source}/Project.toml" "${manifest}")
-execute_process(COMMAND "${CMAKE_COMMAND}" --build "${graph}" --target ProjectBehaviorDeployGame
+execute_process(COMMAND "${CMAKE_COMMAND}" --build "${graph}" --parallel "${PANGU_TEST_BUILD_JOBS}" --target ProjectBehaviorDeployGame
     RESULT_VARIABLE status OUTPUT_VARIABLE log ERROR_VARIABLE error)
 file(READ "${package}/Assets/Input/second.input.json" kept)
 if(status STREQUAL "0" OR NOT kept STREQUAL "user source" OR NOT "${log}${error}" MATCHES "Preserving modified registered input source")
@@ -205,7 +206,7 @@ file(WRITE "${source}/Project.toml" "${manifest}")
 set(oldRaw "${package}/Assets/Input/second.input.json")
 set(newRaw "${package}/Assets/Input/SECOND.input.json")
 if(EXISTS "${newRaw}")
-    execute_process(COMMAND "${CMAKE_COMMAND}" --build "${graph}" --target ProjectBehaviorDeployGame
+    execute_process(COMMAND "${CMAKE_COMMAND}" --build "${graph}" --parallel "${PANGU_TEST_BUILD_JOBS}" --target ProjectBehaviorDeployGame
         RESULT_VARIABLE status OUTPUT_VARIABLE log ERROR_VARIABLE error)
     file(READ "${oldRaw}" kept)
     if(status STREQUAL "0" OR NOT kept STREQUAL "user source" OR NOT "${log}${error}" MATCHES "Preserving modified")
@@ -214,7 +215,7 @@ if(EXISTS "${newRaw}")
 else()
     # 同一 inode 的独立目录项没有继承旧名的归属。
     file(CREATE_LINK "${oldRaw}" "${newRaw}")
-    execute_process(COMMAND "${CMAKE_COMMAND}" --build "${graph}" --target ProjectBehaviorDeployGame
+    execute_process(COMMAND "${CMAKE_COMMAND}" --build "${graph}" --parallel "${PANGU_TEST_BUILD_JOBS}" --target ProjectBehaviorDeployGame
         RESULT_VARIABLE status OUTPUT_VARIABLE log ERROR_VARIABLE error)
     if(status STREQUAL "0" OR NOT EXISTS "${newRaw}" OR NOT "${log}${error}" MATCHES "occupied")
         message(FATAL_ERROR "An unowned directory entry inherited the old name's ownership: ${log}\n${error}")

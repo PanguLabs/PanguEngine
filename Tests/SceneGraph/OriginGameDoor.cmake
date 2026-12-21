@@ -27,10 +27,12 @@ execute_process(COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${graph}" --output-
 
 set(cases
     PanguDoorTests.DoorSimulation.ReverseFromCurrentPose
+    PanguDoorTests.DoorSimulation.MultiplePresses
     PanguDoorTests.DoorSimulation.RenameAndRestart
     PanguDoorTests.DoorSimulation.DrawTwice
     PanguDoorTests.DoorSimulation.FailedPoseCanRetryAndReverse
     PanguDoorTests.DoorSimulation.FailedEarlierWriteLeavesBothDoorsAtCommittedProgress
+    PanguDoorTrajectoryTests.DoorTrajectory.GameplayRegistration
     PanguDoorTrajectoryTests.DoorTrajectory.GameEntryAndEditorPlayMatchEveryFixedStep)
 foreach(case IN LISTS cases)
     string(REGEX REPLACE "^.*[.]" "" test "${case}")

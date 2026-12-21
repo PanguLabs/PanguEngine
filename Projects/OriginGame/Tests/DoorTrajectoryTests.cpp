@@ -1,15 +1,20 @@
+#include "Actions.h"
+#include "DoorInput.h"
 #include "OriginGameModule.h"
 
-#include <ApplicationModule.h>
-#include <EcsModule.h>
+#include <DesktopLaunch.h>
 #include <EngineHost.h>
 #include <GameEntry.h>
 #include <HostOperation.h>
 #include <HostStartupConfig.h>
-#include <InputModule.h>
+#include <InputAssets.h>
+#include <InputEvent.h>
+#include <InputSession.h>
+#include <InputSystem.h>
 #include <LogTypes.h>
+#include <ModuleDescriptor.h>
 #include <PanguApplication.h>
-#include <RendererModule.h>
+#include <ProjectSelection.h>
 #include <Result.h>
 #include <SceneContent.h>
 #include <SceneContentTypes.h>
@@ -25,36 +30,25 @@
 #include <cstddef>
 #include <expected>
 #include <filesystem>
-#include <fstream>
 #include <gtest/gtest.h>
-#include <ios>
-#include <iterator>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 // NOLINTNEXTLINE(readability-identifier-naming) -- 与项目模块命名空间一致。
 namespace pg::project::OriginGame
 {
 namespace
 {
+using namespace door_fixture;
 constexpr scene::AssetId kScene{.Low = 0x1000};
 constexpr scene::AssetId kPanel{.Low = 0x2000};
 const scene::ObjectKey kLeft{.Placements = {}, .Node = {.Low = 0x1002}};
 const scene::ObjectKey kDoor{.Placements = {}, .Node = {.Low = 0x1003}};
-constexpr auto kPress = app::KeyTransition{.Key = app::Key::kE, .Pressed = true};
-constexpr auto kRelease = app::KeyTransition{.Key = app::Key::kE, .Pressed = false};
-constexpr double kStep = 0.25;
-
-[[nodiscard]] std::string ReadBytes(const std::filesystem::path& path)
-{
-    std::ifstream input(path, std::ios::binary);
-    return {std::istreambuf_iterator<char>{input}, std::istreambuf_iterator<char>{}};
-}
-
 // 在 GameEntry 加载 Recipe 前订阅实例通知，保留可用于观测的根实例。
 class GameDocumentProbe final
 {
@@ -105,6 +99,90 @@ private:
 };
 
 // NOLINTBEGIN(bugprone-unchecked-optional-access) ASSERT_TRUE 验证后才读取。
+TEST(DoorTrajectory, GameplayRegistration)
+{
+    std::string diagnostic;
+    project::ProjectSelection selection;
+    ASSERT_TRUE(project::ReadDesktopSettings(ReadBytes(PANGU_DOOR_PROJECT_SETTINGS), selection, diagnostic))
+        << diagnostic;
+    const auto& manifest = selection.Input;
+    const auto sources = input::LoadSources(manifest, ReadInputAssets(PANGU_DOOR_TEST_ASSET_ROOT), diagnostic);
+    ASSERT_TRUE(sources) << diagnostic;
+    const auto recipes = input::LoadRecipes(manifest, ReadInputAssets(PANGU_DOOR_COMPILED_ROOT), diagnostic);
+    ASSERT_TRUE(recipes) << diagnostic;
+
+    for (const bool registered : {false, true})
+    {
+        SCOPED_TRACE(registered);
+        engine::EngineHost host;
+        engine::HostOperationReport report;
+        const std::span<const module::QueryModuleFn> queries{kQueries};
+        const engine::HostStartupConfig startup{
+            .AdditionalResidentQueries = registered ? queries : queries.first(queries.size() - 1),
+            .ResidentBindings = {},
+            .Modules = {},
+            .ModuleBindings = {},
+            .Logging = {.Directory = {}, .Enabled = log::OutputMask::kNone},
+        };
+        ASSERT_TRUE(host.Start(startup, report));
+        for (const auto* bundle : {&*sources, &*recipes})
+        {
+            SCOPED_TRACE(bundle == &*sources ? "Assets" : "CompiledAssets");
+            ASSERT_EQ(bundle->InitialMappings.size(), 1U);
+            EXPECT_EQ(bundle->InitialMappings.front().Priority, 0);
+            input::InputSystem system;
+            const auto session = input::OpenSession(host, system, bundle->Mappings, bundle->InitialMappings);
+            if (!registered)
+            {
+                EXPECT_FALSE(session);
+                EXPECT_NE(system.LastDiagnostic().find("引用未声明的动作：OriginGame.Interact"), std::string::npos);
+                continue;
+            }
+
+            ASSERT_TRUE(session) << system.LastDiagnostic();
+            const auto context = session->Context();
+            ASSERT_TRUE(system.SetFocus(context));
+            constexpr input::DeviceId kKeyboard = 1;
+            constexpr input::DeviceId kGamepad = 2;
+            constexpr input::DeviceId kTouch = 3;
+            constexpr auto kContact = 1U;
+            const auto submit = [&](input::EventPayload payload, input::DeviceId device)
+            {
+                return system.Submit(
+                    {.Timestamp = {}, .DeviceId = device, .WindowId = {}, .Payload = std::move(payload)}, context);
+            };
+            ASSERT_TRUE(submit(
+                input::DeviceConnectedEvent{
+                    .Sample = {.Kind = input::DeviceKind::kGamepad, .Name = "Pad", .Controls = {}}},
+                kGamepad));
+            for (const bool down : {true, false})
+            {
+                ASSERT_TRUE(submit(input::KeyEvent{.Physical = input::PhysicalKey::kE, .Logical = {}, .Down = down},
+                                   kKeyboard));
+            }
+            for (const bool down : {true, false})
+            {
+                ASSERT_TRUE(submit(input::GamepadButtonEvent{.Button = input::GamepadButton::kFaceSouth, .Down = down},
+                                   kGamepad));
+            }
+            for (const auto phase : {input::TouchPhase::kStart, input::TouchPhase::kEnd})
+            {
+                ASSERT_TRUE(submit(input::TouchEvent{.Contact = kContact, .Phase = phase, .Position = {}}, kTouch));
+            }
+            {
+                const auto view = system.BeginStep(context);
+                ASSERT_TRUE(view);
+                const auto step = *view;
+                EXPECT_EQ(step.PressCount(kInteract), 3U);
+                EXPECT_FALSE(step.Held(kInteract));
+            }
+            ASSERT_TRUE(system.EndStep(context));
+        }
+        ASSERT_TRUE(host.BeginShutdown(report));
+        ASSERT_TRUE(host.TryFinishShutdown(report));
+    }
+}
+
 TEST(DoorTrajectory, GameEntryAndEditorPlayMatchEveryFixedStep)
 {
     const auto assets = std::filesystem::path{PANGU_DOOR_TEST_ASSET_ROOT};
@@ -115,12 +193,8 @@ TEST(DoorTrajectory, GameEntryAndEditorPlayMatchEveryFixedStep)
 
     engine::EngineHost host;
     engine::HostOperationReport report;
-    const std::array queries{
-        ecs::QueryEcsModule, renderer::QueryRendererModule, input::QueryInputModule, app::QueryApplicationModule,
-        QueryModule,
-    };
     const engine::HostStartupConfig startup{
-        .AdditionalResidentQueries = queries,
+        .AdditionalResidentQueries = kQueries,
         .ResidentBindings = {},
         .Modules = {},
         .ModuleBindings = {},
@@ -128,6 +202,10 @@ TEST(DoorTrajectory, GameEntryAndEditorPlayMatchEveryFixedStep)
     };
     ASSERT_TRUE(host.Start(startup, report));
 
+    DoorInput deployed;
+    DoorInput source;
+    ASSERT_NO_FATAL_FAILURE(deployed.Open(host, true));
+    ASSERT_NO_FATAL_FAILURE(source.Open(host));
     auto probe = std::make_unique<GameDocumentProbe>();
     const auto* gameWorld = probe.get();
     app::GameEntry game(std::move(probe));
@@ -169,10 +247,10 @@ TEST(DoorTrajectory, GameEntryAndEditorPlayMatchEveryFixedStep)
         ASSERT_TRUE(fixedLeft);
         EXPECT_EQ(playGraph.WorldTransform(*playDoor), closed);
 
-        constexpr std::array<app::KeyTransition, 0> kEmpty{};
+        constexpr std::array<input::KeyEvent, 0> kEmpty{};
         constexpr std::array kPressed{kPress};
         constexpr std::array kReleased{kRelease};
-        const std::array<std::span<const app::KeyTransition>, 12> transitions{
+        const std::array<std::span<const input::KeyEvent>, 12> transitions{
             kPressed, kReleased, kEmpty, kPressed, kReleased, kEmpty,
             kPressed, kReleased, kEmpty, kEmpty,   kEmpty,    kEmpty,
         };
@@ -182,8 +260,13 @@ TEST(DoorTrajectory, GameEntryAndEditorPlayMatchEveryFixedStep)
         for (std::size_t step = 0; step < transitions.size(); ++step)
         {
             SCOPED_TRACE(step);
-            ASSERT_EQ(game.AdvanceSimulation(kStep, transitions.at(step)), true);
-            ASSERT_EQ(app::AdvanceSimulation(**playAccess, kStep, transitions.at(step)), true);
+            for (const auto& event : transitions.at(step))
+            {
+                ASSERT_TRUE(deployed.Submit(event));
+                ASSERT_TRUE(source.Submit(event));
+            }
+            ASSERT_EQ(game.AdvanceInput(kStep, deployed.System, deployed.Context, {}), true);
+            ASSERT_EQ(app::AdvanceInputSimulation(**playAccess, kStep, source.System, source.Context), true);
             const auto gamePose = gameGraph.WorldTransform(*gameDoor);
             const auto playPose = playGraph.WorldTransform(*playDoor);
             ASSERT_TRUE(gamePose);
@@ -199,6 +282,8 @@ TEST(DoorTrajectory, GameEntryAndEditorPlayMatchEveryFixedStep)
     ASSERT_TRUE(editor.ClosePreview(report));
     ASSERT_TRUE(game.FinishWorld());
     game.Stop();
+    source.Close();
+    deployed.Close();
     ASSERT_TRUE(host.BeginShutdown(report));
     ASSERT_TRUE(host.TryFinishShutdown(report));
 }

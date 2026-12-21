@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "block": false,
+  "bindings": [
+    {"action":"OriginGame.Interact","type":"Digital","behavior":"State","device":"Keyboard","control":"Keyboard.E","consume":true},
+    {"action":"OriginGame.Interact","type":"Digital","behavior":"State","device":"Gamepad","control":"Gamepad.FaceSouth","consume":true},
+    {"action":"OriginGame.Interact","type":"Digital","behavior":"State","device":"Touch","control":"Touch.Primary","consume":true}
+  ]
+}

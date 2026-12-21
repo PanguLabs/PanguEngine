@@ -1,0 +1,15 @@
+[project]
+name = "WindowProject"
+
+[modules]
+game = "WindowGame"
+
+[assets]
+scenes = [{id = "00000000000000000000000000000100", path = "Scenes/window.scene.json"}]
+inputMappings = [
+    {id = "00000000000000000000000000000001", path = "Input/Gameplay.input.json"},
+    {id = "00000000000000000000000000000002", path = "Input/Inactive.input.json"}
+]
+
+[input]
+initialMappings = [{id = "00000000000000000000000000000001", priority = 0}]

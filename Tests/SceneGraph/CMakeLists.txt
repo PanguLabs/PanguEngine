@@ -91,17 +91,19 @@ if(TARGET PanguSceneEditorCore)
 endif()
 
 if(TARGET PanguSceneEditorFrontend)
-    add_executable(PanguSceneEditorFrontendTests EditorHostTests.cpp)
+    add_executable(PanguSceneEditorFrontendTests EditorHostTests.cpp PlayInputTests.cpp EditorRoutingTests.cpp EditorTextTests.cpp)
     target_include_directories(
         PanguSceneEditorFrontendTests
         PRIVATE
             "${PROJECT_SOURCE_DIR}/Source/Runtime/ProjectHost"
             "${PROJECT_SOURCE_DIR}/Source/Runtime/Renderer/Private"
             "${PROJECT_SOURCE_DIR}/Tests/Renderer"
+            "${PROJECT_SOURCE_DIR}/Source/Runtime/Application/Private/Desktop"
+            "${PROJECT_SOURCE_DIR}/Source/Runtime/Window/Private/Win32"
     )
     target_link_libraries(
         PanguSceneEditorFrontendTests
-        PRIVATE PanguBuildOptions PanguSceneEditorFrontend Pangu::Application ThirdParty::ImGui ThirdParty::GoogleTestMain
+        PRIVATE PanguBuildOptions PanguSceneEditorFrontend Pangu::Application Pangu::Window ThirdParty::ImGui ThirdParty::GoogleTestMain
     )
     set_target_properties(PanguSceneEditorFrontendTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/Bin")
     _pangu_set_platform_graphics_runtime_files(PanguSceneEditorFrontendTests)

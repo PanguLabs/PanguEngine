@@ -13,8 +13,6 @@ add_library(
     Repo/imgui_draw.cpp
     Repo/imgui_tables.cpp
     Repo/imgui_widgets.cpp
-    Repo/backends/imgui_impl_win32.cpp
 )
 add_library(ThirdParty::ImGui ALIAS PanguThirdPartyImGui)
 target_include_directories(PanguThirdPartyImGui SYSTEM PUBLIC Repo)
-target_link_libraries(PanguThirdPartyImGui PRIVATE dwmapi gdi32 imm32)

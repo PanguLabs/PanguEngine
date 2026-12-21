@@ -7,12 +7,14 @@ endif()
 add_library(
     PanguSceneEditorFrontend STATIC
     SceneEditorWindow.cpp SceneEditorModule.cpp EditorPanels.cpp EditorInput.cpp EditorOverlay.cpp EditorPlay.cpp
-    EditorScenePreview.cpp
+    EditorScenePreview.cpp PlayInput.cpp EditorRouter.cpp EditorPlatform.cpp
 )
+pangu_attach_desktop_adapter(PanguSceneEditorFrontend)
 target_include_directories(
     PanguSceneEditorFrontend
     PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}"
-    PRIVATE "../../../Runtime/Renderer/Private" "../../../Runtime/Application/Private/Platform"
+    PRIVATE "../../../Runtime/Renderer/Private"
+            "../../../Runtime/Input/Private/Content"
 )
 target_link_libraries(
     PanguSceneEditorFrontend

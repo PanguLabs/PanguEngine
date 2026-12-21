@@ -1,5 +1,6 @@
 #include "../ECS/EcsHostFixture.h"
 #include "InputFixture.h"
+#include "RequestQueue.h"
 #include <EcsError.h>
 #include <EngineHost.h>
 #include <HostOperation.h>
@@ -9,6 +10,7 @@
 #include <InputMapping.h>
 #include <InputSystem.h>
 #include <ScopeAccess.h>
+#include <WindowRequests.h>
 #include <World.h>
 #include <WorldAccess.h>
 #include <WorldInput.h>
@@ -16,6 +18,8 @@
 #include <cstddef>
 #include <flecs.h>
 #include <gtest/gtest.h>
+#include <optional>
+#include <thread>
 #include <utility>
 #include <variant>
 
@@ -26,6 +30,11 @@ namespace
 constexpr double kDelta = 0.01;
 constexpr MappingId kGameMapping{.Bytes = {1}};
 constexpr Action<bool, Behavior::kState> kOther{"game.other"};
+
+template <class T>
+concept HasLegacyKeys = requires(T value) { value.Keys; };
+
+static_assert(!HasLegacyKeys<app::SimulationInput>);
 
 struct WorldInputStep : InputFixture
 {
@@ -57,6 +66,64 @@ protected:
     }
 };
 
+TEST_F(WorldInputStep, WorkerRequest)
+{
+    Open({Bind(Describe(kInteract), DeviceKind::kKeyboard, PhysicalKey::kE)});
+    Key(PhysicalKey::kE, true);
+    app::detail::RequestQueue queue;
+    const auto endpoint = queue.Begin(false);
+    unsigned visits{};
+    unsigned nativeCalls{};
+    std::optional<app::WindowRequest> ticket;
+    World->Native()
+        .system("WorkerRequest")
+        .kind(EcsOnUpdate)
+        .run(
+            [&](auto&)
+            {
+                const auto view = app::ReadSimulationInput(*World);
+                ASSERT_TRUE(view && view->Actions);
+                EXPECT_EQ(view->Actions->PressCount(kInteract), visits == 0 ? 1U : 0U);
+                if (++visits == 1)
+                {
+                    std::thread worker(
+                        [requests = view->Requests, &ticket]
+                        {
+                            auto result = requests.Submit(app::SetTitle{"Worker"});
+                            ASSERT_TRUE(result);
+                            ticket.emplace(std::move(*result));
+                        });
+                    worker.join();
+                }
+                else
+                {
+                    EXPECT_FALSE(view->Requests.Submit(app::ExitGame{}));
+                }
+            });
+    EXPECT_FALSE(app::AdvanceInputSimulation(*World, -1.0, System, Id, endpoint));
+    EXPECT_EQ(visits, 0U);
+    ASSERT_TRUE(app::AdvanceInputSimulation(*World, kDelta, System, Id, endpoint));
+    EXPECT_FALSE(app::ReadSimulationInput(*World));
+    if (!ticket)
+    {
+        FAIL() << "工作线程没有提交请求";
+    }
+    const auto& submitted = *ticket;
+    EXPECT_EQ(submitted.State(), app::RequestState::kPending);
+    EXPECT_EQ(nativeCalls, 0U);
+    for (const auto& command : queue.TakeReady())
+    {
+        ASSERT_TRUE(queue.CanExecute(command));
+        EXPECT_EQ(command.Id, submitted.Id());
+        ++nativeCalls;
+        queue.Finish(command.Id, app::RequestState::kSucceeded, {});
+    }
+    EXPECT_EQ(nativeCalls, 1U);
+    EXPECT_EQ(submitted.State(), app::RequestState::kSucceeded);
+    Advance();
+    EXPECT_EQ(visits, 2U);
+}
+
 TEST_F(WorldInputStep, SharedView)
 {
     Open({
@@ -76,7 +143,6 @@ TEST_F(WorldInputStep, SharedView)
         const auto input = app::ReadSimulationInput(*World);
         ASSERT_TRUE(input && input->Actions);
         EXPECT_EQ(input->DeltaSeconds, kDelta);
-        EXPECT_TRUE(input->Keys.empty());
         const auto step = *input->Actions;
         EXPECT_EQ(step.IsMappingActive(kGameMapping), round == 0);
         EXPECT_EQ(step.PressCount(kInteract), round == 0 ? 2U : 0U);
@@ -335,7 +401,9 @@ TEST_F(WorldInputStep, RejectsNestedBorrowAndReleasesAfterFailureOrQuit)
                 const auto nested = app::AdvanceInputSimulation(*World, kDelta, System, *other);
                 ASSERT_FALSE(nested);
                 EXPECT_EQ(nested.error(), ecs::MakeEcsError(ecs::EcsError::kUnsafeScenePoint));
-                EXPECT_FALSE(app::AdvanceSimulation(*World, kDelta, {}));
+                const auto sameContext = app::AdvanceInputSimulation(*World, kDelta, System, Id);
+                ASSERT_FALSE(sameContext);
+                EXPECT_EQ(sameContext.error(), ecs::MakeEcsError(ecs::EcsError::kUnsafeScenePoint));
                 const auto active = app::ReadSimulationInput(*World);
                 EXPECT_TRUE(active && active->Actions);
                 World->Native().quit();

@@ -1,11 +1,16 @@
 #include "ProjectSelection.h"
+#ifdef PG_PROJECT_DESKTOP_SETTINGS
+#include "DesktopLaunch.h"
+#include <array>
+#include <string>
+#endif
 #include <@projectGameModule@Module.h>
 
 namespace pg::project
 {
 ProjectSelection LinkedGameSelection()
 {
-    return {
+    ProjectSelection selection{
         .Name = "@PANGU_PROJECT_NAME@",
         .ModuleText = "@projectGameModule@",
         .ShaderRoot = {},
@@ -15,5 +20,15 @@ ProjectSelection LinkedGameSelection()
         .AssetFiles = {@assetInitializers@},
         .Owner = @projectGameModule@::kModuleId,
     };
+#ifdef PG_PROJECT_DESKTOP_SETTINGS
+    static constexpr std::array<unsigned char, @desktopSize@> kDesktopBytes{@desktopBytes@};
+    const std::string json(kDesktopBytes.begin(), kDesktopBytes.end());
+    std::string error;
+    if (!ReadDesktopSettings(json, selection, error))
+    {
+        return {};
+    }
+#endif
+    return selection;
 }
 } // namespace pg::project

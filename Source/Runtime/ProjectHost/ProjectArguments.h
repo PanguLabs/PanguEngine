@@ -1,5 +1,8 @@
 #pragma once
 
+#ifdef PG_PROJECT_DESKTOP_SETTINGS
+#include <WindowTypes.h>
+#endif
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -8,6 +11,17 @@
 
 namespace pg::project
 {
+#ifdef PG_PROJECT_DESKTOP_SETTINGS
+struct GameArguments
+{
+    std::filesystem::path Project;
+    std::filesystem::path Scene;
+    std::optional<std::uint32_t> Width;
+    std::optional<std::uint32_t> Height;
+    std::optional<window::Mode> Display;
+};
+#endif
+
 enum class DesktopEditorMode : std::uint8_t
 {
     kActivate,

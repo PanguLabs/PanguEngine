@@ -1,4 +1,5 @@
 #include "Door.h"
+#include "Actions.h"
 
 #include <EcsError.h>
 #include <Result.h>
@@ -40,7 +41,6 @@ struct Door
     std::optional<RequestedDoorPose> Requested;
     double CommittedPosition{};
     bool Opening{};
-    bool KeyHeld{};
 };
 
 class PreparedDoor final : public scene::PreparedComponent
@@ -109,16 +109,9 @@ void UpdateDoor(ecs::World& world, flecs::entity entity, Door& door, const scene
         door.CommittedPosition = door.Requested->Position;
     }
     door.Requested.reset();
-    for (const auto transition : input->Keys)
+    if (input->Actions && input->Actions->PressCount(kInteract) % 2U != 0U)
     {
-        if (transition.Key == app::Key::kE)
-        {
-            if (transition.Pressed && !door.KeyHeld)
-            {
-                door.Opening = !door.Opening;
-            }
-            door.KeyHeld = transition.Pressed;
-        }
+        door.Opening = !door.Opening;
     }
     const double distance = door.Speed * input->DeltaSeconds;
     const double position = door.Opening ? std::min(door.Travel, door.CommittedPosition + distance)

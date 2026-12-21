@@ -5,11 +5,28 @@ include("${CMAKE_CURRENT_LIST_DIR}/SceneProjectFixture.cmake")
 _pangu_begin_test_run("${testRoot}")
 
 set(source "${testRoot}/P")
-set(producer "${testRoot}E")
+set(producer "${testRoot}/E")
 set(editorGraph "${source}/Build/Windows/Editor/Modular/Release")
 set(origin "${engineSource}/Projects/OriginGame")
 file(COPY "${origin}/CMakeLists.txt" "${origin}/Project.toml" "${origin}/Assets"
     "${origin}/Shaders" "${origin}/Source" "${origin}/Tests" DESTINATION "${source}")
+# 仅在编辑器项目副本中观察鼠标事件、请求捕获和退出。
+set(door "${source}/Source/OriginGame/Door.cpp")
+file(READ "${door}" originalDoor)
+string(REPLACE "door.Opening = !door.Opening;" [=[
+        if (pg::test::PiePointerProbe::TryExit(*input))
+        {
+            return;
+        }
+        door.Opening = !door.Opening;]=] editorDoor "${originalDoor}")
+if(editorDoor STREQUAL originalDoor)
+    message(FATAL_ERROR "Missing Door interaction in the Editor fixture")
+endif()
+set(pointerProbe "${source}/Source/OriginGame/PiePointerProbe.h")
+file(COPY_FILE "${CMAKE_CURRENT_LIST_DIR}/PiePointerProbe.h" "${pointerProbe}")
+string(REPLACE "bool Opening{};" "bool Opening{};\n    pg::test::PiePointerProbe Pointer{};" editorDoor "${editorDoor}")
+string(REPLACE "    if (!door.Closed)" "    door.Pointer.Observe(*input);\n    if (!door.Closed)" editorDoor "${editorDoor}")
+file(WRITE "${door}" "#include \"PiePointerProbe.h\"\n${editorDoor}")
 pangu_test_pin_scene_project("${source}")
 pangu_test_configure_scene_project("${source}" "${editorGraph}" "${producer}" Editor Modular)
 
@@ -64,11 +81,13 @@ if(NOT rebuiltTexture STREQUAL originalTexture)
 endif()
 observe(Reopen "${editor}")
 
+file(WRITE "${door}" "${originalDoor}")
+file(REMOVE "${pointerProbe}")
 file(READ "${source}/Assets/Scenes/variant.scene.json" gameScene)
 string(JSON gameScene SET "${gameScene}" asset "\"00000000000000000000000000001000\"")
 file(WRITE "${source}/Assets/Scenes/origin.scene.json" "${gameScene}")
 set(gameGraph "${source}/Build/Windows/Game/Monolithic/Release")
-pangu_test_configure_scene_project("${source}" "${gameGraph}" "${testRoot}G" Game Monolithic)
+pangu_test_configure_scene_project("${source}" "${gameGraph}" "${testRoot}/G" Game Monolithic)
 build_project("${gameGraph}" OriginGameDeployGame prepare-game)
 find_program(ninja NAMES ninja REQUIRED)
 execute_process(COMMAND "${ninja}" -C "${gameGraph}" -t commands "Bin/OriginGame.exe"

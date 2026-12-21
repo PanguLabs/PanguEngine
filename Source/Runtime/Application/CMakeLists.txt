@@ -9,6 +9,9 @@ add_library(
     PanguApplication
     ${moduleType}
     Private/ApplicationModule.cpp
+    Private/Desktop/DesktopSurface.cpp
+    Private/Desktop/GameInput.cpp
+    Private/Desktop/RequestQueue.cpp
     Private/DocumentSceneFrame.cpp
     Private/GameEntry.cpp
     Private/GraphicsApplication.cpp

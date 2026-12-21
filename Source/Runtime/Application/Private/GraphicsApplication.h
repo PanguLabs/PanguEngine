@@ -1,10 +1,11 @@
 #pragma once
 
-#include "NativeSurface.h"
+#include "Desktop/DesktopSurface.h" // IWYU pragma: export
 #include "PlatformGame.h"
 #include <PanguPlatform.h>
 
 #include <GameEntry.h>
+#include <ModuleDescriptor.h>
 #include <RendererTypes.h>
 #include <Result.h>
 #include <ScopeAccess.h>
@@ -26,12 +27,6 @@ class GraphicsApplication;
 [[nodiscard]] PG_APPLICATION_API Result<module::ScopeBorrow<GameEntry>>
 BorrowGameEntry(const engine::EngineHost& host, module::ModuleId owner) noexcept;
 
-struct Drawable
-{
-    renderer::NativeSurface Surface;
-    renderer::PixelSize Size;
-};
-
 class GraphicsApplicationPlatform
 {
 public:
@@ -40,6 +35,7 @@ public:
     GraphicsApplicationPlatform(GraphicsApplicationPlatform&&) = delete;
     GraphicsApplicationPlatform& operator=(GraphicsApplicationPlatform&&) = delete;
     virtual ~GraphicsApplicationPlatform() = default;
+    [[nodiscard]] virtual Status RunFixture(const engine::EngineHost& host, GameEntry& entry) noexcept;
     [[nodiscard]] virtual Status Run(renderer::RendererSession& session, GameEntry& entry,
                                      renderer::RendererOpenDesc desc) noexcept = 0;
 
@@ -59,8 +55,6 @@ public:
     // 无值表示请求关闭。最小化时报告零像素，窗口本身保活。
     [[nodiscard]] virtual Result<std::optional<Drawable>> Poll() noexcept = 0;
     [[nodiscard]] virtual Status WaitForEvent() noexcept = 0;
-    [[nodiscard]] virtual std::span<const KeyTransition> KeyTransitions() const noexcept { return {}; }
-    virtual void ClearKeyTransitions() noexcept {}
     [[nodiscard]] Status Run(renderer::RendererSession& session, GameEntry& entry,
                              renderer::RendererOpenDesc desc) noexcept override;
 
@@ -79,6 +73,7 @@ class GraphicsApplication final
 public:
     explicit GraphicsApplication(renderer::RendererSession& session, renderer::RendererOpenDesc desc) noexcept
         : Session(session)
+        , Surface(session)
         , OpenDesc(std::move(desc))
     {
     }
@@ -90,24 +85,29 @@ public:
     [[nodiscard]] Result<FrameResult> Present(auto draw) noexcept;
     [[nodiscard]] Status Reopen() noexcept;
     [[nodiscard]] PG_APPLICATION_API Status RetireDrawable() noexcept;
+    [[nodiscard]] DesktopSurface& GetSurface() noexcept { return Surface; }
+    [[nodiscard]] Status Sync(const Drawable& drawable, std::uint64_t generation) noexcept
+    {
+        NativeGeneration = generation;
+        return Surface.Sync(drawable, generation);
+    }
 
 private:
     friend class pg::app::GraphicsContext;
     [[nodiscard]] Status RunFrames(DesktopWindow& window, GameEntry& entry) noexcept;
-    [[nodiscard]] Status SynchronizeDrawable(const Drawable& drawable) noexcept;
 
     // 外层 ScopeBorrow 在整个 GraphicsApplication 生命周期内保持有效。
     renderer::RendererSession& Session; // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members)
+    DesktopSurface Surface;
+    std::uint64_t NativeGeneration{1};
     renderer::RendererOpenDesc OpenDesc;
     std::optional<Drawable> CurrentDrawable;
     std::optional<Error> FrameFailure;
-    renderer::SurfaceId Attached;
-    renderer::PixelSize AttachedSize{};
-    std::uint64_t Generation{};
 };
 
-[[nodiscard]] PG_APPLICATION_API Status RunGraphicsApplication(GraphicsApplicationPlatform& platform,
-                                                               GameEntry& entry) noexcept;
+[[nodiscard]] PG_APPLICATION_API Status
+RunGraphicsApplication(GraphicsApplicationPlatform& platform, GameEntry& entry,
+                       std::span<const module::QueryModuleFn> platformQueries = {}) noexcept;
 #if PG_PLATFORM_ANDROID
 [[nodiscard]] PG_APPLICATION_API Status RunActivityEntry(engine::EngineHost& host, module::ModuleId owner,
                                                          std::string_view project, std::string_view scene,
@@ -125,5 +125,9 @@ private:
 [[nodiscard]] PG_APPLICATION_API Status RunGraphicsSession(renderer::RendererSession& session, DesktopWindow& window,
                                                            GameEntry& entry,
                                                            renderer::RendererOpenDesc desc = {}) noexcept;
+inline Status GraphicsApplicationPlatform::RunFixture(const engine::EngineHost& host, GameEntry& entry) noexcept
+{
+    return RunGameGraphics(host, *this, entry);
+}
 PG_APPLICATION_API int GraphicsExitCode(Status outcome) noexcept;
 } // namespace pg::app::detail

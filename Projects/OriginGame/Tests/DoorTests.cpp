@@ -1,9 +1,12 @@
+#include "Actions.h"
 #include "Door.h"
+#include "DoorInput.h"
 #include "GraphicsApplication.h"
 #include "NativeSurface.h"
+#include <InputEvent.h>
+#include <optional>
 
 #include <EcsError.h>
-#include <EcsModule.h>
 #include <EngineHost.h>
 #include <GameEntry.h>
 #include <HostOperation.h>
@@ -11,7 +14,6 @@
 #include <LogTypes.h>
 #include <PanguApplication.h>
 #include <RendererAccess.h>
-#include <RendererModule.h>
 #include <RendererTypes.h>
 #include <Result.h>
 #include <SceneBuiltinSchema.h>
@@ -39,13 +41,11 @@ namespace pg::project::OriginGame
 {
 namespace
 {
+using namespace door_fixture;
 constexpr scene::AssetId kAsset{.Low = 0x1000};
 const scene::ObjectKey kLeft{.Placements = {}, .Node = {.Low = 0x1002}};
 const scene::ObjectKey kRight{.Placements = {}, .Node = {.Low = 0x1003}};
 const scene::ObjectKey kBlocker{.Placements = {}, .Node = {.Low = 0x1004}};
-constexpr double kStep = 0.25;
-constexpr auto kPress = app::KeyTransition{.Key = app::Key::kE, .Pressed = true};
-constexpr auto kRelease = app::KeyTransition{.Key = app::Key::kE, .Pressed = false};
 constexpr scene::AffineTransform kClosedPose{.Elements = {0, 2, 0, 0, -3, 0, 0, 0, 0, 0, 4, 0, 4, 5, 6, 1}};
 constexpr scene::AffineTransform kLeftPose{.Elements = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -4, 2, 0, 1}};
 constexpr std::size_t kYTranslation = 13;
@@ -99,10 +99,9 @@ class DoorSimulation : public testing::Test
 protected:
     void SetUp() override
     {
-        const std::array queries{ecs::QueryEcsModule, renderer::QueryRendererModule};
         ASSERT_TRUE(Host.Start(
             engine::HostStartupConfig{
-                .AdditionalResidentQueries = queries,
+                .AdditionalResidentQueries = kQueries,
                 .ResidentBindings = {},
                 .Modules = {},
                 .ModuleBindings = {},
@@ -123,6 +122,7 @@ protected:
 
     void Open(std::string name, DoorFixtureOptions options = {})
     {
+        ASSERT_NO_FATAL_FAILURE(Input.Open(Host));
         const auto context = Host.CreateContext(Report);
         ASSERT_TRUE(context);
         Context = *context;
@@ -190,26 +190,50 @@ protected:
     {
         ASSERT_TRUE(Host.BeginCloseScope(Context, Report));
         ASSERT_TRUE(Host.TryFinishCloseScope(Context, Report));
+        Input.Close();
         Context = {};
     }
 
-    void Tick(std::span<const app::KeyTransition> transitions = {})
+    void Tick(std::span<const input::KeyEvent> transitions = {})
     {
         const auto result = Advance(kStep, transitions);
         ASSERT_TRUE(result);
         EXPECT_TRUE(*result);
     }
 
-    [[nodiscard]] Result<bool> Advance(double seconds, std::span<const app::KeyTransition> transitions = {})
+    [[nodiscard]] Result<bool> Advance(double seconds, std::span<const input::KeyEvent> transitions = {})
     {
         const auto world = Access.TryBorrow();
         if (!world)
         {
             return std::unexpected(world.error());
         }
-        return app::AdvanceSimulation(**world, seconds, transitions);
+        for (const auto& event : transitions)
+        {
+            if (auto sent = Input.Submit(event); !sent)
+            {
+                return std::unexpected(sent.error());
+            }
+        }
+        return app::AdvanceInputSimulation(**world, seconds, Input.System, Input.Context);
     }
 
+    [[nodiscard]] DoorInput& Controls() noexcept { return Input; }
+    void ObservePresses(unsigned& count)
+    {
+        const auto world = Access.TryBorrow();
+        ASSERT_TRUE(world);
+        auto* const owner = std::addressof(**world);
+        owner->Native().system<>("Pressed").run(
+            [owner, &count](flecs::iter& /*iter*/)
+            {
+                const auto snapshot = app::ReadSimulationInput(*owner);
+                if (snapshot && snapshot->Actions)
+                {
+                    count = snapshot->Actions->PressCount(kInteract);
+                }
+            });
+    }
     void QueueFailureBeforeDoors()
     {
         const auto world = Access.TryBorrow();
@@ -298,6 +322,7 @@ private:
     }
 
     engine::EngineHost Host;
+    DoorInput Input;
     engine::HostOperationReport Report;
     module::ScopeHandle Context;
     module::ScopeAccess<ecs::World> Access;
@@ -336,6 +361,59 @@ TEST_F(DoorSimulation, ReverseFromCurrentPose)
     ExpectDoor(2.0);
 }
 
+TEST_F(DoorSimulation, MultiplePresses)
+{
+    ASSERT_NO_FATAL_FAILURE(Open("SlidingDoor"));
+    unsigned presses{};
+    ASSERT_NO_FATAL_FAILURE(ObservePresses(presses));
+    const auto before = Pose(DoorReference());
+    ASSERT_TRUE(before);
+    Tick(std::array{kPress, kRelease, kPress});
+    EXPECT_EQ(presses, 2U);
+    const auto after = Pose(DoorReference());
+    EXPECT_EQ(after, before);
+    auto repeated = kPress;
+    repeated.Repeat = true;
+    Tick(std::array{repeated});
+    EXPECT_EQ(presses, 0U);
+    ASSERT_TRUE(Controls().System.SetFocus(std::nullopt));
+    Tick();
+    EXPECT_EQ(presses, 0U);
+    ASSERT_TRUE(Controls().System.SetFocus(Controls().Context));
+    Tick(std::array{kRelease});
+    ExpectDoor(0.0);
+    ASSERT_TRUE(Controls().Submit(
+        input::DeviceConnectedEvent{.Sample = {.Kind = input::DeviceKind::kGamepad, .Name = "Pad", .Controls = {}}},
+        2));
+    for (const bool down : {true, false})
+    {
+        ASSERT_TRUE(
+            Controls().Submit(input::GamepadButtonEvent{.Button = input::GamepadButton::kFaceSouth, .Down = down}, 2));
+    }
+    Tick();
+    EXPECT_EQ(presses, 1U);
+    ExpectDoor(0.25);
+    const auto touch = [&](unsigned contact, input::TouchPhase phase)
+    { return Controls().Submit(input::TouchEvent{.Contact = contact, .Phase = phase, .Position = {}}, 3); };
+    ASSERT_TRUE(touch(1, input::TouchPhase::kStart));
+    ASSERT_TRUE(touch(2, input::TouchPhase::kStart));
+    Tick();
+    EXPECT_EQ(presses, 1U);
+    ExpectDoor(0.0);
+    ASSERT_TRUE(touch(1, input::TouchPhase::kEnd));
+    ASSERT_TRUE(touch(2, input::TouchPhase::kEnd));
+    Tick();
+    EXPECT_EQ(presses, 0U);
+    ASSERT_TRUE(touch(3, input::TouchPhase::kStart));
+    Tick();
+    EXPECT_EQ(presses, 1U);
+    ExpectDoor(0.25);
+    ASSERT_TRUE(touch(3, input::TouchPhase::kCancel));
+    Tick();
+    EXPECT_EQ(presses, 0U);
+    ExpectDoor(0.5);
+}
+
 TEST_F(DoorSimulation, RenameAndRestart)
 {
     ASSERT_NO_FATAL_FAILURE(Open("SlidingDoor"));
@@ -350,7 +428,10 @@ TEST_F(DoorSimulation, RenameAndRestart)
     const auto secondPlayBegin = Pose(DoorReference());
     EXPECT_EQ(firstPlayBegin, secondPlayBegin);
     EXPECT_FALSE(Pose(retired));
+    // 同一宿主保留物理按住状态，新会话必须等释放再按下。
     Tick(std::array{kPress});
+    ExpectDoor(0.0);
+    Tick(std::array{kRelease, kPress});
     ExpectDoor(0.25);
 }
 

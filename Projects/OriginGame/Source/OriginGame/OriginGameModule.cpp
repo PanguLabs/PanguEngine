@@ -1,13 +1,18 @@
 #include "OriginGameModule.h"
+#include "Actions.h"
 #include "Door.h"
 #include "RetainedScene.h"
 #include <PanguPlatform.h>
 
+#include <ActionSet.h>
 #include <ApplicationModule.h>
 #include <DocumentSceneFrame.h>
 #include <EcsModule.h>
 #include <Error.h>
 #include <GameEntry.h>
+#include <InputAction.h>
+#include <InputModule.h>
+#include <ModuleDeclaration.h>
 #include <ModuleDescriptor.h>
 #include <RegistrationContext.h>
 #include <RendererTypes.h>
@@ -21,6 +26,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <expected>
@@ -329,6 +335,28 @@ private:
 constexpr std::array kDependencies{
     module::ModuleDependency{.Id = app::kApplicationModuleId, .Version = {.Major = 1}},
     module::ModuleDependency{.Id = ecs::kEcsModuleId, .Version = {.Major = 1}},
+    module::ModuleDependency{.Id = input::kInputModuleId, .Version = {.Major = 1}},
+};
+constexpr module::DeclarationId kGameplayDeclaration{
+    .Bytes =
+        {
+            std::byte{0x87},
+            std::byte{0x85},
+            std::byte{0x20},
+            std::byte{0xef},
+            std::byte{0x67},
+            std::byte{0x78},
+            std::byte{0x45},
+            std::byte{0x5a},
+            std::byte{0x8d},
+            std::byte{0x84},
+            std::byte{0xc4},
+            std::byte{0x76},
+            std::byte{0x60},
+            std::byte{0x93},
+            std::byte{0xf7},
+            std::byte{0xae},
+        },
 };
 } // namespace
 
@@ -345,6 +373,11 @@ const module::ModuleDefinition* QueryModule() noexcept
             },
         .RegisterModule = [](module::RegistrationContext& registration) noexcept -> Status
         {
+            const std::array actions{input::Describe(kInteract)};
+            if (const auto actionSet = input::DeclareActionSet(registration, kGameplayDeclaration, actions); !actionSet)
+            {
+                return actionSet;
+            }
             if (const auto preparation =
                     scene::DeclareSceneWorldPreparation(registration, {.Prepare = PrepareDoorWorld});
                 !preparation)

@@ -1,0 +1,193 @@
+#include "PlayInputFixture.h"
+#include <DesktopInput.h>
+#include <EditorAssetIndex.h>
+#include <EditorPlay.h>
+#include <InputEvent.h>
+#include <SceneBuiltinSchema.h>
+#include <SceneContentTypes.h>
+#include <SceneDocumentSession.h>
+#include <SceneGraph.h>
+#include <SceneWorkspace.h>
+#include <WindowRequests.h>
+#include <chrono>
+#include <gtest/gtest.h>
+namespace pg::input::test::play_fixture
+{
+namespace
+{
+TEST_F(PlayInput, ReloadAndFailure)
+{
+    Write("extra.input.json", "Invalid");
+    ASSERT_TRUE(Session.OpenPreview(Host, Workspace, kRoot, Report));
+    ASSERT_TRUE(Workspace.Apply(
+        {.Document = kRoot,
+         .Operations = {{.Document = kRoot,
+                         .Change = editor::RestoreNode{
+                             .Node = {.Id = {.Low = 3}, .Name = "Unsaved", .Parent = {}, .Components = {}}}}}}));
+    ASSERT_TRUE(Session.RefreshPreview(Report));
+    const auto preview = Report.World;
+    const ResolvedTarget unsaved{.Instance = {}, .Object = {.Placements = {}, .Node = {.Low = 3}}};
+    const auto entity = Session.FindPreview(unsaved);
+    ASSERT_TRUE(entity);
+    EXPECT_EQ(Reads, 0U);
+    EXPECT_FALSE(Play.Start(Session, Report, Now));
+    EXPECT_FALSE(Session.HasPlay());
+    EXPECT_EQ(Session.PreviewReport().World, preview);
+    EXPECT_TRUE(Workspace.IsDirty(kRoot));
+    EXPECT_EQ(Session.FindPreview(unsaved), entity);
+    EXPECT_NE(Play.Diagnostic().find("extra.input.json"), std::string::npos);
+    EXPECT_NE(Play.Diagnostic().find("bindings[0]"), std::string::npos);
+    Write("extra.input.json", "F");
+    ASSERT_TRUE(Play.Start(Session, Report, Now));
+    Write("door.input.json", "F");
+    Send(PhysicalKey::kE, true);
+    CheckStep(1, true);
+    Send(PhysicalKey::kE, false);
+    Play.RequestStop();
+    ASSERT_TRUE(Play.FinishStop(Session, Operation));
+    ASSERT_TRUE(Play.Start(Session, Report, Now));
+    Send(PhysicalKey::kE, true);
+    CheckStep(0, false);
+    Send(PhysicalKey::kF, true);
+    CheckStep(1, true);
+    EXPECT_EQ(Reads, 6U);
+}
+TEST_F(PlayInput, UnknownInactiveAction)
+{
+    ASSERT_TRUE(Session.OpenPreview(Host, Workspace, kRoot, Report));
+    Write("extra.input.json", "F", "game.unknown");
+    EXPECT_FALSE(Play.Start(Session, Report, Now));
+    EXPECT_FALSE(Session.HasPlay());
+    EXPECT_TRUE(Play.Diagnostic().contains("extra.input.json"));
+    EXPECT_TRUE(Play.Diagnostic().contains("bindings[0]"));
+    EXPECT_TRUE(Play.Diagnostic().contains("game.unknown"));
+}
+TEST_F(PlayInput, CancelRestoresEditorFocus)
+{
+    editor::EditorAssetIndex assets;
+    ASSERT_TRUE(assets.RefreshProject(Project.Directory, {}));
+    editor::SceneDocumentSession documents(Host, assets, Project.Directory, BuiltinSceneSchema(), {});
+    ASSERT_EQ(documents.OpenScene("test.scene.json", editor::DirtyChoice::kAsk).State,
+              editor::EditorOpenState::kOpened);
+    ASSERT_TRUE(documents.Workspace()->Apply(
+        {.Document = kRoot,
+         .Operations = {{.Document = kRoot,
+                         .Change = editor::RestoreNode{
+                             .Node = {.Id = {.Low = 3}, .Name = "Unsaved", .Parent = {}, .Components = {}}}}}}));
+    auto& session = *documents.Play();
+    ASSERT_TRUE(Play.Start(session, Report, Now));
+    Send(PhysicalKey::kE, true);
+    CheckStep(1, true, &session);
+    Play.Play().RequestClose(documents);
+    EXPECT_FALSE(Desktop.CanAdvance());
+    EXPECT_EQ(Play.Step(session, Now += 1s), false);
+    ASSERT_TRUE(Play.Play().ResolveClose(documents, editor::DirtyChoice::kCancel));
+    EXPECT_TRUE(Desktop.CanAdvance());
+    EXPECT_EQ(Play.Step(session, Now += 1s), false);
+    Send(PhysicalKey::kE, false);
+    Send(PhysicalKey::kE, true);
+    CheckStep(0, false, &session);
+    ASSERT_TRUE(Desktop.Focus(Play.Context()));
+    CheckStep(0, false, &session);
+    Play.Play().RequestClose(documents);
+    const auto exit = Play.Requests().Submit(app::ExitGame{});
+    ASSERT_TRUE(exit);
+    ASSERT_TRUE(Play.Play().ProcessRequests());
+    EXPECT_EQ(exit->State(), app::RequestState::kPending);
+    ASSERT_TRUE(Play.Play().ResolveClose(documents, editor::DirtyChoice::kCancel));
+    EXPECT_TRUE(session.HasPlay());
+    Play.RequestStop();
+    ASSERT_TRUE(Play.FinishStop(session, Operation));
+    EXPECT_TRUE(documents.Close());
+}
+TEST_F(PlayInput, MinimizedProcessesExitWithoutSimulation)
+{
+    ASSERT_TRUE(Session.OpenPreview(Host, Workspace, kRoot, Report));
+    ASSERT_TRUE(Play.Start(Session, Report, Now));
+    const auto capture = Play.Requests().Submit(app::SetMouseCapture{true});
+    ASSERT_TRUE(capture);
+    ASSERT_TRUE(Desktop.Suspend(app::detail::PauseReason::kMinimized, true));
+    ASSERT_FALSE(Desktop.CanAdvance());
+    const auto exit = Play.Requests().Submit(app::ExitGame{});
+    ASSERT_TRUE(exit);
+    ASSERT_TRUE(Play.Play().ProcessRequests());
+    EXPECT_EQ(capture->State(), app::RequestState::kRejected);
+    EXPECT_EQ(exit->State(), app::RequestState::kSucceeded);
+    EXPECT_EQ(Play.Play().Mode(), editor::EditorPlay::State::kStopping);
+    EXPECT_FALSE(Play.Play().Closing());
+    ASSERT_TRUE(Play.FinishStop(Session, Operation));
+    EXPECT_FALSE(Session.HasPlay());
+}
+
+TEST_F(PlayInput, StopBusyKeepsOwner)
+{
+    ASSERT_TRUE(Session.OpenPreview(Host, Workspace, kRoot, Report));
+    ASSERT_TRUE(Play.Start(Session, Report, Now));
+    const auto id = Play.Context();
+    Send(PhysicalKey::kE, true);
+    CheckStep(1, true);
+    {
+        const auto world = Session.PlayWorld().TryBorrow();
+        ASSERT_TRUE(world);
+        const auto ticket = Play.Requests().Submit(app::SetMouseCapture{true});
+        ASSERT_TRUE(ticket);
+        Play.RequestStop();
+        EXPECT_EQ(ticket->State(), app::RequestState::kCanceled);
+        EXPECT_FALSE(Play.FinishStop(Session, Operation));
+        EXPECT_TRUE(Session.HasPlay());
+        EXPECT_FALSE(Play.Start(Session, Report, Now));
+        EXPECT_EQ(Reads, 2U);
+        EXPECT_EQ(Play.Context(), id);
+    }
+    ASSERT_TRUE(Play.FinishStop(Session, Operation));
+    EXPECT_FALSE(Desktop.System().BeginStep(id));
+    ASSERT_TRUE(Play.Start(Session, Report, Now));
+    EXPECT_NE(Play.Context(), id);
+    CheckStep(0, false);
+    const auto exit = Play.Requests().Submit(app::ExitGame{});
+    ASSERT_TRUE(exit);
+    ASSERT_TRUE(Play.Step(Session, Now += 16ms));
+    EXPECT_EQ(Play.Play().Mode(), editor::EditorPlay::State::kStopping);
+    EXPECT_FALSE(Play.Play().Closing());
+}
+TEST_F(PlayInput, PartialWorldFailure)
+{
+    ASSERT_TRUE(Session.OpenPreview(Host, Workspace, kRoot, Report));
+    const DocumentNode unresolved{
+        .Id = {.Low = 4},
+        .Name = "Missing",
+        .Parent = {},
+        .Components =
+            {
+                {
+                    .Id = kSceneReferenceComponent,
+                    .Fields =
+                        {
+                            {
+                                .Id = kSceneRequiredReferenceField,
+                                .Value =
+                                    {
+                                        .Type = kSceneEntityReferenceType,
+                                        .Data =
+                                            ReferenceValue{
+                                                .Kind = ReferenceKind::kExternal,
+                                                .Target = {},
+                                                .ExternalBinding = "missing",
+                                            },
+                                    },
+                            },
+                        },
+                },
+            },
+    };
+    ASSERT_TRUE(Workspace.Apply(
+        {.Document = kRoot, .Operations = {{.Document = kRoot, .Change = editor::RestoreNode{.Node = unresolved}}}}));
+    EXPECT_FALSE(Play.Start(Session, Report, Now));
+    EXPECT_TRUE(Report.World.IsValid());
+    EXPECT_FALSE(Session.HasPlay());
+    EXPECT_EQ(Play.Context(), 0U);
+    ASSERT_TRUE(Workspace.Undo());
+    EXPECT_TRUE(Play.Start(Session, Report, Now));
+}
+} // namespace
+} // namespace pg::input::test::play_fixture

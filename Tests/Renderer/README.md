@@ -1,5 +1,7 @@
 # Renderer 平台呈现验收
 
+Windows 场景取色与[窗口专项](../Window/README.md)串行执行。两者共用 Win32 Job、进程归属校验及客户区取色工具，窗口专项另对比真实 HWND 尺寸、模式和恢复后的动作。
+
 ## 桌面常驻场景与组合 Shader
 
 `Renderer.ScenePresentation` 按当前链接模式构建并部署 `Projects/OriginGame`。Modular 启动包内的 `PanguGame`，Monolithic 启动 `OriginGame`。同一包依次验证默认入口和五个显式场景。Win32 从所属进程的窗口采集客户区像素，Wayland 从嵌套 Sway 中按进程和当前焦点定位窗口后采集合成输出。两次运行 `--scene retained-scene`，通过工作目录中的 `reverse-order` 标记以相反顺序创建前后两个 World 实例，分别验证独占区、重叠区、UV 色块和背景。观察器检查错画和空场景，并拒绝真实采自第二个受控窗口的相同颜色与该窗口退休后的无图结果。

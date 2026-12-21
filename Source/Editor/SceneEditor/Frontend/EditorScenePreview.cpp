@@ -1,7 +1,9 @@
 #include "EditorScenePreview.h"
 
+#include "EditorOverlay.h"
 #include "SceneEditorModule.h"
 #include <RendererSession.h>
+#include <RendererTypes.h>
 #include <Result.h>
 #include <ScopeAccess.h>
 #include <ScopeIdentity.h>
@@ -9,12 +11,54 @@
 #include <WorldRenderScene.h>
 #include <expected>
 #include <format>
+#include <imgui.h>
 #include <initializer_list>
 #include <optional>
 #include <string>
 
 namespace pg::editor
 {
+std::optional<SceneViewport> EditorScenePreview::Viewport(ImVec4 logical, const ImDrawData& draw,
+                                                          renderer::PixelSize framebuffer)
+{
+    const auto pixels = EditorOverlay::ClipRect(draw, logical, framebuffer);
+    if (pixels.Width == 0 || pixels.Height == 0)
+    {
+        return std::nullopt;
+    }
+    const auto width = static_cast<float>(framebuffer.Width);
+    const auto height = static_cast<float>(framebuffer.Height);
+    const auto scaleX = static_cast<float>(pixels.Width) / width;
+    const auto scaleY = static_cast<float>(pixels.Height) / height;
+    const auto centerX = (static_cast<float>(pixels.X) / width) + (scaleX * 0.5F);
+    const auto centerY = (static_cast<float>(pixels.Y) / height) + (scaleY * 0.5F);
+    const renderer::MeshTransform transform{
+        .Elements =
+            {
+                scaleX,
+                0,
+                0,
+                0,
+                0,
+                scaleY,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                (2 * centerX) - 1,
+                1 - (2 * centerY),
+                0,
+                1,
+            },
+    };
+    return SceneViewport{
+        .Pixels = pixels,
+        .View = {.WorldToClip = transform},
+    };
+}
+
 pg::Status EditorScenePreview::Bind(const engine::EngineHost& host, renderer::RendererSession& renderer,
                                     module::ScopeHandle scope)
 {

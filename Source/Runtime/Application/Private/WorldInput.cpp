@@ -9,7 +9,7 @@
 #include <World.h>
 #include <expected>
 #include <optional>
-#include <span>
+#include <utility>
 #include <vector>
 
 namespace pg::app
@@ -65,10 +65,14 @@ Status QueueLocalTransform(ecs::World& world, scene::EntityRef target, const sce
     return {};
 }
 
-namespace
+Result<bool> AdvanceInputSimulation(ecs::World& world, double deltaSeconds, input::InputSystem& system,
+                                    input::ContextId id) noexcept
 {
-Result<bool> AdvanceStep(ecs::World& world, SimulationInput input, input::InputSystem* system,
-                         input::ContextId id) noexcept
+    return AdvanceInputSimulation(world, deltaSeconds, system, id, {});
+}
+
+Result<bool> AdvanceInputSimulation(ecs::World& world, double deltaSeconds, input::InputSystem& system,
+                                    input::ContextId id, WindowRequests requests) noexcept
 {
     const auto& native = world.Native();
     if (CurrentStep(world) != nullptr)
@@ -79,25 +83,22 @@ Result<bool> AdvanceStep(ecs::World& world, SimulationInput input, input::InputS
     auto slotEntity = native.lookup(kSimulationSlotName);
     const auto prepare = [&] noexcept -> Status
     {
-        if (system != nullptr)
+        const auto view = system.BeginStep(id);
+        if (!view)
         {
-            const auto view = system->BeginStep(id);
-            if (!view)
-            {
-                return std::unexpected(view.error());
-            }
-            input.Actions = *view;
+            return std::unexpected(view.error());
         }
         if (!slotEntity)
         {
             slotEntity = native.component<SimulationSlot>(kSimulationSlotName);
             slotEntity.set(SimulationSlot{});
         }
-        step.Input = input;
+        step.Input.emplace(
+            SimulationInput{.DeltaSeconds = deltaSeconds, .Actions = *view, .Requests = std::move(requests)});
         slotEntity.get_mut<SimulationSlot>().Step = &step;
         return {};
     };
-    const auto running = world.Progress(input.DeltaSeconds, prepare);
+    const auto running = world.Progress(deltaSeconds, prepare);
     if (!step.Input)
     {
         return running;
@@ -126,26 +127,10 @@ Result<bool> AdvanceStep(ecs::World& world, SimulationInput input, input::InputS
             slot->Step = nullptr;
         }
     }
-    if (system != nullptr)
+    if (const auto ended = system.EndStep(id); !ended && applied)
     {
-        const auto ended = system->EndStep(id);
-        if (!ended && applied)
-        {
-            return std::unexpected(ended.error());
-        }
+        return std::unexpected(ended.error());
     }
     return applied;
-}
-} // namespace
-
-Result<bool> AdvanceSimulation(ecs::World& world, double deltaSeconds, std::span<const KeyTransition> keys) noexcept
-{
-    return AdvanceStep(world, {.DeltaSeconds = deltaSeconds, .Keys = keys, .Actions = {}}, nullptr, {});
-}
-
-Result<bool> AdvanceInputSimulation(ecs::World& world, double deltaSeconds, input::InputSystem& system,
-                                    input::ContextId id) noexcept
-{
-    return AdvanceStep(world, {.DeltaSeconds = deltaSeconds, .Keys = {}, .Actions = {}}, &system, id);
 }
 } // namespace pg::app

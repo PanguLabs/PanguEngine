@@ -10,6 +10,8 @@
 
 Linux Wayland 窗口取色、Android 真机画面与生命周期验收见 [Renderer 平台呈现验收](Renderer/README.md)。
 
+Windows 桌面实窗、输入和项目双模式验收见[窗口测试](Window/README.md)。各次前台授权结果和手工设备覆盖单独记录。
+
 `InputParity.*` 在输入集成目标中对照作者源与真实 Cook 产物，覆盖逐步输入、重开会话与损坏部署。`Input.IndependentProject` 在两个隔离的桌面 Project 构建图内分别验证 Modular 和 Monolithic 的编译、链接、实际加载与退出。`Renderer.Headless` 保留通用工具入口的无输入依赖回归。筛选命令为 `ctest --preset windows-full -R 'InputParity[.]|^(Input[.]IndependentProject|Renderer[.]Headless)$' --no-tests=error --output-on-failure`。[Runtime 输入契约](../wiki/runtime/input.md)
 
 Meta 首版的强类型访问、描述 Pin、真实卸载及 ARM64 移动最终链接入口见 [Meta 测试](Meta/README.md)，三桌面双模式与移动双模式证据见[Meta 正式验收](../docs/superpowers/plans/2026-11-09-pangumeta-tool-validation.md)。根 Full 包含 `BuildTools.PanguMetaTool` 的九个互斥组（Clang/IR/Request/Context/Ownership/Attr/CodeGen/Publish/Cli），其内层用例不与根调度数量累加。移动仅编译、最终链接和宿主产物检查。

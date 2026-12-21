@@ -3,9 +3,8 @@
 #include <InputContext.h>
 #include <PanguApplicationExport.h>
 #include <Result.h>
-#include <cstdint>
+#include <WindowRequests.h>
 #include <optional>
-#include <span>
 
 namespace pg::ecs
 {
@@ -25,27 +24,12 @@ struct EntityRef;
 
 namespace pg::app
 {
-enum class Key : std::uint8_t
-{
-    kE,
-    kMouseLeft,
-    kMouseRight,
-    kMouseMiddle,
-    kMouseX1,
-    kMouseX2,
-};
-
-struct KeyTransition
-{
-    app::Key Key{};
-    bool Pressed{};
-};
-
 struct SimulationInput
 {
     double DeltaSeconds{};
-    std::span<const KeyTransition> Keys;
     std::optional<input::StepView> Actions;
+    // 只有请求端点可以复制到工作线程并在 Progress 返回后使用。
+    WindowRequests Requests{};
 };
 
 // 输入只在当前 World 的 Progress 期间有效，按宿主接收顺序保留。
@@ -53,11 +37,12 @@ struct SimulationInput
 // 成功表示已入队。模拟步在 Progress 返回后处理实际写入。
 [[nodiscard]] PG_APPLICATION_API Status QueueLocalTransform(ecs::World& world, scene::EntityRef target,
                                                             const scene::AffineTransform& pose) noexcept;
-// 主线程在绘制前调用一次。返回 false 表示 World 已请求退出。
-[[nodiscard]] PG_APPLICATION_API Result<bool> AdvanceSimulation(ecs::World& world, double deltaSeconds,
-                                                                std::span<const KeyTransition> keys) noexcept;
-// 此入口负责指定上下文的 BeginStep 和 EndStep。系统在 Progress 期间可重复读取 Actions。
+// 主线程在绘制前调用一次，由此入口打开和结束输入步。系统可在 Progress 期间重复读取 Actions。
+// 返回 false 表示 World 已请求退出。
 [[nodiscard]] PG_APPLICATION_API Result<bool> AdvanceInputSimulation(ecs::World& world, double deltaSeconds,
                                                                      input::InputSystem& system,
                                                                      input::ContextId id) noexcept;
+[[nodiscard]] PG_APPLICATION_API Result<bool> AdvanceInputSimulation(ecs::World& world, double deltaSeconds,
+                                                                     input::InputSystem& system, input::ContextId id,
+                                                                     WindowRequests requests) noexcept;
 } // namespace pg::app

@@ -5,12 +5,12 @@
 #include <PanguApplication.h> // IWYU pragma: export
 #include <ScopeAccess.h>
 #include <ScopeIdentity.h>
+#include <WorldInput.h>
 
 #include <concepts>
 #include <cstddef>
 #include <memory>
 #include <optional>
-#include <span>
 #include <string_view>
 #include <utility>
 
@@ -21,7 +21,6 @@ struct SceneRecipe;
 
 namespace pg::app
 {
-struct KeyTransition;
 
 inline constexpr module::DeclarationId kGameEntryDeclaration{
     .Bytes =
@@ -78,7 +77,8 @@ public:
                                     const scene::SceneRecipe* recipe) noexcept;
     [[nodiscard]] Status FinishWorld() noexcept;
     // 只推进已加载文档的 World。手工绑定的 World 仍由项目负责。
-    [[nodiscard]] Result<bool> AdvanceSimulation(double deltaSeconds, std::span<const KeyTransition> keys) noexcept;
+    [[nodiscard]] Result<bool> AdvanceInput(double deltaSeconds, input::InputSystem& system, input::ContextId id,
+                                            WindowRequests requests) noexcept;
     [[nodiscard]] Result<LoopControl> Frame(GraphicsContext& graphics) noexcept;
     void Stop() noexcept;
     [[nodiscard]] const renderer::IndexedQuad* GetQuad() const noexcept;

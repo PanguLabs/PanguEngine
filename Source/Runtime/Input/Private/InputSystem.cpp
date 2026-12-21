@@ -123,6 +123,12 @@ void InputSystem::Impl::RouteControl(const Event& event, const detail::ControlSa
     if (!std::holds_alternative<MouseAxis>(sample.Control))
     {
         const auto previous = Physical.find(source);
+        // 窗口恢复后可能先收到孤立的自动重复，不能据此为控件重新指定按下者。
+        if (const auto* key = std::get_if<KeyEvent>(&event.Payload);
+            previous == Physical.end() && key != nullptr && key->Down && key->Repeat)
+        {
+            return;
+        }
         const bool released = sample.Value == Axis2{};
         const bool button = std::holds_alternative<PhysicalKey>(sample.Control) ||
                             std::holds_alternative<MouseButton>(sample.Control) ||

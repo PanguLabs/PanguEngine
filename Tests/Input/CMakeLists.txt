@@ -86,7 +86,7 @@ pangu_register_gtest(TARGET PanguInputIntegrationTests AREA input BOUNDARY integ
 
 pangu_register_test(NAME Input.IndependentProject
     COMMAND "${CMAKE_COMMAND}" "-DPANGU_ENGINE_SOURCE_DIR=${PROJECT_SOURCE_DIR}"
-        "-DinputProjectRoot=${PANGU_TEST_ARTIFACT_ROOT}/Input.IndependentProject"
+        ${headlessObserverArg} "-DinputProjectRoot=${PANGU_TEST_ARTIFACT_ROOT}/Input.IndependentProject"
         "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}" "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
         "-DCMAKE_TOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE}"
         "-DPANGU_ENGINE_ALLOW_LOCAL_OVERRIDE=${PANGU_ENGINE_ALLOW_LOCAL_OVERRIDE}"
@@ -95,6 +95,7 @@ pangu_register_test(NAME Input.IndependentProject
     PROCESSORS "${PANGU_TEST_BUILD_JOBS}" TIMEOUT 1800)
 
 add_executable(PanguWorldInputTests WorldInputTests.cpp)
+target_include_directories(PanguWorldInputTests PRIVATE "${PROJECT_SOURCE_DIR}/Source/Runtime/Application/Private/Desktop")
 target_link_libraries(PanguWorldInputTests PRIVATE PanguBuildOptions Pangu::Application Pangu::Input ThirdParty::GoogleTestMain)
 pangu_stage_host_runtime(TARGET PanguWorldInputTests)
 pangu_register_gtest(TARGET PanguWorldInputTests AREA input BOUNDARY integration TIER precommit)

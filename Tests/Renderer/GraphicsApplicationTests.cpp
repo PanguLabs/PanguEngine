@@ -1,3 +1,4 @@
+#include "../ECS/EcsHostFixture.h"
 #include "FakeFrameBackend.h"
 #include "FixtureGraphics.h"
 #include "GraphicsApplication.h"
@@ -5,9 +6,16 @@
 
 #include <Error.h>
 #include <GameEntry.h>
+#include <HostOperation.h>
 #include <PanguApplication.h>
 #include <RendererTypes.h>
 #include <Result.h>
+#include <SceneContentTypes.h>
+#include <ScopeIdentity.h>
+#include <World.h>
+#include <WorldAccess.h>
+#include <WorldInput.h>
+#include <flecs.h>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -19,6 +27,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 
 namespace pg::app
@@ -109,10 +118,6 @@ public:
     {
         if (++Polls == 2)
         {
-            if (const auto retired = RetireDrawable(); !retired)
-            {
-                return std::unexpected(retired.error());
-            }
             return app::detail::Drawable{.Surface = NativeSurface{WaylandSurface{}}, .Size = {}};
         }
         return app::detail::Drawable{.Surface = NativeSurface{WaylandSurface{}}, .Size = {.Width = 800, .Height = 600}};
@@ -506,6 +511,30 @@ TEST(SceneRecovery, FailedResourceRecoveryPreservesStickyFrameFailure)
     }
 }
 
+TEST(Application, RefusedReopenPreservesAttachment)
+{
+    FakeFrameBackend* backend{};
+    auto session = RendererSessionTestAccess::Make(backend);
+    ASSERT_TRUE(session.Open());
+    app::detail::DesktopSurface surface(session);
+    const app::detail::Drawable drawable{
+        .Surface = NativeSurface{WaylandSurface{}},
+        .Size = {.Width = 800, .Height = 600},
+    };
+    ASSERT_TRUE(surface.Sync(drawable, 1));
+    const auto attached = surface.Attached();
+    Status result;
+    std::thread worker([&] { result = surface.Reopen({}); });
+    worker.join();
+    ASSERT_FALSE(result);
+    EXPECT_EQ(GetRendererCause(result.error()), RendererError::kWrongThread);
+    EXPECT_EQ(surface.Attached(), attached);
+    ASSERT_TRUE(surface.Sync(drawable, 1));
+    EXPECT_EQ(session.Present({}), FrameResult::kPresentRequested);
+    ASSERT_TRUE(surface.Retire());
+    ASSERT_TRUE(session.Close());
+}
+
 TEST(Application, DrawableRestorationResumesSameGame)
 {
     FakeFrameBackend* backend{};
@@ -523,6 +552,71 @@ TEST(Application, DrawableRestorationResumesSameGame)
     EXPECT_EQ(backend->Observations().SuccessfulSubmissions, 2U);
     const auto& events = backend->Observations().Events;
     EXPECT_EQ(std::ranges::count(events, BackendCall::kRetireSurface, &BackendEvent::Call), 2);
+}
+
+class NoDeviceGame final
+{
+public:
+    explicit NoDeviceGame(unsigned& steps) noexcept
+        : Steps(&steps)
+    {
+    }
+
+    [[nodiscard]] static Status Start(std::string_view /*project*/, std::string_view /*scene*/) noexcept { return {}; }
+    static void Stop() noexcept {}
+
+    [[nodiscard]] Status BindWorld(const engine::EngineHost& host, module::ScopeHandle handle) noexcept
+    {
+        const auto access = ecs::AcquireWorld(host, handle);
+        if (!access)
+        {
+            return std::unexpected(access.error());
+        }
+        const auto world = access->TryBorrow();
+        if (!world)
+        {
+            return std::unexpected(world.error());
+        }
+        (*world)
+            ->Native()
+            .system("ObserveNoDeviceInput")
+            .kind(EcsOnUpdate)
+            .run(
+                [simulation = &**world, steps = Steps](auto&)
+                {
+                    ++*steps;
+                    const auto input = app::ReadSimulationInput(*simulation);
+                    ASSERT_TRUE(input && input->Actions);
+                    EXPECT_TRUE(input->Actions->RawEvents().empty());
+                });
+        return {};
+    }
+
+    [[nodiscard]] static Result<app::LoopControl> Frame(app::GraphicsContext& /*graphics*/) noexcept
+    {
+        return app::LoopControl::kStop;
+    }
+
+private:
+    unsigned* Steps;
+};
+
+TEST(Application, NoDeviceStillAdvances)
+{
+    engine::EngineHost host;
+    engine::HostOperationReport report;
+    ASSERT_TRUE(ecs::test::StartEcsHost(host, report));
+    TestWindow window;
+    FakeFrameBackend* backend{};
+    auto session = RendererSessionTestAccess::Make(backend);
+    unsigned steps{};
+    app::GameEntry entry(std::make_unique<NoDeviceGame>(steps));
+    ASSERT_TRUE(entry.Start("TestGame", {}));
+    ASSERT_TRUE(entry.StartWorld(host, scene::SceneRecipe{}));
+
+    ASSERT_TRUE(app::detail::RunGraphicsSession(session, window, entry));
+
+    EXPECT_EQ(steps, 1U);
 }
 
 TEST(Application, FrameFailureRetiresSurfaceBeforeReturning)

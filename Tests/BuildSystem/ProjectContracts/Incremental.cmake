@@ -25,6 +25,8 @@ set(platformHeader "Source/Runtime/Foundation/Public/PanguPlatform.h")
 file(COPY "${PANGU_ENGINE_SOURCE_DIR}/${platformHeader}" DESTINATION "${mirror}/Source/Runtime/Foundation/Public")
 file(COPY "${PANGU_ENGINE_SOURCE_DIR}/Source/Runtime/Foundation/Public/PortableAssetPath.h"
     DESTINATION "${mirror}/Source/Runtime/Foundation/Public")
+set(windowHeader "Source/Runtime/Window/Public/WindowTypes.h")
+file(COPY "${PANGU_ENGINE_SOURCE_DIR}/${windowHeader}" DESTINATION "${mirror}/Source/Runtime/Window/Public")
 set(inputSource "Source/Runtime/Input")
 file(COPY "${PANGU_ENGINE_SOURCE_DIR}/${inputSource}/Private/Content" DESTINATION "${mirror}/${inputSource}/Private")
 foreach(header IN ITEMS InputAction.h InputEvent.h InputMapping.h InputManifest.h)
@@ -134,7 +136,7 @@ if(CMAKE_HOST_WIN32)
     set(executableSuffix .exe)
 endif()
 set(tool "${binary}/BuildTools/PanguBuildTool/PanguBuildTool${executableSuffix}")
-foreach(toolInput IN ITEMS BuildTools/PanguBuildTool/Private/PluginJson.cpp "${platformHeader}"
+foreach(toolInput IN ITEMS BuildTools/PanguBuildTool/Private/PluginJson.cpp "${platformHeader}" "${windowHeader}"
         "${cookSource}/Private/Content/SceneDocumentCodec.cpp" "${inputSource}/Private/Content/InputRecipe.cpp")
     file(
         TIMESTAMP "${tool}"

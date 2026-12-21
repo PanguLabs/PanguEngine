@@ -7,6 +7,12 @@ function(_pangu_prepare_test_directory out root name)
         unit
         "${name}"
     )
+    # 避免深层嵌套项目的 Windows 对象路径超长，仍使用完整测试名登记所有者。
+    if(name STREQUAL "Window.GameAcceptance")
+        set(unit WA)
+    elseif(name STREQUAL "SceneGraph.InteractiveEditor")
+        set(unit IE)
+    endif()
     if(NOT unit OR unit MATCHES "^[.]+$" OR unit MATCHES "[.]$")
         message(FATAL_ERROR "Invalid test directory name: ${name}")
     endif()

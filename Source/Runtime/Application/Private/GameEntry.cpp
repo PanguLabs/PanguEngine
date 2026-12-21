@@ -1,10 +1,15 @@
+#include "GameEntryAccess.h"
 #include "GraphicsApplication.h"
+#include "InputContext.h"
+#include "WindowRequests.h"
 #include <GameEntry.h>
 #include <PanguPlatform.h>
 
 #include <EngineHost.h>
+#include <HostError.h>
 #include <HostOperation.h>
 #include <HostServiceAccess.h>
+#include <InputSystem.h>
 #include <ModuleError.h>
 #include <ModuleIdentity.h>
 #include <PanguApplication.h>
@@ -20,9 +25,10 @@
 
 #include <cstdio>
 #include <expected>
+#include <functional>
 #include <print>
-#include <span>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -134,10 +140,20 @@ Status GameEntry::FinishWorld() noexcept
     return begun ? closed : begun;
 }
 
-Result<bool> GameEntry::AdvanceSimulation(double deltaSeconds, std::span<const KeyTransition> keys) noexcept
+Result<bool> GameEntry::AdvanceInput(double deltaSeconds, input::InputSystem& system, input::ContextId id,
+                                     WindowRequests requests) noexcept
 {
     if (!SimulationWorld)
     {
+        // 纯渲染场景仍须消费本帧的输入，允许后续 Frame 继续执行。
+        if (const auto step = system.BeginStep(id); !step)
+        {
+            return std::unexpected(step.error());
+        }
+        if (const auto ended = system.EndStep(id); !ended)
+        {
+            return std::unexpected(ended.error());
+        }
         return true;
     }
     const auto world = SimulationWorld->TryBorrow();
@@ -145,7 +161,7 @@ Result<bool> GameEntry::AdvanceSimulation(double deltaSeconds, std::span<const K
     {
         return std::unexpected(world.error());
     }
-    return app::AdvanceSimulation(**world, deltaSeconds, keys);
+    return app::AdvanceInputSimulation(**world, deltaSeconds, system, id, std::move(requests));
 }
 
 Result<LoopControl> GameEntry::Frame(GraphicsContext& graphics) noexcept { return Implementation->Frame(graphics); }
@@ -169,7 +185,7 @@ Result<module::ScopeBorrow<GameEntry>> detail::BorrowGameEntry(const engine::Eng
 namespace
 {
 Status WithGameEntry(engine::EngineHost& host, module::ModuleId owner, std::string_view project, std::string_view scene,
-                     const scene::SceneRecipe* recipe, const auto& loop) noexcept
+                     const scene::SceneRecipe* recipe, const auto& loop, bool waitForWorld = false) noexcept
 {
     const auto entry = detail::BorrowGameEntry(host, owner);
     if (!entry)
@@ -182,11 +198,25 @@ Status WithGameEntry(engine::EngineHost& host, module::ModuleId owner, std::stri
     }
     const auto world = (*entry)->StartWorld(host, owner, recipe);
     const auto result = world ? loop(**entry) : world;
-    const auto retired = (*entry)->FinishWorld();
+    auto retired = (*entry)->FinishWorld();
+    while (waitForWorld && !retired &&
+           (retired.error() == module::MakeModuleError(module::ModuleError::kBusy) ||
+            retired.error() == engine::MakeHostError(engine::HostError::kBusy)))
+    {
+        std::this_thread::yield();
+        retired = (*entry)->FinishWorld();
+    }
     (*entry)->Stop();
     return result ? retired : result;
 }
 } // namespace
+
+Status detail::RunWithEntry(engine::EngineHost& host, module::ModuleId owner, std::string_view project,
+                            std::string_view scene, const scene::SceneRecipe* recipe,
+                            const std::function<Status(GameEntry&)>& run)
+{
+    return WithGameEntry(host, owner, project, scene, recipe, run, true);
+}
 
 Status RunGame(engine::EngineHost& host, module::ModuleId owner, std::string_view project, std::string_view scene,
                GameLoop& loop, renderer::RendererOpenDesc desc) noexcept

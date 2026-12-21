@@ -8,6 +8,7 @@
 #include <HostOperation.h>
 #include <HostStartupConfig.h>
 #include <InputModule.h>
+#include <InputSystem.h>
 #include <LogTypes.h>
 #include <ModuleDescriptor.h>
 #include <PanguApplication.h>
@@ -26,7 +27,9 @@
 #include <expected>
 #include <optional>
 #include <print>
+#include <span>
 #include <utility>
+#include <vector>
 
 namespace pg::app
 {
@@ -53,8 +56,7 @@ Result<LoopControl> GraphicsApplication::Frame(GameEntry& entry, const Drawable&
 
 Status GraphicsApplication::Reopen() noexcept
 {
-    const auto opened = Session.Reopen(OpenDesc);
-    Attached = {};
+    const auto opened = Surface.Reopen(OpenDesc);
     if (opened)
     {
         FrameFailure.reset();
@@ -66,39 +68,10 @@ Status GraphicsApplication::Reopen() noexcept
     return opened;
 }
 
-Status GraphicsApplication::SynchronizeDrawable(const Drawable& drawable) noexcept
-{
-    const auto size = drawable.Size;
-    if (Attached.IsValid())
-    {
-        if (AttachedSize.Width == size.Width && AttachedSize.Height == size.Height)
-        {
-            return {};
-        }
-        if (const auto retired = Session.Detach(Attached); !retired)
-        {
-            return retired;
-        }
-    }
-    Attached = renderer::SurfaceId{++Generation};
-    AttachedSize = size;
-    return Session.Attach(Attached, drawable.Surface, size);
-}
-
 Status GraphicsApplication::RetireDrawable() noexcept
 {
     CurrentDrawable.reset();
-    if (!Attached.IsValid())
-    {
-        return {};
-    }
-    if (const auto retired = Session.Detach(Attached); !retired)
-    {
-        return retired;
-    }
-    Attached = {};
-    AttachedSize = {};
-    return {};
+    return Surface.Retire();
 }
 
 Result<FrameResult> GraphicsApplication::Present(auto draw) noexcept
@@ -115,7 +88,7 @@ Result<FrameResult> GraphicsApplication::Present(auto draw) noexcept
     {
         return FrameResult::kSkipped;
     }
-    if (const auto ready = SynchronizeDrawable(*CurrentDrawable); !ready)
+    if (const auto ready = Surface.Sync(*CurrentDrawable, NativeGeneration); !ready)
     {
         FrameFailure = ready.error();
         return std::unexpected(*FrameFailure);
@@ -132,15 +105,22 @@ Result<FrameResult> GraphicsApplication::Present(auto draw) noexcept
             FrameFailure = error;
         }
     }
-    else if (*frame == FrameResult::kReattach)
+    else
     {
-        Attached = {};
+        Surface.OnFrame(*frame);
     }
     return frame;
 }
 
 Status GraphicsApplication::RunFrames(DesktopWindow& window, GameEntry& entry) noexcept
 {
+    input::InputSystem inputs;
+    const auto context = inputs.CreateContext({}, {});
+    if (!context)
+    {
+        return std::unexpected(context.error());
+    }
+
     using Clock = std::chrono::steady_clock;
     auto previous = Clock::now();
     for (;;)
@@ -157,6 +137,10 @@ Status GraphicsApplication::RunFrames(DesktopWindow& window, GameEntry& entry) n
         const auto size = (**drawable).Size;
         if (size.Width == 0 || size.Height == 0)
         {
+            if (const auto paused = Surface.Sync(**drawable, 1); !paused)
+            {
+                return paused;
+            }
             if (const auto waited = window.WaitForEvent(); !waited)
             {
                 return waited;
@@ -168,9 +152,7 @@ Status GraphicsApplication::RunFrames(DesktopWindow& window, GameEntry& entry) n
         const auto now = Clock::now();
         const auto elapsed = std::max(now - previous, Clock::duration{1});
         previous = now;
-        const auto running =
-            entry.AdvanceSimulation(std::chrono::duration<double>(elapsed).count(), window.KeyTransitions());
-        window.ClearKeyTransitions();
+        const auto running = entry.AdvanceInput(std::chrono::duration<double>(elapsed).count(), inputs, *context, {});
         if (!running)
         {
             return std::unexpected(running.error());
@@ -197,7 +179,11 @@ Status GraphicsApplication::Run(DesktopWindow& window, GameEntry& entry) noexcep
     const auto frames = opened ? RunFrames(window, entry) : opened;
     const auto retired = entry.FinishWorld();
     const auto closed = Close();
-    return frames ? (retired ? closed : retired) : frames;
+    if (!frames)
+    {
+        return frames;
+    }
+    return retired ? closed : retired;
 }
 
 Status RunGraphicsSession(renderer::RendererSession& session, DesktopWindow& window, GameEntry& entry,
@@ -234,13 +220,15 @@ Status RunGameGraphics(const engine::EngineHost& host, GraphicsApplicationPlatfo
     return borrow ? platform.Run(**borrow, entry, std::move(desc)) : Status{std::unexpected(borrow.error())};
 }
 
-Status RunGraphicsApplication(GraphicsApplicationPlatform& platform, GameEntry& entry) noexcept
+Status RunGraphicsApplication(GraphicsApplicationPlatform& platform, GameEntry& entry,
+                              std::span<const module::QueryModuleFn> platformQueries) noexcept
 {
-    const std::array<module::QueryModuleFn, 3> queries{
+    std::vector<module::QueryModuleFn> queries{
         renderer::QueryRendererModule,
         input::QueryInputModule,
         QueryApplicationModule,
     };
+    queries.insert(queries.end(), platformQueries.begin(), platformQueries.end());
     const engine::HostStartupConfig config{
         .AdditionalResidentQueries = queries,
         .ResidentBindings = {},
@@ -251,7 +239,7 @@ Status RunGraphicsApplication(GraphicsApplicationPlatform& platform, GameEntry& 
     engine::EngineHost host;
     engine::HostOperationReport report;
     const auto started = host.Start(config, report);
-    const auto frames = started ? RunGameGraphics(host, platform, entry) : started;
+    const auto frames = started ? platform.RunFixture(host, entry) : started;
     const auto begun = host.BeginShutdown(report);
     const auto closed = host.TryFinishShutdown(report);
     if (!frames)

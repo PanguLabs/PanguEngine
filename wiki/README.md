@@ -57,6 +57,7 @@
 ## Runtime
 
 - [平台无关输入与动作映射](runtime/input.md) 记录模拟步借用、会话寿命、映射加载及部署校验。
+- [桌面窗口与宿主](runtime/window.md) 记录 Windows 窗口请求、输入路由、权限和恢复顺序。
 - [Runtime 功能目录](runtime/README.md)：flecs / The Forge 选型；具体集成实现尚未冻结。
 
 ## 架构决策记录（ADR）

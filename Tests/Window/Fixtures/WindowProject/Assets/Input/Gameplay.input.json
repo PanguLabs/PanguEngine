@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "block": false,
+  "bindings": [
+    {"action":"WindowGame.Move","type":"Axis2D","behavior":"State","device":"Gamepad","control":"Gamepad.LeftStick","consume":true,"deadZone":0.2},
+    {"action":"WindowGame.Fire","type":"Digital","behavior":"State","device":"Gamepad","control":"Gamepad.RightTrigger","consume":true,"convert":"AxisToDigital","press":0.6,"release":0.4}
+  ]
+}

@@ -78,6 +78,7 @@ target_sources(
         Private/CookFiles.cpp
         Private/InputCook.cpp
         Private/ProjectManifest.cpp
+        Private/WindowSettings.cpp
         Private/RenderAssetDeployment.cpp
         Private/RenderAssetPayload.cpp
         Private/SceneCook.cpp
@@ -107,6 +108,7 @@ target_compile_options(PanguSceneCookCore PRIVATE -fno-exceptions)
 target_link_libraries(PanguSceneCookCore PRIVATE ThirdParty::NlohmannJson)
 target_include_directories(PanguBuildTool PRIVATE "${sceneSource}/Public" "${sceneSource}/Private/Content")
 target_link_libraries(PanguBuildTool PRIVATE PanguSceneCookCore)
+target_include_directories(PanguBuildTool PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Source/Runtime/Window/Public")
 set(inputSource "${CMAKE_CURRENT_SOURCE_DIR}/../../Source/Runtime/Input")
 add_library(PanguInputCookCore STATIC
     "${inputSource}/Private/Content/MappingCodec.cpp"

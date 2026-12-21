@@ -6,6 +6,8 @@
 #include "PluginJson.h"
 #include "PluginManifest.h"
 #include "SceneContentIdentity.h"
+#include "WindowSettings.h"
+#include <WindowTypes.h>
 
 // toml++ 通过公开的聚合头提供解析接口，include-cleaner 无法识别该边界。
 #include <toml++/toml.h> // IWYU pragma: keep
@@ -69,6 +71,7 @@ struct ProjectManifest
     std::vector<SceneAssetEntry> SceneAssets;
     std::optional<std::string> SceneSchema;
     input::InputManifest Input;
+    window::Settings Window;
 };
 
 [[nodiscard]] std::unexpected<std::string> Failure(const fs::path& path, std::string_view reason)
@@ -677,6 +680,11 @@ template <typename Add>
         return Failure(path, parsed.error().description());
     }
     const auto& root = parsed.table();
+    auto window = ParseWindowSettings(root);
+    if (!window)
+    {
+        return Failure(path, window.error());
+    }
     const auto project = Field(&root, "project");
     auto name = Field(project.as_table(), "name").value<std::string>();
     if (!name || !IsSafeName(*name))
@@ -788,6 +796,7 @@ template <typename Add>
         .SceneAssets = std::move(sceneAssets),
         .SceneSchema = std::move(sceneSchema),
         .Input = *std::move(input),
+        .Window = *std::move(window),
     };
 }
 
@@ -988,6 +997,13 @@ void AppendSceneAssets(std::string& output, std::span<const SceneAssetEntry> ass
         {
             output += "null";
         }
+        output += R"(,"window":{"title":)";
+        AppendQuoted(output, project.Window.Title);
+        output += R"(,"width":)" + std::to_string(project.Window.Content.Width);
+        output += R"(,"height":)" + std::to_string(project.Window.Content.Height);
+        output += R"(,"mode":)";
+        AppendQuoted(output, project.Window.Display == window::Mode::kWindowed ? "Windowed" : "Borderless");
+        output += project.Window.Resizable ? R"(,"resizable":true})" : R"(,"resizable":false})";
         output += R"(,"plugins":{"game":)";
         AppendRequests(output, project.GamePlugins);
         output += R"(,"editor":)";

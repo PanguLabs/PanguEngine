@@ -17,49 +17,8 @@
 #include <cstdlib>
 #include <span>
 
-#ifdef _WIN32
-#include <windows.h> // IWYU pragma: keep
-
-#include <errhandlingapi.h>
-#include <filesystem>
-#include <handleapi.h>
-#include <minwindef.h>
-#include <print>
-#include <processthreadsapi.h>
-#include <string>
-#include <tlhelp32.h>
-#include <winerror.h>
-#endif
-
 namespace
 {
-bool ReportLoadedImages()
-{
-#ifdef _WIN32
-    auto* const images = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, GetCurrentProcessId());
-    if (images == INVALID_HANDLE_VALUE)
-    {
-        return false;
-    }
-    MODULEENTRY32W entry{};
-    entry.dwSize = sizeof(entry);
-    const bool first = Module32FirstW(images, &entry) != FALSE;
-    bool available = first;
-    while (available)
-    {
-        const auto name = std::filesystem::path(entry.szModule).u8string();
-        std::println("loaded {}", std::string(name.begin(), name.end()));
-        available = Module32NextW(images, &entry) != FALSE;
-    }
-    const bool complete = first && GetLastError() == ERROR_NO_MORE_FILES;
-    CloseHandle(images);
-    return complete;
-#else
-    // Unix 验收脚本从系统加载器收集模块路径。
-    return true;
-#endif
-}
-
 bool Run(pg::engine::EngineHost const& host)
 {
     using namespace pg::input;
@@ -100,13 +59,9 @@ bool Run(pg::engine::EngineHost const& host)
         return false;
     }
     const auto modules = host.InspectModules();
-    if (!modules || !std::ranges::any_of(
-                        *modules, [](const auto& m)
-                        { return m.Descriptor.Id == kInputModuleId && m.State == pg::module::ModuleState::kActive; }))
-    {
-        return false;
-    }
-    return ReportLoadedImages();
+    return modules && std::ranges::any_of(
+                          *modules, [](const auto& m)
+                          { return m.Descriptor.Id == kInputModuleId && m.State == pg::module::ModuleState::kActive; });
 }
 } // namespace
 
