@@ -518,6 +518,84 @@ TEST_F(Editing, UndoLeavesAllDocumentsUntouchedWhenAReopenedVersionDiffers)
     EXPECT_TRUE(Workspace().IsDirty(kEngineAsset));
 }
 
+TEST_F(Editing, RedoRestoresAnUndoneTransactionUntilANewEdit)
+{
+    const EditTransaction first{
+        .Document = kEngineAsset,
+        .Operations = {{.Document = kEngineAsset, .Change = SetField{.Key = ColorAtSource(), .Value = kTargetValue}}},
+    };
+    const EditTransaction next{
+        .Document = kSceneAsset,
+        .Operations = {{.Document = kSceneAsset, .Change = RestoreInheritance{Color(kLeft, kNested)}}},
+    };
+    ASSERT_TRUE(Workspace().Apply(first));
+    ASSERT_TRUE(Workspace().Undo());
+    EXPECT_FALSE(Workspace().IsDirty(kEngineAsset));
+    ASSERT_TRUE(Workspace().CanRedo());
+    ASSERT_TRUE(Workspace().Redo());
+    EXPECT_FALSE(Workspace().CanRedo());
+    EXPECT_TRUE(Workspace().IsDirty(kEngineAsset));
+    EXPECT_EQ(ColorAt(Workspace().Preview(kEngineAsset), ColorAtSource()), std::get<std::string>(kTargetValue.Data));
+    ASSERT_TRUE(Workspace().Save(kEngineAsset));
+    EXPECT_FALSE(Workspace().IsDirty(kEngineAsset));
+    ASSERT_TRUE(Workspace().Undo());
+    EXPECT_TRUE(Workspace().IsDirty(kEngineAsset));
+    ASSERT_TRUE(Workspace().Redo());
+    EXPECT_FALSE(Workspace().IsDirty(kEngineAsset));
+    ASSERT_TRUE(Workspace().Undo());
+    ASSERT_TRUE(Workspace().Apply(next));
+    EXPECT_FALSE(Workspace().CanRedo());
+    EXPECT_FALSE(Workspace().Redo());
+    EXPECT_TRUE(Workspace().IsDirty(kEngineAsset));
+    EXPECT_TRUE(Workspace().IsDirty(kSceneAsset));
+}
+
+TEST_F(Editing, RedoRejectsAReopenedVersionWithoutReplayingOtherDocuments)
+{
+    ASSERT_TRUE(Workspace().Apply({
+        .Document = kSceneAsset,
+        .Operations =
+            {
+                {.Document = kEngineAsset, .Change = SetField{ColorAtSource(), kTargetValue}},
+                {.Document = kSceneAsset, .Change = RestoreInheritance{Color(kLeft, kNested)}},
+            },
+    }));
+    const auto editedScene = Workspace().Read(kSceneAsset);
+    ASSERT_TRUE(editedScene);
+    ASSERT_TRUE(Workspace().Undo());
+    ASSERT_TRUE(Workspace().Close(kSceneAsset));
+    ASSERT_NO_FATAL_FAILURE(Write(kRootPath, *editedScene));
+    ASSERT_TRUE(Workspace().Open(kSceneAsset, kRootPath));
+    const auto replay = Workspace().Redo();
+    ASSERT_FALSE(replay);
+    EXPECT_EQ(replay.error().Reason, EditErrorReason::kVersionChanged);
+    EXPECT_TRUE(Workspace().CanRedo());
+    EXPECT_EQ(Workspace().Read(kSceneAsset), editedScene);
+    EXPECT_FALSE(Workspace().IsDirty(kEngineAsset));
+}
+
+TEST_F(Editing, ReplaysSeveralTransactionsInOrder)
+{
+    ASSERT_TRUE(
+        Workspace().Apply({.Document = kEngineAsset,
+                           .Operations = {{.Document = kEngineAsset,
+                                           .Change = SetField{.Key = ColorAtSource(), .Value = kTargetValue}}}}));
+    ASSERT_TRUE(Workspace().Apply(
+        {.Document = kSceneAsset,
+         .Operations = {{.Document = kSceneAsset, .Change = RestoreInheritance{Color(kLeft, kNested)}}}}));
+    ASSERT_TRUE(Workspace().Undo());
+    ASSERT_TRUE(Workspace().Undo());
+    EXPECT_FALSE(Workspace().CanUndo());
+    EXPECT_FALSE(Workspace().IsDirty(kSceneAsset));
+    EXPECT_FALSE(Workspace().IsDirty(kEngineAsset));
+    ASSERT_TRUE(Workspace().Redo());
+    EXPECT_TRUE(Workspace().IsDirty(kEngineAsset));
+    EXPECT_FALSE(Workspace().IsDirty(kSceneAsset));
+    ASSERT_TRUE(Workspace().Redo());
+    EXPECT_TRUE(Workspace().IsDirty(kSceneAsset));
+    EXPECT_FALSE(Workspace().CanRedo());
+}
+
 TEST_F(Editing, SaveFailurePreservesPreviousFileAndMemory)
 {
     const auto saved = Workspace().Read(kEngineAsset);

@@ -82,7 +82,7 @@ template <typename Buffer>
 {
     std::wstring result;
     std::wstring preedit;
-    std::vector<BYTE> attributes;
+    std::vector<std::uint8_t> attributes;
     CompositionUpdate update;
     if ((flags & GCS_RESULTSTR) != 0)
     {
@@ -227,7 +227,8 @@ Status ApplyComposition(const CompositionUpdate& update, const window::Metrics& 
         state.Attributes.assign(update.Attributes->begin(), update.Attributes->end());
     }
     // IMM32 的目标段按 UTF-16 单元标注，保留插入点所在端的选择方向。
-    const auto target = [](BYTE value) { return value == ATTR_TARGET_CONVERTED || value == ATTR_TARGET_NOTCONVERTED; };
+    const auto target = [](std::uint8_t value)
+    { return value == ATTR_TARGET_CONVERTED || value == ATTR_TARGET_NOTCONVERTED; };
     const auto first = std::ranges::find_if(state.Attributes, target);
     const auto last = std::find_if_not(first, state.Attributes.end(), target);
     auto anchorIndex = state.Cursor;

@@ -6,6 +6,8 @@ Windows 场景取色与[窗口专项](../Window/README.md)串行执行。两者�
 
 `Renderer.ScenePresentation` 按当前链接模式构建并部署 `Projects/OriginGame`。Modular 启动包内的 `PanguGame`，Monolithic 启动 `OriginGame`。同一包依次验证默认入口和五个显式场景。Win32 从所属进程的窗口采集客户区像素，Wayland 从嵌套 Sway 中按进程和当前焦点定位窗口后采集合成输出。两次运行 `--scene retained-scene`，通过工作目录中的 `reverse-order` 标记以相反顺序创建前后两个 World 实例，分别验证独占区、重叠区、UV 色块和背景。观察器检查错画和空场景，并拒绝真实采自第二个受控窗口的相同颜色与该窗口退休后的无图结果。
 
+Wayland 三角形用例读取渲染器的交换链日志。初始窗口和调整尺寸各建链一次。只有后端因 `VK_SUBOPTIMAL_KHR` 请求重挂时，观察器才接受紧接着的一次同尺寸重建。常驻场景的主动 Reopen 需保持原窗口、恢复相同的三项网格登记并通过相机切换像素检查。编辑器连续重建与验证层跟踪见 [Wayland Vulkan 恢复专项](../SceneGraph/README.md#wayland-vulkan-设备与表面恢复)。
+
 夹具调整尺寸时复测画面以及几何登记次数，显式重开后验证每项登记只恢复一次，再复测原始和平移视图。观察器移动同一前景实例并更换材质，在原相机和平移相机下检查前景、重叠与静止后景。再删除前景，在两个相机位置核对原覆盖区的背景或后景。后续画面还覆盖直接光栅小三角形、64 三角分派块末尾之外的遮挡、独立场景、旧三角形与矩阵索引网格绘制。每个进程至少发出 120 次呈现请求并正常关闭。
 
 观察器在初始场景和窗口中采样。场景、绘制数据版本、相机、背景或尺寸在收集期间变化时，Renderer 丢弃该批次的预热和样本。预热 16 帧后，Renderer 通过 Forge 的图形队列时间戳读取 60 个有效样本并记录均值，并检查每帧的可见性起止点位于整帧时间戳内。`visibility_ms` 从可见性清理和过滤前到深度转换结束，包含分箱和光栅化。`frame_ms` 从交换链图像转为绘制目标之前到转回 Present 状态之后，包含清理、着色及帧内绘制相关的所有图形队列命令和屏障。计时查询的重置和解析、加载器传输队列、图形队列上的取图等待以及 Present 在区间之外。日志同时保留尺寸、单采样设置、适配器、驱动与频率。
@@ -49,6 +51,8 @@ macOS 的 `macos-tests` 注册 `Renderer.RetainedSceneLink`，它构建独立图
 
 ## Linux Wayland 桌面验收
 
+下列嵌套 Sway 取色用例属于自动化回归。真机最终验收时，直接在 GNOME 登录桌面启动部署包，核对实际显示器上的画面、调整尺寸后的新帧和正常退出。见 [Ubuntu Wayland 验收方法](../README.md#ubuntu-wayland-验收方法)。
+
 Linux 首帧使用原生 Wayland 桌面。Ubuntu 构建依赖包括 `libwayland-dev`、`libdecor-0-dev`（0.2.2+）及 Forge 头所需的 `libx11-dev`。GNOME 上使用 `libdecor-0-plugin-1-gtk` 提供标题栏、拖动边框和窗口按钮。GPU 必须能够向目标窗口呈现。选卡时查询实际 Vulkan Surface 的队列族支持，再按 Forge 规则排序。在支持 xdg-shell v6 的 libdecor 和合成器上，收到 `suspended` 后暂停提交，恢复时采用最近协商的内容尺寸。
 
 在 `moozen-ubuntu` 的共享源码根运行以下命令。桌面验收使用 Python 3、Sway（含 `swaymsg`）和 `grim`。通过 SSH 执行时，使用桌面会话所属用户的 `XDG_RUNTIME_DIR` 和 `WAYLAND_DISPLAY`（本机桌面为 `wayland-0`）。
@@ -84,3 +88,9 @@ XDG_RUNTIME_DIR="$runtime" XDG_CONFIG_HOME="$runtime/config" XDG_CACHE_HOME="$ru
 ```
 
 在第二个终端将 `WAYLAND_DISPLAY` 设为上述路径，保留该终端原有的 `XDG_RUNTIME_DIR`，从共享源码目录运行 `WLR_RENDERER=vulkan ctest --preset linux -R '^Renderer[.]ProjectShaders$' --no-tests=error --output-on-failure`。测试结束后在第一个终端以 Ctrl+C 关闭独立桌面。该流程使用真实 Vulkan 设备和原生 Wayland 窗口，画面证据取自合成器的虚拟输出。[网格变换实施与验收](../../docs/superpowers/plans/2026-11-26-renderer-mesh-transform.md)
+
+## Ubuntu Wayland 第三阶段复验
+
+在 Ubuntu 真机的 Editor Modular 测试图运行 `cmake --workflow --preset linux-full`。再串行将同一图配置为 Game Modular 和 Game Monolithic，保持 `PANGU_BUILD_TRIANGLE_SHADER_CHECK=ON`，每次重新构建并以 `-R '^Renderer[.](DesktopFrame|DesktopTriangle|ProjectShaders|ScenePresentation)$'` 筛选。最后恢复原测试图缓存。[第三阶段验收命令与逐轮结果](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#第三阶段验收结果)
+
+Vulkan 结果需区分交换链像素、注入和验证层。`VulkanOverlayPresent` 相关定向用例检查图集上传和发布时序，以及呈现结果、退役和设备丢失的处理。`Renderer.DesktopFrame` 等实窗用例要求 Pangu 产品实际呈现。早先的 Mutter 虚拟输出轮次记录了 NVIDIA 队列不支持该 Wayland 表面、Intel DRM 渲染节点拒绝访问及 llvmpipe 上的 SDK 样例呈现。2026-12-22 在接有显示器的 GNOME Wayland 会话中检测到 Intel HD 630 与 GTX 1050 Ti 支持呈现。基于该会话的私有 Sway 中，`c0b8e39` 的 Editor Modular、Game Modular、Game Monolithic 测试图分别通过四项 Renderer 实窗检查。启用 Khronos Validation 的 GTX 1050 Ti 空场景 Overlay 通过可见画面、resize 与正常退出检查，日志零 `Validation Error`。[第三阶段定向补验](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#真机定向补验)

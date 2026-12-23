@@ -91,9 +91,10 @@ function(pangu_export_engine_targets)
         list(APPEND baseTargets PanguGameHostSupport)
         set_property(TARGET PanguGameHostSupport APPEND PROPERTY EXPORT_PROPERTIES
             PANGU_GRAPHICS_RUNTIME_FILES PANGU_AGILITY_RUNTIME_FILES)
-        if(TARGET PanguWaylandWindow)
-            list(APPEND baseTargets PanguWaylandWindow)
-        endif()
+    endif()
+    # 共享 Window 已在生产图解析其私有库。只有静态 Window 的消费者需要这些链接目标。
+    if(PANGU_LINK_MODE STREQUAL "Monolithic" AND TARGET PanguWaylandWindow)
+        list(APPEND baseTargets PanguWaylandWindow)
     endif()
     if(TARGET PanguProjectHost AND PANGU_LINK_MODE STREQUAL "Modular")
         list(APPEND artifacts PanguProjectHost)

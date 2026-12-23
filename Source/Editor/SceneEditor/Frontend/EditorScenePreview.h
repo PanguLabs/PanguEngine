@@ -18,11 +18,6 @@ namespace pg::engine
 class EngineHost;
 }
 
-namespace pg::renderer
-{
-struct RendererOpenDesc;
-}
-
 namespace pg::editor
 {
 struct SceneViewport
@@ -44,9 +39,6 @@ public:
     // Close 退休 GPU 场景后，归还仍绑定到该代次的 World。
     [[nodiscard]] static pg::Status CloseRenderer(renderer::RendererSession& renderer, EditorScenePreview& preview,
                                                   EditorScenePreview& game);
-    [[nodiscard]] static pg::Status RestartRenderer(renderer::RendererSession& renderer,
-                                                    const renderer::RendererOpenDesc& desc, EditorScenePreview& preview,
-                                                    EditorScenePreview& game);
     [[nodiscard]] std::optional<renderer::SceneId> Drawable() const noexcept { return Ready ? Scene : std::nullopt; }
     [[nodiscard]] std::string Diagnostic() const;
 
@@ -60,5 +52,18 @@ private:
     std::optional<Error> Failure;
     bool Bound{};
     bool Ready{};
+};
+
+// 初次打开和恢复复用同一描述，宿主在两者期间都保活原生表面。
+class EditorRenderDevice final
+{
+public:
+    explicit EditorRenderDevice(renderer::RendererOpenDesc desc);
+    [[nodiscard]] pg::Status Open(renderer::RendererSession& renderer) const;
+    [[nodiscard]] pg::Status Restart(renderer::RendererSession& renderer, EditorScenePreview& preview,
+                                     EditorScenePreview& game) const;
+
+private:
+    renderer::RendererOpenDesc Desc;
 };
 } // namespace pg::editor

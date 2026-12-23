@@ -40,13 +40,16 @@ target_link_libraries(
         ThirdParty::TheForge
 )
 if(WIN32)
-    target_sources(PanguRenderer PRIVATE Private/Backends/ForgeOverlay.cpp)
+    target_sources(PanguRenderer PRIVATE Private/Backends/ForgeOverlay.cpp Private/Backends/ForgeOverlayD3D12.cpp)
     target_compile_definitions(
         PanguRenderer
         PRIVATE
             NOMINMAX
             WIN32_LEAN_AND_MEAN
     )
+elseif(LINUX)
+    target_link_libraries(PanguRenderer PRIVATE ${CMAKE_DL_LIBS})
+    target_sources(PanguRenderer PRIVATE Private/Backends/ForgeOverlay.cpp Private/Backends/ForgeOverlayVulkan.cpp)
 elseif(APPLE)
     set_source_files_properties(
         Private/Backends/ForgeBackend.cpp

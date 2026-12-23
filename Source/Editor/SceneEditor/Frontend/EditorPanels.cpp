@@ -12,11 +12,13 @@
 #include <charconv>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <expected>
 #include <format>
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <optional>
+#include <print>
 #include <set>
 #include <string>
 #include <string_view>
@@ -369,7 +371,7 @@ void EditorPanels::DrawToolbar(SceneDocumentSession* documents, EditorPlay::Stat
     auto* workspace = documents != nullptr ? documents->Workspace() : nullptr;
     const bool dirty = workspace != nullptr && workspace->IsDirty(documents->Root());
     const bool editing = play == EditorPlay::State::kEditing;
-    ImGui::BeginDisabled(!dirty || !editing || confirmClose);
+    ImGui::BeginDisabled(!dirty || !editing || confirmClose || EditorPlatform::HasPreedit());
     if (ImGui::Button("Save") && documents != nullptr)
     {
         ShowSaveResult(documents->Key(), documents->Save());
@@ -383,6 +385,17 @@ void EditorPanels::DrawToolbar(SceneDocumentSession* documents, EditorPlay::Stat
         if (const auto undone = workspace->Undo(); !undone)
         {
             EditDiagnostic = DescribeEditFailure(undone.error(), documents->Key());
+        }
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(workspace == nullptr || !workspace->CanRedo() || !editing || confirmClose);
+    if (ImGui::Button("Redo") && workspace != nullptr && documents != nullptr)
+    {
+        EditDiagnostic.clear();
+        if (const auto redone = workspace->Redo(); !redone)
+        {
+            EditDiagnostic = DescribeEditFailure(redone.error(), documents->Key());
         }
     }
     ImGui::EndDisabled();
@@ -607,7 +620,7 @@ void EditorPanels::DrawPosition(SceneDocumentSession& documents, const scene::Re
         // NOLINTNEXTLINE(bugprone-signed-bitwise)
         constexpr auto kEditFlags = ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll;
         const auto flags = readOnly ? ImGuiInputTextFlags_ReadOnly : kEditFlags;
-        if (ImGui::InputText(kLabels.at(axis), buffer.data(), buffer.size(), flags) && !readOnly)
+        if (EditorPlatform::InputText(kLabels.at(axis), nullptr, buffer, flags) && !readOnly)
         {
             EditDiagnostic.clear();
             if (const auto value = ParsePosition(buffer.data()))
@@ -637,7 +650,7 @@ void EditorPanels::DrawAssets(const EditorAssetIndex& assets, SceneDocumentSessi
     constexpr const char* kSearch = "##AssetSearch";
     // 预编辑不写入查询缓冲，ImGui 仍会把空字段的提示画在组合串下方。
     const bool composing = ImGui::GetActiveID() == ImGui::GetID(kSearch) && EditorPlatform::HasPreedit();
-    ImGui::InputTextWithHint(kSearch, composing ? nullptr : "Search assets", Query.data(), Query.size());
+    EditorPlatform::InputText(kSearch, composing ? nullptr : "Search assets", Query);
     ImGui::SameLine();
     RefreshRequested |= ImGui::Button("Refresh");
     if (const auto* selected = assets.FindEntry(SelectedAsset);
@@ -874,6 +887,7 @@ void EditorPanels::ShowSaveResult(std::string_view key, const std::expected<void
         const auto* issue = std::get_if<AssetIssue>(&result.error());
         EditDiagnostic = issue != nullptr ? DescribeAssetIssue(*issue)
                                           : DescribeEditFailure(std::get<EditError>(result.error()), key);
+        std::println(stderr, "Scene save failed [{}]: {}", key, EditDiagnostic);
     }
 }
 

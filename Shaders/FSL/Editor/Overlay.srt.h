@@ -2,7 +2,7 @@
 
 BEGIN_SRT_NO_AB(EditorOverlaySrt)
     BEGIN_SRT_SET(PerDraw)
-        // Forge 以相同名称生成 HLSL 资源和 C++ 描述符。
+        // 图集使用 PerDraw 的首个纹理槽，采样器沿用 Persistent 静态采样器。
         // NOLINTNEXTLINE(readability-identifier-naming,cppcoreguidelines-avoid-const-or-ref-data-members)
         DECL_TEXTURE(PerDraw, Tex2D(float4), gOverlayAtlas)
     END_SRT_SET(PerDraw)

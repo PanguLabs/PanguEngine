@@ -8,16 +8,14 @@
 #include <span>
 #ifdef PG_PROJECT_DESKTOP_EDITOR
 #include "ProjectArguments.h"
-#include <string_view>
 #include <utility>
 #include <vector>
 #elif defined(PG_PROJECT_DESKTOP_SETTINGS) && defined(PG_PROJECT_GRAPHICS_HOST)
 #include "DesktopLaunch.h"
 #include <print>
 #include <string>
-#include <string_view>
 #include <vector>
-#elifndef PG_PROJECT_EDITOR_SCENE
+#elif !defined(PG_PROJECT_EDITOR_SCENE)
 #include <string_view>
 #endif
 
@@ -31,7 +29,7 @@ int main(int argc, char** argv)
 {
 #ifdef PG_PROJECT_DESKTOP_EDITOR
     const auto args = std::span{argv, static_cast<std::size_t>(argc)}.subspan(1);
-    const std::vector<std::wstring_view> arguments(args.begin(), args.end());
+    const std::vector<pg::project::DesktopEditorArgument> arguments(args.begin(), args.end());
     auto parsed = pg::project::ParseDesktopEditorArguments(arguments);
     if (!parsed)
     {
@@ -46,7 +44,7 @@ int main(int argc, char** argv)
     return pg::project::Launch(parsed->Manifest, parsed->Scene.value_or(std::filesystem::path{}));
 #elif defined(PG_PROJECT_DESKTOP_SETTINGS) && defined(PG_PROJECT_GRAPHICS_HOST)
     const auto args = std::span{argv, static_cast<std::size_t>(argc)}.subspan(1);
-    const std::vector<std::wstring_view> arguments(args.begin(), args.end());
+    const std::vector<pg::project::GameArgument> arguments(args.begin(), args.end());
     std::string error;
     const auto parsed = pg::project::ParseGameArguments(arguments, error);
     if (!parsed)

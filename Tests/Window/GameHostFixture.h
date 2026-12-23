@@ -151,11 +151,19 @@ struct Game
         {
             return std::unexpected(module::MakeModuleError(module::ModuleError::kInvalidState));
         }
-        if (const auto frame = Draw(graphics); !frame)
+        const auto frame = Draw(graphics);
+        if (!frame)
         {
+            if (Mode == "retirement-handled" && renderer::IsSurfaceRetirementPending(frame.error()))
+            {
+                EXPECT_EQ(Draw(graphics), frame);
+                return LoopControl::kContinue;
+            }
             return std::unexpected(frame.error());
         }
-        return Mode == "scene" ? LoopControl::kContinue : LoopControl::kStop;
+        const bool retrying = Mode == "retirement" || Mode == "retirement-handled";
+        return Mode == "scene" || (retrying && *frame != FrameResult::kPresentRequested) ? LoopControl::kContinue
+                                                                                         : LoopControl::kStop;
     }
     static void Stop() noexcept { ++Observed().Stops; }
 };

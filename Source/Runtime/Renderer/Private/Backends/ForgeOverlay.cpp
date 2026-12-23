@@ -1,4 +1,5 @@
 #include "ForgeOverlay.h"
+#include "ForgeOverlayUpload.h"
 
 #include <Error.h>
 #include <OverlayDraw.h>
@@ -6,21 +7,23 @@
 #include <Result.h>
 
 #include <Common_3/Graphics/Interfaces/IGraphics.h>
-#include <Common_3/Graphics/ThirdParty/OpenSource/Direct3d12Agility/include/d3d12.h>
 #include <Common_3/Resources/ResourceLoader/Interfaces/IResourceLoader.h>
 #include <Common_3/Resources/ResourceLoader/ThirdParty/OpenSource/tinyimageformat/tinyimageformat_base.h>
-#include <dxgiformat.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <expected>
-#include <limits>
 #include <span>
 #include <utility>
 #include <vector>
 
+#ifdef VULKAN
+#include <Common_3/Graphics/FSL/vulkan_srt.h>
+#else
 #include <Common_3/Graphics/FSL/d3d12_srt.h>
+#endif
 #include <Common_3/Graphics/FSL/defaults.h>
 #include <Editor/Overlay.srt.h>
 
@@ -28,14 +31,29 @@
 #undef Status
 #endif
 
+// 与当前 Forge ResourceLoader 的私有拷贝入口保持相同布局。
+// NOLINTBEGIN(readability-identifier-naming)
+// NOLINTNEXTLINE(misc-use-internal-linkage)
+struct SubresourceDataDesc
+{
+    std::uint64_t mSrcOffset;
+    std::uint32_t mMipLevel;
+    std::uint32_t mArrayLayer;
+#ifdef VULKAN
+    std::uint32_t mRowPitch;
+    std::uint32_t mSlicePitch;
+#endif
+};
+
+extern "C" void cmdUpdateSubresource(Cmd* command, Texture* image, Buffer* upload, const SubresourceDataDesc* desc);
+// NOLINTEND(readability-identifier-naming)
+
 namespace pg::renderer::detail
 {
 namespace
 {
 constexpr std::uint32_t kVertexStride = sizeof(OverlayVertex);
-constexpr std::uint32_t kPixelBytes = 4;
 constexpr auto kAtlasFormat = TinyImageFormat_R8G8B8A8_UNORM;
-constexpr auto kMaxBufferBytes = std::numeric_limits<std::uint32_t>::max();
 
 [[nodiscard]] std::unexpected<Error> Failure(RendererError cause = RendererError::kNativeFailure) noexcept
 {
@@ -44,11 +62,11 @@ constexpr auto kMaxBufferBytes = std::numeric_limits<std::uint32_t>::max();
 
 [[nodiscard]] bool EnsureBuffer(Buffer*& buffer, std::uint64_t size, DescriptorType descriptors) noexcept
 {
-    if (size == 0 || (buffer != nullptr && buffer->mSize >= size))
+    if (size == 0 || (buffer != nullptr && buffer->mSize >= size && buffer->pCpuMappedAddress != nullptr))
     {
         return true;
     }
-    if (size > kMaxBufferBytes)
+    if (size > kMaxOverlayBufferBytes)
     {
         return false;
     }
@@ -68,19 +86,27 @@ constexpr auto kMaxBufferBytes = std::numeric_limits<std::uint32_t>::max();
     return buffer != nullptr && buffer->pCpuMappedAddress != nullptr;
 }
 
-[[nodiscard]] constexpr std::uint64_t AlignUp(std::uint64_t value, std::uint32_t alignment) noexcept
+void TransitionAtlas(Cmd& command, Texture& image, ResourceState from, ResourceState to) noexcept
 {
-    return (value + alignment - 1) / alignment * alignment;
+    TextureBarrier barrier{};
+    barrier.pTexture = &image;
+    barrier.mCurrentState = from;
+    barrier.mNewState = to;
+    cmdResourceBarrier(&command, 0, nullptr, 1, &barrier, 0, nullptr);
 }
 
-[[nodiscard]] D3D12_TEXTURE_COPY_LOCATION Subresource(const Texture& image) noexcept
+void CopyFullAtlas(Cmd& command, Texture& image, Buffer& upload, const CopyRect& copy) noexcept
 {
-    // Forge 的 Windows 纹理原生资源位于 mDx。
-    return {
-        .pResource = image.mDx.pResource, // NOLINT(cppcoreguidelines-pro-type-union-access)
-        .Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-        .SubresourceIndex = 0,
+    const SubresourceDataDesc desc{
+        .mSrcOffset = copy.Offset,
+        .mMipLevel = 0,
+        .mArrayLayer = 0,
+#ifdef VULKAN
+        .mRowPitch = copy.RowPitch,
+        .mSlicePitch = copy.End - copy.Offset,
+#endif
     };
+    cmdUpdateSubresource(&command, &image, &upload, &desc);
 }
 } // namespace
 
@@ -144,23 +170,26 @@ Status ForgeOverlay::OpenPipeline(Renderer& device, const RenderTarget& target) 
     graphics.mSampleQuality = target.mSampleQuality;
     graphics.mDepthStencilFormat = TinyImageFormat_UNDEFINED;
     graphics.mPrimitiveTopo = PRIMITIVE_TOPO_TRI_LIST;
-    const PipelineDesc pipeline{
-        .mGraphicsDesc = graphics,
-        .pCache = nullptr,
-        .pPipelineExtensions = nullptr,
-        .pName = "Editor overlay",
-        .mType = PIPELINE_TYPE_GRAPHICS,
-        .mExtensionCount = 0,
-    };
+
+    PipelineDesc pipeline{};
+    // Forge 的图形描述符位于 union，mType 必须与选中的成员一致。
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-union-access)
+    pipeline.mGraphicsDesc = graphics;
+    pipeline.pName = "Editor overlay";
+    pipeline.mType = PIPELINE_TYPE_GRAPHICS;
+#ifdef VULKAN
+    std::array<const DescriptorSetLayoutDesc*, SET_PerDraw + 1> layouts{};
+    layouts.at(SET_Persistent) = &gStaticSamplerLayout;
+    layouts.at(SET_PerDraw) = SRT_LAYOUT_DESC(EditorOverlaySrt, PerDraw); // NOLINT(misc-include-cleaner)
+    pipeline.pLayouts = layouts.data();
+    pipeline.mLayoutCount = static_cast<std::uint32_t>(layouts.size());
+#endif
     addPipeline(&device, &pipeline, &ProgramPipeline);
     // Forge 在原生创建失败时可能仍返回包装对象。
-    return ProgramPipeline != nullptr &&
-                   ProgramPipeline->mDx.pPipelineState != nullptr // NOLINT(cppcoreguidelines-pro-type-union-access)
-               ? Status{}
-               : Failure();
+    return ProgramPipeline != nullptr && HasNativePipeline(*ProgramPipeline) ? Status{} : Failure();
 }
 
-Status ForgeOverlay::PrepareGeometry(const RenderTarget& target, const OverlayDraw& draw) noexcept
+Status ForgeOverlay::PrepareGeometry(Renderer& device, const RenderTarget& target, const OverlayDraw& draw) noexcept
 {
     if (draw.Ranges.empty())
     {
@@ -185,7 +214,8 @@ Status ForgeOverlay::PrepareGeometry(const RenderTarget& target, const OverlayDr
         offset += sizeof(vertex);
     }
     std::memcpy(Indices->pCpuMappedAddress, draw.Indices.data(), draw.Indices.size_bytes());
-    return {};
+    const auto flushed = FlushBuffer(device, *Vertices, draw.Vertices.size_bytes());
+    return flushed ? FlushBuffer(device, *Indices, draw.Indices.size_bytes()) : flushed;
 }
 
 Status ForgeOverlay::PrepareAtlas(Renderer& device, const OverlayDraw& draw) noexcept
@@ -198,7 +228,8 @@ Status ForgeOverlay::PrepareAtlas(Renderer& device, const OverlayDraw& draw) noe
     };
     std::vector<AtlasUpload> uploads;
     uploads.reserve(draw.AtlasUpdates.size());
-    std::uint64_t totalBytes{};
+    std::uint32_t totalBytes{};
+    const auto alignment = UploadAlignment();
     for (const auto& request : draw.AtlasUpdates)
     {
         auto& change = Pending[request.Texture];
@@ -219,17 +250,14 @@ Status ForgeOverlay::PrepareAtlas(Renderer& device, const OverlayDraw& draw) noe
             change = {};
             continue;
         }
-        const auto rowBytes = static_cast<std::uint64_t>(region.Width) * kPixelBytes;
-        const auto pitch = static_cast<std::uint32_t>(AlignUp(rowBytes, D3D12_TEXTURE_DATA_PITCH_ALIGNMENT));
-        const auto offset = AlignUp(totalBytes, D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT);
-        totalBytes = offset + (static_cast<std::uint64_t>(pitch) * region.Height);
-        if (totalBytes > kMaxBufferBytes)
+        const auto destination = PlanOverlayCopy(change.Size, region, totalBytes, alignment);
+        if (!destination)
         {
             return Failure(RendererError::kTextureExtentUnsupported);
         }
-        const CopyRect destination{.Region = region, .RowPitch = pitch, .Offset = offset};
-        change.Copies.push_back(destination);
-        uploads.push_back({.Destination = destination, .SourcePitch = request.RowPitch, .Pixels = request.Pixels});
+        totalBytes = destination->End;
+        change.Copies.push_back(*destination);
+        uploads.push_back({.Destination = *destination, .SourcePitch = request.RowPitch, .Pixels = request.Pixels});
     }
     if (!EnsureBuffer(Upload, totalBytes, DESCRIPTOR_TYPE_UNDEFINED))
     {
@@ -238,18 +266,17 @@ Status ForgeOverlay::PrepareAtlas(Renderer& device, const OverlayDraw& draw) noe
 
     if (!uploads.empty())
     {
-        const std::span upload{static_cast<std::byte*>(Upload->pCpuMappedAddress),
-                               static_cast<std::size_t>(totalBytes)};
-        // 源像素可按整张图集的步长排列。GPU 拷贝使用对齐后的步长。
+        const std::span upload{static_cast<std::byte*>(Upload->pCpuMappedAddress), totalBytes};
         for (const auto& [copy, sourcePitch, pixels] : uploads)
         {
-            const auto rowBytes = copy.Region.Width * kPixelBytes;
-            for (std::size_t row = 0; row < copy.Region.Height; ++row)
+            if (!WriteOverlayCopy(upload, copy, sourcePitch, pixels))
             {
-                const auto source = pixels.subspan(row * sourcePitch, rowBytes);
-                const auto destination = upload.subspan(copy.Offset + (row * copy.RowPitch), rowBytes);
-                std::memcpy(destination.data(), source.data(), rowBytes);
+                return Failure(RendererError::kInvalidAsset);
             }
+        }
+        if (const auto flushed = FlushBuffer(device, *Upload, totalBytes); !flushed)
+        {
+            return flushed;
         }
     }
     for (auto& entry : Pending)
@@ -273,11 +300,7 @@ Status ForgeOverlay::PrepareAtlas(Renderer& device, const OverlayDraw& draw) noe
         desc.mStartState = RESOURCE_STATE_COPY_DEST;
         desc.mDescriptors = DESCRIPTOR_TYPE_TEXTURE;
         auto& [image, descriptors] = change.Replacement;
-        TextureLoadDesc load{};
-        load.ppTexture = &image;
-        load.pDesc = &desc; // NOLINT(cppcoreguidelines-pro-type-union-access)
-        addResource(&load, nullptr);
-        if (image == nullptr || image->mDx.pResource == nullptr) // NOLINT(cppcoreguidelines-pro-type-union-access)
+        if (!CreateAtlasImage(device, desc, image))
         {
             return Failure(RendererError::kAssetUploadFailed);
         }
@@ -298,8 +321,26 @@ Status ForgeOverlay::PrepareAtlas(Renderer& device, const OverlayDraw& draw) noe
 Status ForgeOverlay::Prepare(Renderer& device, const RenderTarget& target, const OverlayDraw& draw) noexcept
 {
     ClearTransient(device);
-    const auto geometry = PrepareGeometry(target, draw);
-    return geometry ? PrepareAtlas(device, draw) : geometry;
+    const auto geometry = PrepareGeometry(device, target, draw);
+    const auto prepared = geometry ? PrepareAtlas(device, draw) : geometry;
+    if (!prepared)
+    {
+        // 本次准备失败，暂存图集尚未交给 GPU，可以立即回收。
+        ClearTransient(device);
+    }
+    return prepared;
+}
+
+const ForgeOverlay::Atlas* ForgeOverlay::FindPublishedAtlas(OverlayTextureId id) const noexcept
+{
+    const auto entry = Textures.find(id);
+    return entry != Textures.end() ? &entry->second : nullptr;
+}
+
+const ForgeOverlay::Atlas& ForgeOverlay::AtlasForDraw(OverlayTextureId id) const noexcept
+{
+    const auto staged = Pending.find(id);
+    return staged != Pending.end() ? staged->second.Replacement : Textures.at(id);
 }
 
 void ForgeOverlay::RecordUploads(Cmd& command) const noexcept
@@ -311,40 +352,34 @@ void ForgeOverlay::RecordUploads(Cmd& command) const noexcept
         {
             continue;
         }
-        const auto dest = Subresource(*image);
-        // 在同一命令中保留旧图集的未修改像素。新版本只在呈现成功后发布。
-        const auto current = Textures.find(id);
-        if (current != Textures.end())
+        BeginAtlasUpload(command, *image);
+        // 局部更新先保留旧图集的像素，已发布图集在本次上传中保持可读。
+        const auto* current = FindPublishedAtlas(id);
+        bool copied = current != nullptr && !change.Copies.front().Covers(change.Size);
+        if (copied)
         {
-            auto* const previous = current->second.Image;
-            TextureBarrier copy{};
-            copy.pTexture = previous;
-            copy.mCurrentState = RESOURCE_STATE_SHADER_RESOURCE;
-            copy.mNewState = RESOURCE_STATE_COPY_SOURCE;
-            cmdResourceBarrier(&command, 0, nullptr, 1, &copy, 0, nullptr);
-            command.mDx.pCmdList->CopyResource(dest.pResource, Subresource(*previous).pResource);
-            std::swap(copy.mCurrentState, copy.mNewState);
-            cmdResourceBarrier(&command, 0, nullptr, 1, &copy, 0, nullptr);
+            auto* const previous = current->Image;
+            TransitionAtlas(command, *previous, RESOURCE_STATE_SHADER_RESOURCE, RESOURCE_STATE_COPY_SOURCE);
+            CopyAtlasImage(command, *image, *previous);
+            TransitionAtlas(command, *previous, RESOURCE_STATE_COPY_SOURCE, RESOURCE_STATE_SHADER_RESOURCE);
         }
-        for (const auto& [region, pitch, offset] : change.Copies)
+        for (const auto& copy : change.Copies)
         {
-            const D3D12_TEXTURE_COPY_LOCATION source{
-                .pResource = Upload->mDx.pResource,
-                .Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
-                .PlacedFootprint = {.Offset = offset,
-                                    .Footprint = {.Format = DXGI_FORMAT_R8G8B8A8_UNORM,
-                                                  .Width = region.Width,
-                                                  .Height = region.Height,
-                                                  .Depth = 1,
-                                                  .RowPitch = pitch}},
-            };
-            command.mDx.pCmdList->CopyTextureRegion(&dest, region.X, region.Y, 0, &source, nullptr);
+            if (copied)
+            {
+                OrderAtlasCopies(command, *image);
+            }
+            if (copy.Covers(change.Size))
+            {
+                CopyFullAtlas(command, *image, *Upload, copy);
+            }
+            else
+            {
+                CopyAtlasRect(command, *image, *Upload, copy);
+            }
+            copied = true;
         }
-        TextureBarrier sampled{};
-        sampled.pTexture = image;
-        sampled.mCurrentState = RESOURCE_STATE_COPY_DEST;
-        sampled.mNewState = RESOURCE_STATE_SHADER_RESOURCE;
-        cmdResourceBarrier(&command, 0, nullptr, 1, &sampled, 0, nullptr);
+        TransitionAtlas(command, *image, RESOURCE_STATE_COPY_DEST, RESOURCE_STATE_SHADER_RESOURCE);
     }
 }
 
@@ -368,9 +403,7 @@ void ForgeOverlay::RecordDraw(Cmd& command, RenderTarget& target, const OverlayD
     for (const auto& range : draw.Ranges)
     {
         const auto& [x, y, width, height] = range.Clip;
-        const auto staged = Pending.find(range.Texture);
-        const auto& atlas = staged != Pending.end() ? staged->second.Replacement : Textures.at(range.Texture);
-        cmdBindDescriptorSet(&command, 0, atlas.Descriptors);
+        cmdBindDescriptorSet(&command, 0, AtlasForDraw(range.Texture).Descriptors);
         cmdSetScissor(&command, x, y, width, height);
         cmdDrawIndexed(&command, range.IndexCount, range.FirstIndex, range.BaseVertex);
     }

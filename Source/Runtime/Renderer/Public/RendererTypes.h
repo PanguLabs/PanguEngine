@@ -129,6 +129,7 @@ enum class RendererError : std::uint8_t
     kTextureExtentUnsupported = 17,
     kSceneSyncIncomplete = 18,
     kDeviceLost = 19,
+    kSurfaceRetirementPending = 20,
 };
 
 inline constexpr ErrorDomainId kRendererErrorDomain = ErrorDomainId::Constant<0x70672e72656e64ULL>();
@@ -150,5 +151,11 @@ inline constexpr std::uint32_t kRendererErrorMask = (1U << kRendererStageShift) 
 [[nodiscard]] constexpr RendererError GetRendererCause(Error error) noexcept
 {
     return static_cast<RendererError>(error.Code() & kRendererErrorMask);
+}
+
+[[nodiscard]] constexpr bool IsSurfaceRetirementPending(Error error) noexcept
+{
+    return error.Domain() == kRendererErrorDomain &&
+           GetRendererCause(error) == RendererError::kSurfaceRetirementPending;
 }
 } // namespace pg::renderer

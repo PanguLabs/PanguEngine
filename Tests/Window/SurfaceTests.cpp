@@ -1,10 +1,10 @@
 #include "../ECS/EcsHostFixture.h"
 #include "../Renderer/FakeFrameBackend.h"
+#include "DesktopDrawable.h"
 #include "DesktopSurface.h"
 #include "FrameBackend.h"
 #include "NativeSurface.h"
 #include "RequestQueue.h"
-#include "Win32Drawable.h"
 #include <EngineHost.h>
 #include <Error.h>
 #include <HostOperation.h>
@@ -83,6 +83,32 @@ TEST(DesktopSurface, SamePixelsNewHandle)
     ASSERT_TRUE(surface.Sync(Pixels(&layer), 10));
     EXPECT_FALSE(surface.Attached().IsValid());
     ASSERT_TRUE(session.Close());
+}
+
+TEST(DesktopSurface, RetryPendingAttachRollback)
+{
+    FakeFrameBackend* backend{};
+    auto session = RendererSessionTestAccess::Make(backend);
+    ASSERT_TRUE(session.Open());
+    DesktopSurface surface(session);
+    backend->FailNext(RendererStage::kAttach, RendererError::kNativeFailure, kFault);
+    backend->Controls().NextRetireError =
+        renderer::MakeRendererError(RendererStage::kDrain, RendererError::kNativeFailure, kFault);
+    const auto drawable = Pixels();
+    const auto failed = surface.Sync(drawable, 1);
+    ASSERT_FALSE(failed);
+    EXPECT_TRUE(renderer::IsSurfaceRetirementPending(failed.error()));
+    const auto borrowed = surface.Attached();
+    ASSERT_TRUE(borrowed.IsValid());
+
+    ASSERT_TRUE(surface.Sync(drawable, 1));
+    EXPECT_GT(surface.Attached(), borrowed);
+    const auto& events = backend->Observations().Events;
+    ASSERT_GE(events.size(), 2U);
+    EXPECT_EQ(events.at(events.size() - 2).Call, BackendCall::kRetireSurface);
+    EXPECT_EQ(events.at(events.size() - 2).Surface, borrowed);
+    EXPECT_EQ(events.back().Call, BackendCall::kAttach);
+    EXPECT_TRUE(session.Close());
 }
 
 TEST(DesktopSurface, BusyCloseAndRecovery)

@@ -34,8 +34,11 @@
 
 #if PG_PLATFORM_WINDOWS
 #include "DxgiOverlayPresent.h"
-#include "ForgeOverlay.h"
 #include <iterator>
+#endif
+
+#if PG_PLATFORM_WINDOWS || PG_PLATFORM_LINUX
+#include "ForgeOverlay.h"
 #endif
 
 #if PG_PLATFORM_APPLE
@@ -47,13 +50,17 @@
 #import <AppKit/NSView.h>
 #endif
 #elif PG_PLATFORM_LINUX
+#include <dlfcn.h>
 #include <filesystem>
+#include <link.h>
 #include <ranges>
 #include <system_error>
 #endif
 
 #include <Common_3/Graphics/GraphicsConfig.h>
 #include <Common_3/Graphics/Interfaces/IGraphics.h>
+
+#include "ForgeSurfaceRetirement.h"
 
 #ifdef DIRECT3D12
 #include <Common_3/Graphics/Direct3D12/Direct3D12Hooks.h>
@@ -69,8 +76,11 @@
 
 #if PG_PLATFORM_LINUX
 #include "SurfacePresentQueue.h"
+#include "VulkanCommandFence.h"
+#include "VulkanOverlayPresent.h"
 #include <Common_3/Graphics/ThirdParty/OpenSource/VulkanSDK/include/vulkan/vulkan_core.h>
 #include <Common_3/Graphics/ThirdParty/OpenSource/VulkanSDK/include/vulkan/vulkan_wayland.h>
+#include <Common_3/Graphics/Vulkan/VulkanConfig.h>
 #endif
 
 #if PG_PLATFORM_WINDOWS
@@ -269,6 +279,34 @@ static_assert(kLongestShaderFile.size() >= std::string_view{kVertexShaderFile}.s
 }
 
 #if PG_PLATFORM_LINUX
+// NVIDIA 580 在每次重载时重新分配静态 TLS，反复重建实例会耗尽 glibc 的预留空间。
+// 仅保留 ICD 已载入的 TLS 辅助库。驱动、验证层、实例和设备仍按原生命周期释放。
+void KeepNvidiaTlsResident()
+{
+    std::string path;
+    dl_iterate_phdr(
+        [](dl_phdr_info* info, std::size_t, void* result)
+        {
+            const std::string_view name{info->dlpi_name};
+            const auto slash = name.find_last_of('/');
+            const auto file = slash == std::string_view::npos ? name : name.substr(slash + 1);
+            if (file != "libnvidia-tls.so" && !file.starts_with("libnvidia-tls.so."))
+            {
+                return 0;
+            }
+            *static_cast<std::string*>(result) = name;
+            return 1;
+        },
+        &path);
+    if (!path.empty())
+    {
+        if (auto* handle = dlopen(path.c_str(), RTLD_LAZY | RTLD_NOLOAD | RTLD_NODELETE); handle != nullptr)
+        {
+            dlclose(handle);
+        }
+    }
+}
+
 [[nodiscard]] bool CanPresentToWayland(VkInstance instance, VkPhysicalDevice gpu, const WaylandSurface& window) noexcept
 {
     if (window.Display == nullptr || window.Surface == nullptr || vkCreateWaylandSurfaceKHR == nullptr ||
@@ -337,7 +375,7 @@ public:
     [[nodiscard]] Result<AcquireResult> Acquire() noexcept override;
     [[nodiscard]] Status Submit(LinearColor color, FrameDraw draw) noexcept override;
     [[nodiscard]] Status CheckDevice(RendererStage stage) noexcept override;
-    [[nodiscard]] Status PresentImage() noexcept override;
+    [[nodiscard]] Result<PresentResult> PresentImage() noexcept override;
     [[nodiscard]] Status RetireSurface() noexcept override;
     [[nodiscard]] Status Close() noexcept override;
 
@@ -352,24 +390,29 @@ private:
     };
 
     [[nodiscard]] Status OpenRuntime(RendererOpenDesc desc) noexcept;
-    void WaitForCommandFence() noexcept override;
+    [[nodiscard]] Status WaitForCommandFence(RendererStage stage) noexcept override;
     [[nodiscard]] Status PrepareGeometry(FrameDraw draw) noexcept override;
     [[nodiscard]] Status OpenCommands() noexcept;
+#if PG_PLATFORM_LINUX
+    [[nodiscard]] Result<PresentResult> PresentWayland(const QueuePresentDesc& present) noexcept;
+#endif
     [[nodiscard]] bool ShaderBinaryAvailable(const char* name, std::uint64_t variant,
                                              bool directoryAvailable) const noexcept;
+    [[nodiscard]] Status OpenGraphicsRootSignature() noexcept;
     [[nodiscard]] Status OpenGeometryShader(bool transformed) noexcept;
     [[nodiscard]] Status OpenTransformBuffer() noexcept;
     void OpenLoader() noexcept;
     [[nodiscard]] Status OpenIndexedMesh(const IndexedQuad& quad) noexcept;
     [[nodiscard]] Status OpenTriangleBuffer() noexcept;
     void RecordGeometry(const RenderTarget& target, FrameDraw draw) noexcept;
+    void ReleaseSurfaceResources() noexcept;
     void CloseTriangleResources() noexcept;
 
     ForgeVisibilityBuffer2 ScenePipeline;
     bool SceneShadersReady{};
     bool SceneDirectoryAvailable{};
     ForgeSceneResources SceneResources;
-#ifdef DIRECT3D12
+#if defined(DIRECT3D12) || PG_PLATFORM_LINUX
     ForgeOverlay Overlay;
     bool OverlaySubmitted{};
 #endif
@@ -386,6 +429,10 @@ private:
     Fence* CommandFence{};
     Semaphore* ImageAvailable{};
     SwapChain* Chain{};
+#if PG_PLATFORM_LINUX
+    WaylandSurface Wayland;
+    bool RebuildAfterPresent{};
+#endif
     std::vector<Semaphore*> ReadyToPresent;
     std::uint32_t Image{};
     Shader* TriangleShader{};
@@ -515,6 +562,9 @@ Status ForgeBackend::Open(RendererOpenDesc desc) noexcept
     // v1.63 的 initRenderer 假设具备可用 Context，先通过公开接口检查。
     const RendererContextDesc context{}; // NOLINT(bugprone-invalid-enum-default-initialization)
     initRendererContext(kAppName, &context, &Context);
+#if PG_PLATFORM_LINUX
+    KeepNvidiaTlsResident();
+#endif
     if (Context == nullptr || Context->mGpuCount == 0)
     {
         return Failure(RendererStage::kOpen, RendererError::kNoDevice);
@@ -660,6 +710,9 @@ Status ForgeBackend::Attach(NativeSurface surface, PixelSize size) noexcept
             return Failure(RendererStage::kAttach);
         }
     }
+#if PG_PLATFORM_LINUX
+    Wayland = std::get<WaylandSurface>(surface.Handle());
+#endif
     return {};
 }
 
@@ -696,14 +749,26 @@ Status ForgeBackend::CheckDevice(RendererStage stage) noexcept
     return {};
 }
 
-void ForgeBackend::WaitForCommandFence() noexcept
+Status ForgeBackend::WaitForCommandFence(RendererStage stage) noexcept
 {
+#if PG_PLATFORM_LINUX
+    const auto waited = WaitForVulkanCommandFence(stage, Device->mVk.pDevice, CommandFence->mVk.pFence,
+                                                  vkGetFenceStatus, vkWaitForFences);
+    if (!waited && GetRendererCause(waited.error()) == RendererError::kDeviceLost)
+    {
+        DeviceLost = true;
+    }
+    return waited;
+#else
+    static_cast<void>(stage);
     FenceStatus fenceStatus = FENCE_STATUS_INCOMPLETE;
     getFenceStatus(Device, CommandFence, &fenceStatus);
     if (fenceStatus == FENCE_STATUS_INCOMPLETE)
     {
         waitForFences(Device, 1, &CommandFence);
     }
+    return {};
+#endif
 }
 
 Result<AcquireResult> ForgeBackend::Acquire() noexcept
@@ -713,7 +778,10 @@ Result<AcquireResult> ForgeBackend::Acquire() noexcept
         return std::unexpected(health.error());
     }
     // 单个命令池及取图信号量在上一帧 GPU 提交完成后才能复用。
-    WaitForCommandFence();
+    if (const auto waited = WaitForCommandFence(RendererStage::kAcquire); !waited)
+    {
+        return std::unexpected(waited.error());
+    }
     if (const auto health = CheckDevice(RendererStage::kAcquire); !health)
     {
         return std::unexpected(health.error());
@@ -724,6 +792,18 @@ Result<AcquireResult> ForgeBackend::Acquire() noexcept
     {
         return AcquireResult::kReattach;
     }
+#if PG_PLATFORM_LINUX
+    if (RebuildAfterPresent)
+    {
+        LOGF(LogLevel::eINFO, "Vulkan reattach after VK_SUBOPTIMAL_KHR");
+        return AcquireResult::kReattach;
+    }
+    // 同一业务帧可能多次请求呈现。取图前拒绝重复请求，不能在提交后丢弃已取得的图像。
+    if (Wayland.WaitingForFrame())
+    {
+        return AcquireResult::kSkipped;
+    }
+#endif
 
     // Forge 用索引表达可观察的取图结果。
     Image = Chain->mImageCount;
@@ -778,6 +858,48 @@ bool ForgeBackend::ShaderBinaryAvailable(const char* name, std::uint64_t variant
     return false;
 }
 
+Status ForgeBackend::OpenGraphicsRootSignature() noexcept
+{
+#ifdef DIRECT3D12
+    if (Device->mDx.pGraphicsRootSignature == nullptr)
+    {
+        const RootSignatureDesc root{.pGraphicsFileName = kGraphicsRootFile, .pComputeFileName = nullptr};
+        initRootSignature(Device, &root);
+        RootSignatureReady =
+            Device->mDx.pGraphicsRootSignature != nullptr || Device->mDx.pComputeRootSignature != nullptr;
+        if (Device->mDx.pGraphicsRootSignature == nullptr)
+        {
+            return Failure(RendererStage::kSubmit, RendererError::kShaderUnavailable);
+        }
+    }
+#else
+    if (!RootSignatureReady)
+    {
+#if PG_PLATFORM_LINUX
+        const RootSignatureDesc root{
+            .pGraphicsFileName = nullptr,
+            .pComputeFileName = nullptr,
+            .pStaticSamplers = gStaticSamplerLayout.pStaticSamplers,
+            .mStaticSamplerCount = gStaticSamplerLayout.mStaticSamplerCount,
+        };
+#else
+        const RootSignatureDesc root{};
+#endif
+        initRootSignature(Device, &root);
+#ifdef VULKAN
+        RootSignatureReady = Device->mVk.pEmptyStaticSamplerDescriptorSet != nullptr;
+#else
+        RootSignatureReady = true;
+#endif
+        if (!RootSignatureReady)
+        {
+            return Failure(RendererStage::kSubmit, RendererError::kShaderUnavailable);
+        }
+    }
+#endif
+    return {};
+}
+
 Status ForgeBackend::OpenGeometryShader(bool transformed) noexcept
 {
     std::uint64_t variant = 0;
@@ -796,25 +918,9 @@ Status ForgeBackend::OpenGeometryShader(bool transformed) noexcept
         return Failure(RendererStage::kSubmit, RendererError::kShaderUnavailable);
     }
 
-    if (!RootSignatureReady)
+    if (const auto root = OpenGraphicsRootSignature(); !root)
     {
-#ifdef DIRECT3D12
-        const RootSignatureDesc root{.pGraphicsFileName = kGraphicsRootFile, .pComputeFileName = nullptr};
-#else
-        const RootSignatureDesc root{};
-#endif
-        initRootSignature(Device, &root);
-#ifdef DIRECT3D12
-        RootSignatureReady = Device->mDx.pGraphicsRootSignature != nullptr;
-#elifdef VULKAN
-        RootSignatureReady = Device->mVk.pEmptyStaticSamplerDescriptorSet != nullptr;
-#else
-        RootSignatureReady = true;
-#endif
-        if (!RootSignatureReady)
-        {
-            return Failure(RendererStage::kSubmit, RendererError::kShaderUnavailable);
-        }
+        return root;
     }
 
     ShaderLoadDesc shader{};
@@ -1012,9 +1118,15 @@ Status ForgeBackend::OpenTransformBuffer() noexcept
 
 Status ForgeBackend::PrepareGeometry(FrameDraw draw) noexcept
 {
+#if PG_PLATFORM_LINUX
+    if (RebuildAfterPresent)
+    {
+        return {};
+    }
+#endif
     if (draw.Overlay != nullptr)
     {
-#ifdef DIRECT3D12
+#if defined(DIRECT3D12) || PG_PLATFORM_LINUX
         // 交换链的所有图像格式及尺寸相同，资源准备可在取图之前完成。
         const auto* target = *Chain->ppRenderTargets;
         if (target == nullptr)
@@ -1025,20 +1137,20 @@ Status ForgeBackend::PrepareGeometry(FrameDraw draw) noexcept
         if (!draw.Overlay->Ranges.empty() && !Overlay.HasPipeline())
         {
             if (!ShaderBinaryAvailable("Overlay.vert", 0, ShaderDirectoryAvailable) ||
-                !ShaderBinaryAvailable("Overlay.frag", 0, ShaderDirectoryAvailable) ||
-                !ShaderBinaryAvailable(kGraphicsRootFile, 0, ShaderDirectoryAvailable))
+                !ShaderBinaryAvailable("Overlay.frag", 0, ShaderDirectoryAvailable))
             {
                 return Failure(RendererStage::kSubmit, RendererError::kShaderUnavailable);
             }
-            if (Device->mDx.pGraphicsRootSignature == nullptr)
+#ifdef DIRECT3D12
+            if (!ShaderBinaryAvailable(kGraphicsRootFile, 0, ShaderDirectoryAvailable))
             {
-                const RootSignatureDesc root{.pGraphicsFileName = kGraphicsRootFile, .pComputeFileName = nullptr};
-                initRootSignature(Device, &root);
-                RootSignatureReady = Device->mDx.pGraphicsRootSignature != nullptr;
-                if (!RootSignatureReady)
-                {
-                    return Failure(RendererStage::kSubmit, RendererError::kShaderUnavailable);
-                }
+                return Failure(RendererStage::kSubmit, RendererError::kShaderUnavailable);
+            }
+#endif
+            // Vulkan 的 Overlay 管线也会绑定 set 0 的空静态采样器描述符集。
+            if (const auto root = OpenGraphicsRootSignature(); !root)
+            {
+                return root;
             }
             if (const auto opened = Overlay.OpenPipeline(*Device, *target); !opened)
             {
@@ -1096,19 +1208,9 @@ Status ForgeBackend::PrepareGeometry(FrameDraw draw) noexcept
                 return Failure(RendererStage::kSubmit, RendererError::kShaderUnavailable);
             }
 #else
-            if (!RootSignatureReady)
+            if (const auto root = OpenGraphicsRootSignature(); !root)
             {
-                const RootSignatureDesc root{};
-                initRootSignature(Device, &root);
-#ifdef VULKAN
-                RootSignatureReady = Device->mVk.pEmptyStaticSamplerDescriptorSet != nullptr;
-#else
-                RootSignatureReady = true;
-#endif
-                if (!RootSignatureReady)
-                {
-                    return Failure(RendererStage::kSubmit, RendererError::kShaderUnavailable);
-                }
+                return root;
             }
 #endif
             SceneShadersReady = true;
@@ -1267,7 +1369,7 @@ Status ForgeBackend::Submit(LinearColor color, FrameDraw draw) noexcept
     }
     resetCmdPool(Device, CommandPool);
     beginCmd(Command);
-#ifdef DIRECT3D12
+#if defined(DIRECT3D12) || PG_PLATFORM_LINUX
     if (draw.Overlay != nullptr)
     {
         Overlay.RecordUploads(*Command);
@@ -1277,7 +1379,12 @@ Status ForgeBackend::Submit(LinearColor color, FrameDraw draw) noexcept
     ScenePipeline.BeginFrame(Command, *target, draw.Scene, color);
     RenderTargetBarrier barrier{};
     barrier.pRenderTarget = target;
+#if PG_PLATFORM_LINUX
+    // 两条绘制路径都会清空颜色附件。取图信号量同步后，可丢弃该图像此前的内容。
+    barrier.mCurrentState = RESOURCE_STATE_UNDEFINED;
+#else
     barrier.mCurrentState = RESOURCE_STATE_PRESENT;
+#endif
     barrier.mNewState = RESOURCE_STATE_RENDER_TARGET;
     cmdResourceBarrier(Command, 0, nullptr, 0, nullptr, 1, &barrier);
 
@@ -1302,14 +1409,15 @@ Status ForgeBackend::Submit(LinearColor color, FrameDraw draw) noexcept
         }
         cmdBindRenderTargets(Command, nullptr);
     }
-#ifdef DIRECT3D12
+#if defined(DIRECT3D12) || PG_PLATFORM_LINUX
     if (draw.Overlay != nullptr)
     {
         Overlay.RecordDraw(*Command, *target, *draw.Overlay);
     }
 #endif
 
-    std::swap(barrier.mCurrentState, barrier.mNewState);
+    barrier.mCurrentState = RESOURCE_STATE_RENDER_TARGET;
+    barrier.mNewState = RESOURCE_STATE_PRESENT;
     cmdResourceBarrier(Command, 0, nullptr, 0, nullptr, 1, &barrier);
     ScenePipeline.EndFrame(Command);
     endCmd(Command);
@@ -1326,18 +1434,18 @@ Status ForgeBackend::Submit(LinearColor color, FrameDraw draw) noexcept
         .mSubmitDone = false,
     };
     queueSubmit(GraphicsQueue, &submit);
-#ifdef DIRECT3D12
+#if defined(DIRECT3D12) || PG_PLATFORM_LINUX
     OverlaySubmitted = draw.Overlay != nullptr;
 #endif
     QuadUploadReady = nullptr;
     return CheckDevice(RendererStage::kSubmit);
 }
 
-Status ForgeBackend::PresentImage() noexcept
+Result<PresentResult> ForgeBackend::PresentImage() noexcept
 {
     if (const auto health = CheckDevice(RendererStage::kSubmit); !health)
     {
-        return health;
+        return std::unexpected(health.error());
     }
 #ifdef DIRECT3D12
     if (std::exchange(OverlaySubmitted, false))
@@ -1358,7 +1466,7 @@ Status ForgeBackend::PresentImage() noexcept
         {
             DeviceLost = true;
         }
-        return completed;
+        return completed.transform([] { return PresentResult::kRequested; });
     }
 #endif
     const QueuePresentDesc present{
@@ -1368,9 +1476,63 @@ Status ForgeBackend::PresentImage() noexcept
         .mIndex = static_cast<std::uint8_t>(Image),
         .mSubmitDone = true,
     };
+#if PG_PLATFORM_LINUX
+    return PresentWayland(present);
+#else
     queuePresent(GraphicsQueue, &present);
-    return CheckDevice(RendererStage::kSubmit);
+    return CheckDevice(RendererStage::kSubmit).transform([] { return PresentResult::kRequested; });
+#endif
 }
+
+#if PG_PLATFORM_LINUX
+Result<PresentResult> ForgeBackend::PresentWayland(const QueuePresentDesc& present) noexcept
+{
+    struct Submission
+    {
+        Queue* GraphicsQueue;
+        const QueuePresentDesc* Present;
+        std::optional<VkResult> Result;
+    } submission{.GraphicsQueue = GraphicsQueue, .Present = &present, .Result = std::nullopt};
+    const auto submit = [](void* data) noexcept
+    {
+        auto& work = *static_cast<Submission*>(data);
+        const auto result = panguQueuePresentWithResult(work.GraphicsQueue, work.Present);
+        work.Result = result;
+        return VulkanPresentAccepted(result);
+    };
+    const bool overlay = std::exchange(OverlaySubmitted, false);
+    Status committed;
+    if (Wayland.Present != nullptr)
+    {
+        const std::span targets{Chain->ppRenderTargets, Chain->mImageCount};
+        const auto* target = targets.subspan(Image, 1).front();
+        committed =
+            Wayland.Present(Wayland.Context, {.Width = target->mWidth, .Height = target->mHeight}, &submission, submit);
+    }
+    else
+    {
+        submit(&submission);
+    }
+    // Window 拒绝调用时没有原生结果。驱动拒绝提交时 Window 会回滚缩放。
+    if (!submission.Result || (VulkanPresentAccepted(*submission.Result) && !committed))
+    {
+        return Failure(RendererStage::kSubmit, RendererError::kInvalidSurface);
+    }
+    const auto result = *submission.Result;
+    if (result == VK_ERROR_DEVICE_LOST)
+    {
+        DeviceLost = true;
+    }
+    return CompleteVulkanOverlayPresent(result, CheckDevice(RendererStage::kSubmit), RebuildAfterPresent,
+                                        [this, overlay] noexcept
+                                        {
+                                            if (overlay)
+                                            {
+                                                Overlay.Publish();
+                                            }
+                                        });
+}
+#endif
 
 Status ForgeBackend::RetireSurface() noexcept
 {
@@ -1379,15 +1541,30 @@ Status ForgeBackend::RetireSurface() noexcept
         return {};
     }
 
+#if PG_PLATFORM_LINUX
+    return RetireVulkanSurface(*GraphicsQueue, *Chain, DeviceLost, vkQueueWaitIdle,
+                               [this] noexcept { ReleaseSurfaceResources(); });
+#else
     Status health;
     if (!DeviceLost)
     {
         waitQueueIdle(GraphicsQueue);
         health = CheckDevice(RendererStage::kDrain);
     }
+    ReleaseSurfaceResources();
+    return health;
+#endif
+}
+
+void ForgeBackend::ReleaseSurfaceResources() noexcept
+{
+#if PG_PLATFORM_LINUX
+    Wayland = {};
+    RebuildAfterPresent = false;
+#endif
     ScenePipeline.Close(*Device);
     SceneShadersReady = false;
-#ifdef DIRECT3D12
+#if defined(DIRECT3D12) || PG_PLATFORM_LINUX
     Overlay.RetireSurface(*Device);
     OverlaySubmitted = false;
 #endif
@@ -1404,20 +1581,8 @@ Status ForgeBackend::RetireSurface() noexcept
     Chain->mMTKDrawable = nil;
     Chain->pForgeView = nil;
 #endif
-    removeSwapChain(Device, std::exchange(Chain, nullptr));
-    for (auto* ready : ReadyToPresent)
-    {
-        if (ready != nullptr)
-        {
-            exitSemaphore(Device, ready);
-        }
-    }
+    ReleaseForgeSwapChain(*Device, Chain, ReadyToPresent, ImageAvailable);
     ReadyToPresent.clear();
-    if (ImageAvailable != nullptr)
-    {
-        exitSemaphore(Device, std::exchange(ImageAvailable, nullptr));
-    }
-    return health;
 }
 
 void ForgeBackend::CloseTriangleResources() noexcept
@@ -1465,7 +1630,7 @@ Status ForgeBackend::Close() noexcept
 {
     SceneResources.Clear(DeviceLost ? nullptr : GraphicsQueue);
     auto health = DeviceLost ? Status{} : CheckDevice(RendererStage::kDrain);
-#ifdef DIRECT3D12
+#if defined(DIRECT3D12) || PG_PLATFORM_LINUX
     if (Device != nullptr)
     {
         Overlay.Close(*Device);

@@ -22,7 +22,7 @@
 | 目标平台 | 开发 / 访问环境 | 当前验证状态 |
 | --- | --- | --- |
 | Windows | 主开发环境（homelab） | 已有针对性的 C++23 构建与 Runtime 探针测试；非完整 Engine 验收 |
-| Linux | Ubuntu 真机（`ssh moozen-ubuntu`） | 已从共享源码原生构建平台探针，并通过桌面 precommit。早期 WSL 验收单独记录。[平台接口验收](../../docs/superpowers/plans/2026-12-10-platform-macros-and-target-platform.md#验收记录) |
+| Linux | Ubuntu 真机（`ssh moozen-ubuntu`） | 已从共享源码原生构建平台探针，并通过桌面 precommit。Ubuntu 第三阶段已接入原生 Wayland Game 和 Editor。原生 GNOME 已确认可用 Vulkan 呈现设备。双模式 Game 和 Modular Editor 的正式实窗 CTest 在私有嵌套 Sway 中通过。合成输入已驱动 GNOME / IBus 和 Sway / Fcitx5 的实际中文输入法，并验证 GTK3 剪贴板往返。[原生 GNOME 专项](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#原生-gnome-桌面与生命周期专项)已验证双模式 Game 和编辑器交互，最小化时的挂起分派延迟已[修复并复验](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#wayland-呈现阻塞修复复验)。[Sway 1.10.1 候选窗](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#sway-候选窗复验)已通过专项复验。[实体手柄](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#ubuntu-实体手柄补验)部分通过，按住 RT 重连出现误触发。早期 WSL 验收单独记录。[平台接口验收](../../docs/superpowers/plans/2026-12-10-platform-macros-and-target-platform.md#验收记录) · [Wayland 第三阶段补验续记](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#真机补验续记) |
 | macOS | `ssh -o BatchMode=yes moozen-macos` | C++23 原生编译、链接、运行探针通过 |
 | Android | Windows 上 Android SDK/NDK 工具链 | 四种 ABI 的 C++23 动态库编译与链接通过。ARM64 已验证 NativeActivity APK 打包、安装和真机生命周期，Forge Vulkan 已在真机呈现。见 [Android 工具链验收](android-toolchain.md#arm64-renderer-验收) |
 | iOS | macOS 主机交叉编译 iPhoneOS Device | iOS ARM64 动态库编译与链接通过；签名、打包及真机/模拟器验证未完成 |

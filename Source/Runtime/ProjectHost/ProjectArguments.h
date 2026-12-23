@@ -3,6 +3,7 @@
 #ifdef PG_PROJECT_DESKTOP_SETTINGS
 #include <WindowTypes.h>
 #endif
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -36,33 +37,36 @@ struct DesktopEditorArguments
     std::optional<std::filesystem::path> Scene;
 };
 
+using DesktopEditorArgument = std::basic_string_view<std::filesystem::path::value_type>;
+
 [[nodiscard]] inline std::optional<DesktopEditorArguments>
-ParseDesktopEditorArguments(std::span<const std::wstring_view> args)
+ParseDesktopEditorArguments(std::span<const DesktopEditorArgument> args)
 {
+    constexpr auto kOptionPrefix = std::to_array<DesktopEditorArgument::value_type>({'-', '-', 0});
     DesktopEditorArguments result;
     while (!args.empty())
     {
-        const auto flag = args.front();
+        const std::filesystem::path flag{args.front()};
         args = args.subspan(1);
         const bool hasValue = !args.empty() && !args.front().empty();
-        if (flag == L"--project" && result.Manifest.empty() && hasValue)
+        if (flag == "--project" && result.Manifest.empty() && hasValue)
         {
             result.Manifest = args.front();
             args = args.subspan(1);
             continue;
         }
-        if (result.Mode != DesktopEditorMode::kActivate || (flag != L"--edit-scene" && flag != L"--play-scene"))
+        if (result.Mode != DesktopEditorMode::kActivate || (flag != "--edit-scene" && flag != "--play-scene"))
         {
             return std::nullopt;
         }
-        const bool edit = flag == L"--edit-scene";
+        const bool edit = flag == "--edit-scene";
         if (!edit && !hasValue)
         {
             return std::nullopt;
         }
         result.Mode = edit ? DesktopEditorMode::kEdit : DesktopEditorMode::kPlay;
         // 仅可选的编辑路径需让后续开关继续由参数循环识别。
-        if (hasValue && (!edit || !args.front().starts_with(L"--")))
+        if (hasValue && (!edit || !args.front().starts_with(kOptionPrefix.data())))
         {
             result.Scene.emplace(args.front());
             args = args.subspan(1);

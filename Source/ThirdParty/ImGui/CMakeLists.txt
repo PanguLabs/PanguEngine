@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 4.0)
 
-if(NOT WIN32 OR NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
-    message(FATAL_ERROR "PanguEditor Dear ImGui requires the Windows Clang toolchain.")
+if(NOT (WIN32 OR LINUX) OR NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    message(FATAL_ERROR "PanguEditor Dear ImGui requires a Windows or Linux Clang toolchain.")
 endif()
 if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Repo/imgui.h")
     message(FATAL_ERROR "Dear ImGui is missing. Initialize the pinned ImGui submodule.")

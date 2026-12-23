@@ -6,7 +6,19 @@
 
 需要可用图形设备或原生窗口的测试分别标记 `requires.gpu` 和 `requires.window`。Windows Renderer 的真实设备和窗口用例在 full 集合中运行。
 
-桌面测试使用 `<平台 BuildRoot>/Tests/<测试单元>/` 作为稳定的 CTest 工作目录。为避免嵌套构建的 Windows 对象路径过长，`Window.GameAcceptance` 和 `SceneGraph.InteractiveEditor` 的测试单元目录分别固定为 `WA` 和 `IE`，所有者仍为完整测试名，生产构建也在各自目录内。GoogleTest 按用例登记，在各自的目录写入 `result.xml`。脚本测试的夹具、子构建和日志放在所属测试单元内，重跑时刷新产物。同级 `.owner` 文件记录完整 CTest 名称，用于检测目录冲突。直接批量运行时也须指定 BuildRoot 内工作目录。并发仅保证单一验证会话内经过隔离的测试；不得同时运行多个共享同一 BuildRoot 的 configure、build 或 test 会话。显式 BuildTools 的同一工具测试组共用 PRE_TEST 发现和 CTest 临时目录，使用工具级资源锁串行，不同工具可并行。嵌套构建应计入处理器预算。
+## 正式目标与测试宿主的边界
+
+测试目标可以依赖正式模块的内部实现。正式源码不引用 `Tests/` 头文件，正式目标不引入测试目录或测试专用编译宏。测试环境变量、命令文件和故障触发逻辑由测试宿主或观察器处理。需要主动推进帧或控制生命周期时，优先让独立测试宿主复用正式实现，避免为测试新增公开 API、虚函数或运行时回调。诊断信息沿用产品日志机制。
+
+例如，`PanguEditor` 与 `PanguEditorRecoveryTests` 共用编辑器运行时，分别提供正式帧循环和[恢复测试帧循环](../../Tests/SceneGraph/WaylandRecoveryHost.cpp)。即使在同一测试构建图中，两个入口仍分别链接。
+
+## 测试工作目录
+
+桌面测试使用 `<平台 BuildRoot>/Tests/<测试单元>/` 作为稳定的工作目录。CTest 测试单元默认使用完整注册名，独立脚本使用完整的专项名称。子目录按职责命名，例如 `Project`、`Editor`、`GameEngine`。新增或改名时遵守[构建与测试路径命名](build-system.md#构建与测试路径命名)。
+
+`Window.GameAcceptance` 仍由 CTest 驱动。编辑器交互与 Wayland GPU 恢复分别使用 `cmake -P Tests/SceneGraph/InteractiveEditor.cmake` 和 `cmake -P Tests/SceneGraph/WaylandRecovery.cmake` 显式运行，均不注册 CTest。三项工作目录依次为 `Tests/Window.GameAcceptance/`、`Tests/SceneGraph.InteractiveEditor/` 和 `Tests/SceneGraph.WaylandRecovery/`。项目副本放在各自的 `Project/` 下，编辑器交互验收的两套引擎构建分别放在 `EditorEngine/` 和 `GameEngine/` 下。
+
+GoogleTest 按用例登记，在各自的目录写入 `result.xml`。脚本测试的夹具、子构建和日志放在所属测试单元内，重跑时刷新产物。同级 `.owner` 文件记录完整 CTest 名称，用于检测目录冲突。直接批量运行时也须指定 BuildRoot 内工作目录。并发仅保证单一验证会话内经过隔离的测试；不得同时运行多个共享同一 BuildRoot 的 configure、build 或 test 会话。显式 BuildTools 的同一工具测试组共用 PRE_TEST 发现和 CTest 临时目录，使用工具级资源锁串行，不同工具可并行。嵌套构建应计入处理器预算。
 
 桌面使用根 preset 的 `<platform>-fast`、`<platform>-precommit`、`<platform>-full` workflow，依次配置、构建和执行。它们通过 `<platform>-tests` 在 `<平台 BuildRoot>/Tests/Engine/` 配置 Engine 测试图，产品 preset 默认关闭测试。正式 Engine full 需要 BUILD_TESTING、PANGU_BUILD_ENGINE_TESTS 均开启；接入 Engine 测试时始终配置 Toolchain 探针。fast 60 秒及 precommit 5 分钟是测试执行优化目标，构建单独记录，超时不删除覆盖。空测试选择应失败。详细命令和维护约定见 Tests README。
 
@@ -19,6 +31,15 @@ BuildTools 日常 bootstrap 与独立宿主测试各有构建目录和 cache，�
 Android/iOS 交叉编译只保留 Toolchain 编译探针，不发现或执行目标 GoogleTest；最终链接和独立 Project Game/Editor、SHARED 部署需显式执行专项检查。链接和宿主检查均不代表设备运行。三桌面、移动端和基准的当前验收范围以验证记录为准。
 
 结果须区分首次与重跑、跳过及未验证范围。新测试替代旧场景时核对触发条件、关键断言和失败路径，不以测试数量替代等效性证明。正式测试和可变产物的维护规则见 [Tests README](../../Tests/README.md)；存量审查的触发、处理和最小记录要求见[测试淘汰机制](../../Tests/README.md#测试淘汰机制)。
+
+## Ubuntu Wayland 桌面验收
+
+Ubuntu 桌面验收分为自动化回归和真机最终验收。**按直接管理被测窗口的合成器判定覆盖范围。** 即使在 Ubuntu 真机的 GNOME 会话内启动，连接私有 Sway 的 Game 或 Editor 也只提供 Sway 环境的结果。
+
+- **自动化回归**沿用私有嵌套 Sway，供 CTest 重复驱动窗口、注入输入并核对像素。保留这些用例及其通过记录。
+- **真机最终验收**优先在 Ubuntu on Wayland 的实际登录桌面上进行。被测程序直接连接 GNOME Shell / Mutter，由 `cua-driver` 辅助观察和操作目标窗口，必要时由测试人员直接操作。涉及桌面行为的结论以该环境的实测为准。
+
+两层分别记录。仅有嵌套 Sway、独立 Mutter 虚拟显示或嵌套 GNOME 的结果时，保留其实际覆盖，原生桌面未验证的项目仍列为待验。具体步骤见 [Ubuntu Wayland 验收方法](../../Tests/README.md#ubuntu-wayland-验收方法)。
 
 ## 基础诊断与 Log 验收
 

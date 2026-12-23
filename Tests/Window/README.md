@@ -1,13 +1,37 @@
-# Windows 窗口与输入验收
+# 桌面窗口与输入验收
+
+## Windows
 
 使用 Windows Clang、Ninja、Windows PowerShell、交互桌面与 D3D12。独立项目锁定当前干净的 Git 提交，不能在该测试期间改动源码。编辑器另需 en-US OCR。先配置 `windows-tests` 并构建 `PanguTestsFull`，再从仓库根执行：
 
 ```powershell
-ctest --preset windows-full -j 1 -R '^(Window[.]GameAcceptance|SceneGraph[.]InteractiveEditor(ProcessOwnership)?|Renderer[.]ScenePresentation)$' --no-tests=error --output-on-failure
+cmake -P Tests/SceneGraph/InteractiveEditor.cmake
+ctest --preset windows-full -j 1 -R '^(Window[.]GameAcceptance|SceneGraph[.]InteractiveEditorProcessOwnership|Renderer[.]ScenePresentation)$' --no-tests=error --output-on-failure
 ```
 
 - `Window.Settings` 检查项目配置，`Window.IndependentProject` 检查两种部署、链接边界与失败行为。宿主单测以伪驱动覆盖失效会话、迟到回执与模式切换失败。
 - `Window.GameAcceptance` 独立构建两种 WindowProject 包。两个 Engine 生产构建分别位于工作目录内的 `EngineModular` 与 `EngineMonolithic`。仅验收工作目录创建 `observe-window` 和各步标记。观察器实测标题、逻辑尺寸对应的物理客户区、系统调整、无边框显示器范围、原位置恢复、最小化与关闭，同时取左上、中心、右下三处像素核对红、绿、蓝三阶段呈现。全屏及返回确认前均须拒绝调整尺寸。前台必须实际取得捕获与裁剪，后台必须明确返回失焦拒绝且未取得指针。后台通过不代表已验证前台成功路径。
 - `SceneGraph.InteractiveEditor` 使用 OriginGame 场景核对运动和作者文档，`Renderer.ScenePresentation` 独立检查 D3D12 目标、纹理和重新打开。只有启动进程、Job 与目标 HWND 归属明确时才操作，禁止全局发送输入。系统不允许前台授权时，编辑器可向自己的窗口投递激活消息。
 
-证据位于 `Build/Windows/Tests/WA/Observe` 与 `Build/Windows/Tests/IE/Observe`。下一轮会重建工作目录。手工项目须单独记录有效 DPI、硬件型号、驱动与原始值，见[手工矩阵](../../docs/superpowers/plans/2026-12-19-windows-window-input-d3d12.md)。禁止保存用户剪贴板或桌面截图。
+证据位于 `Build/Windows/Tests/Window.GameAcceptance/Observe` 与 `Build/Windows/Tests/SceneGraph.InteractiveEditor/Observe`。下一轮会重建工作目录。手工项目须单独记录有效 DPI、硬件型号、驱动与原始值，见[手工矩阵](../../docs/superpowers/plans/2026-12-19-windows-window-input-d3d12.md)。禁止保存用户剪贴板或桌面截图。
+
+## Ubuntu Wayland
+
+`Window.GameAcceptance` 用嵌套 Sway 做自动化回归。真机最终验收时，在 GNOME 登录桌面直接启动两种 Game 包，分别核对焦点、捕获、系统最小化与恢复。环境与证据要求见 [Ubuntu Wayland 验收方法](../README.md#ubuntu-wayland-验收方法)。
+
+在 Ubuntu 真机从共享源码配置 Editor Modular 测试图。运行原生窗口用例时设置 Wayland 会话的 `XDG_RUNTIME_DIR` 和 `WAYLAND_DISPLAY`。需要隔离用户桌面时使用 [Mutter 虚拟显示](../../docs/misc/ubuntu-wayland-virtual-display.md)，再用 `dbus-run-session` 为测试进程创建私有总线。`Window.GameAcceptance` 从该输出创建私有 Sway，要求可呈现的 Vulkan 设备。虚拟键盘和截图只用于观察器启动且确认归属的窗口。
+
+```sh
+cmake --preset linux-tests -DPANGU_TARGET_KIND=Editor -DPANGU_LINK_MODE=Modular -DPANGU_BUILD_TRIANGLE_SHADER_CHECK=ON
+cmake --build --preset linux-full
+dbus-run-session -- ctest --preset linux-full -j 1 --no-tests=error --output-on-failure \
+    -R '^(PanguWindow(Native)?Tests[.]|PanguDesktopHostTests[.]|Window[.](Settings|IndependentProject|GameAcceptance)$)'
+```
+
+原生 Window 用例检查窗口打开、关闭、断开和控制请求。合成用例覆盖焦点、模式回执、输入、缩放及设备状态。`Window.IndependentProject` 检查双模式包、版本锁、迁移、Cook 和无窗口依赖，随后启动部署包。`Window.GameAcceptance` 检查两种链接模式下的配置覆盖、窗口切换、场景呈现和退出。实窗失败时保留各包的日志。2026-12-22 的真机定向补验通过原生 GNOME 的窗口用例和嵌套 Sway 中的双模式实窗验收。GNOME 遮挡探针记录了挂起与恢复。[第三阶段定向补验](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#真机定向补验)
+
+续验在原生 GNOME xdg-shell v6 上对 `c0b8e39` 的正式 Modular Game 夹具发起系统最小化请求，观测到同一窗口隐藏和激活恢复。两次试验的隐藏期采样计数均未推进，一轮在恢复后处理挂起和恢复通知，另一轮全程未见通知。[真机补验续记](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#真机补验续记)
+
+[原生 GNOME 专项](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#原生-gnome-桌面与生命周期专项)中，双模式 Game 通过窗口、全屏、指针及恢复后新帧检查。修复前，最小化时主线程在 NVIDIA Vulkan 呈现调用内等待，已读入的挂起事件延至恢复后才分派。复验应对照 Wayland 收包、主线程调用栈与应用事件，不能只检查静止画面或计数。
+
+[修复复验](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#wayland-呈现阻塞修复复验)覆盖两种 Game 包。原生 GNOME 下分别验证可见失焦、短暂最小化和持续最小化。短时隐藏未收到 `suspended` 时核对恢复首步的实际时间差。持续隐藏时在恢复前确认 `window-suspended`，再对照模拟与呈现计数、`window-restored` 和恢复后的新材质。`WaylandGameHost.FrameWaitPumpsUntilReadyOrClosed` 检查等待期间的关闭与唤醒，`WaylandMetrics.LastOutputLeaveDoesNotSynthesizeSuspension` 检查多输出边界。

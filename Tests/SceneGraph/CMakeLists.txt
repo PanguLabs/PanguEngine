@@ -1,4 +1,7 @@
 cmake_minimum_required(VERSION 4.0)
+if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    message(FATAL_ERROR "SceneGraph tests require Clang")
+endif()
 
 include("${PROJECT_SOURCE_DIR}/cmake/PanguTestDependencies.cmake")
 pangu_require_googletest(RTTI ON)
@@ -99,8 +102,44 @@ if(TARGET PanguSceneEditorFrontend)
             "${PROJECT_SOURCE_DIR}/Source/Runtime/Renderer/Private"
             "${PROJECT_SOURCE_DIR}/Tests/Renderer"
             "${PROJECT_SOURCE_DIR}/Source/Runtime/Application/Private/Desktop"
-            "${PROJECT_SOURCE_DIR}/Source/Runtime/Window/Private/Win32"
     )
+    if(WIN32)
+        target_include_directories(PanguSceneEditorFrontendTests PRIVATE
+            "${PROJECT_SOURCE_DIR}/Source/Runtime/Application/Private/Desktop/Win32"
+            "${PROJECT_SOURCE_DIR}/Source/Runtime/Window/Private/Win32"
+        )
+    elseif(LINUX)
+        # 最小 Engine 夹具链接 Tests，门轨迹测试沿真实测试源定位生产项目。
+        file(REAL_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../../Projects/OriginGame" doorProject)
+        set(doorSource "${doorProject}/Source/OriginGame")
+        set(doorRecipes "${CMAKE_CURRENT_BINARY_DIR}/DoorParityRecipes")
+        get_property(doorCookTool GLOBAL PROPERTY PANGU_BUILD_TOOL_EXECUTABLE)
+        set(doorScene "${doorRecipes}/Scenes/origin.scene.recipe")
+        set(doorInput "${doorRecipes}/Input/00000000000000000000000000003000.input.recipe")
+        set(doorIndex "${doorRecipes}/Input/index.json")
+        add_custom_command(
+            OUTPUT "${doorScene}" "${doorInput}" "${doorIndex}"
+            COMMAND "${doorCookTool}" scene-cook --project "${doorProject}/Project.toml"
+                --scene Scenes/origin.scene.json --output "${doorScene}" --depfile "${doorScene}.d"
+            COMMAND "${doorCookTool}" input-cook --project "${doorProject}/Project.toml"
+                --id 00000000000000000000000000003000 --output "${doorInput}" --depfile "${doorInput}.d"
+            COMMAND "${doorCookTool}" input-index --project "${doorProject}/Project.toml"
+                --root "${doorRecipes}" --output "${doorIndex}"
+            DEPENDS "${doorCookTool}" "${doorProject}/Project.toml"
+                "${doorProject}/Assets/Scenes/origin.scene.json" "${doorProject}/Assets/Scenes/origin.schema.json"
+                "${doorProject}/Assets/Prefabs/panel.prefab.json" "${doorProject}/Assets/Input/Gameplay.input.json"
+            VERBATIM
+        )
+        target_sources(PanguSceneEditorFrontendTests PRIVATE LinuxEditorTests.cpp
+            DoorParityTests.cpp "${doorSource}/Door.cpp" "${doorScene}" "${doorInput}" "${doorIndex}")
+        target_compile_definitions(PanguSceneEditorFrontendTests PRIVATE
+            "PG_DOOR_ASSETS=\"${doorProject}/Assets\"" "PG_DOOR_RECIPES=\"${doorRecipes}\"")
+        target_include_directories(PanguSceneEditorFrontendTests PRIVATE
+            "${doorSource}"
+            "${PROJECT_SOURCE_DIR}/Source/Runtime/Window/Private/Wayland"
+        )
+        target_link_libraries(PanguSceneEditorFrontendTests PRIVATE Pangu::EngineHost Pangu::Input Pangu::Renderer)
+    endif()
     target_link_libraries(
         PanguSceneEditorFrontendTests
         PRIVATE PanguBuildOptions PanguSceneEditorFrontend Pangu::Application Pangu::Window ThirdParty::ImGui ThirdParty::GoogleTestMain
@@ -110,36 +149,49 @@ if(TARGET PanguSceneEditorFrontend)
     pangu_stage_host_runtime(TARGET PanguSceneEditorFrontendTests)
     pangu_register_gtest(TARGET PanguSceneEditorFrontendTests AREA ecs BOUNDARY integration TIER precommit)
 
-    pangu_register_test(
-        NAME SceneGraph.InteractiveEditor
-        COMMAND
-            "${CMAKE_COMMAND}"
-            "-DengineSource=${PROJECT_SOURCE_DIR}"
-            "-DtestRoot=${PANGU_TEST_ARTIFACT_ROOT}/IE"
-            "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}"
-            "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
-            "-DCMAKE_TOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE}"
-            "-DPANGU_ENGINE_ALLOW_LOCAL_OVERRIDE=${PANGU_ENGINE_ALLOW_LOCAL_OVERRIDE}"
-            "-DPANGU_TEST_BUILD_JOBS=${PANGU_TEST_BUILD_JOBS}"
-            -P "${CMAKE_CURRENT_SOURCE_DIR}/InteractiveEditor.cmake"
-        AREA ecs
-        BOUNDARY system
-        TIER full
-        REQUIRES gpu window subprocess nested-build
-        PROCESSORS "${PANGU_TEST_BUILD_JOBS}"
-        TIMEOUT 2400
-    )
-    set_property(TEST SceneGraph.InteractiveEditor PROPERTY RUN_SERIAL TRUE)
-    pangu_register_test(
-        NAME SceneGraph.InteractiveEditorProcessOwnership
-        COMMAND
-            powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass
-            -File "${CMAKE_CURRENT_SOURCE_DIR}/ObserveProcessOwnership.ps1"
-            -Evidence "${PANGU_TEST_ARTIFACT_ROOT}/SceneGraph.InteractiveEditorProcessOwnership"
-        AREA ecs
-        BOUNDARY integration
-        TIER full
-        REQUIRES subprocess
-        TIMEOUT 60
-    )
+    if(LINUX AND PANGU_TARGET_KIND STREQUAL "Editor" AND PANGU_LINK_MODE STREQUAL "Modular" AND TARGET PanguProjectHost)
+        set(runtimeRoot "${PROJECT_SOURCE_DIR}/Source/Runtime")
+        add_executable(PanguEditorRecoveryTests EXCLUDE_FROM_ALL WaylandRecoveryHost.cpp
+            "${runtimeRoot}/ProjectHost/Main.cpp" "${runtimeRoot}/ProjectHost/ProjectLaunch.cpp")
+        _pangu_attach_desktop_settings(PanguEditorRecoveryTests)
+        target_compile_definitions(PanguEditorRecoveryTests PRIVATE
+            PG_PROJECT_HOST_KIND="Editor" PG_PROJECT_PLATFORM="Linux"
+            PG_PROJECT_LAYOUT="Editor/Modular/${CMAKE_BUILD_TYPE}"
+            PG_PROJECT_HAS_APPLICATION PG_PROJECT_EDITOR_SCENE PG_PROJECT_DESKTOP_EDITOR)
+        target_include_directories(PanguEditorRecoveryTests PRIVATE
+            "${runtimeRoot}/Application/Private/Desktop" "${runtimeRoot}/Renderer/Private"
+            "${runtimeRoot}/Window/Private/Wayland")
+        target_link_libraries(PanguEditorRecoveryTests PRIVATE PanguBuildOptions Pangu::EngineHost
+            PanguSceneEditorFrontend Pangu::Application Pangu::Window Pangu::Input
+            ThirdParty::NlohmannJson ThirdParty::TomlPlusPlus)
+        set_target_properties(PanguEditorRecoveryTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/Recovery/Bin")
+        _pangu_set_platform_graphics_runtime_files(PanguEditorRecoveryTests)
+        pangu_stage_host_runtime(TARGET PanguEditorRecoveryTests APPLICATION)
+        file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/WaylandRecoveryHost.txt"
+            CONTENT "$<TARGET_FILE:PanguEditorRecoveryTests>")
+    endif()
+    if(WIN32)
+        pangu_register_test(
+            NAME SceneGraph.InteractiveEditorProcessOwnership
+            COMMAND
+                powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass
+                -File "${CMAKE_CURRENT_SOURCE_DIR}/ObserveProcessOwnership.ps1"
+                -Evidence "${PANGU_TEST_ARTIFACT_ROOT}/SceneGraph.InteractiveEditorProcessOwnership"
+            AREA ecs
+            BOUNDARY integration
+            TIER full
+            REQUIRES subprocess
+            TIMEOUT 60
+        )
+    elseif(LINUX)
+        pangu_register_test(
+            NAME SceneGraph.InteractiveEditorProcessOwnership
+            COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/WaylandObserverTests.py"
+            AREA ecs
+            BOUNDARY integration
+            TIER full
+            REQUIRES subprocess
+            TIMEOUT 60
+        )
+    endif()
 endif()

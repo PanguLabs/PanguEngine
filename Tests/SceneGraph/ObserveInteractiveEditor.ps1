@@ -495,13 +495,14 @@ function Search-Assets([string]$query) {
     $dpi = [InteractiveDesktop]::GetDpiForWindow($window) / 96.0
     $script:searchY = $refresh.y
     Focus-EditorField ([int](75 * $dpi)) $searchY
-    # Ctrl+A 替换实际内容，不依赖上一次查询长度、插入点或连续退格的帧时序。
-    Send-Input 0x100 0x11 (1 -bor (0x1d -shl 16))
+    # 用非打印的导航键选择单行文本，避免投递 Ctrl+A 时生成额外字符。
+    Send-Key 0x24 0x147
+    Send-Input 0x100 0x10 (1 -bor (0x2a -shl 16))
     try {
-        Send-Key 0x41 0x1e
+        Send-Key 0x23 0x14f
     }
     finally {
-        Send-Input 0x101 0x11 (1 -bor (0x1d -shl 16) -bor [int]0xc0000000)
+        Send-Input 0x101 0x10 (1 -bor (0x2a -shl 16) -bor [int]0xc0000000)
     }
     Start-Sleep -Milliseconds 80
     Enter-Text $query

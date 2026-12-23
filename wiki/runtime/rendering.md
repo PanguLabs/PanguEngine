@@ -106,6 +106,14 @@ TVB 2.0 使用的 GPU 实例数据由 Renderer 组织和上传。首版可以从
 
 [FrameBackend](../../Source/Runtime/Renderer/Private/FrameBackend.h) 已有生产实现 `ForgeBackend` 和测试实现 [FakeFrameBackend](../../Tests/Renderer/FakeFrameBackend.h)。建议用后者注入取图、提交和恢复故障，从调用入口验证跳过、错误传播及恢复行为。迁移旧用例时，逐项核对新测试是否能检出同一种故障，再合并重复覆盖。仍有独立价值的设备重开、资源恢复及平台呈现用例继续保留。[Tests 维护规范](../../Tests/README.md)
 
+## Wayland 上的 Vulkan 呈现与图集
+
+Renderer 从宿主取得 Wayland 表面，按设备规则与实际表面的队列族支持选择 GPU。Renderer 调用 Forge 管理 Vulkan 交换链。Wayland 和 Win32 编辑器共用 ImGui 绘制数据结构和 Overlay 资源管理，Vulkan 的 UI Shader 只部署到 Editor。图集支持局部更新，暂存与命令跨帧对象由后端在使用完成后退役。新图集版本随成功呈现发布。交换链过期后退役并重新挂接，设备丢失由宿主处理诊断和恢复。
+
+Linux 的 FIFO 呈现可能在驱动私有 Wayland 队列中等待上一帧。宿主按 [Window 帧回调](window.md#ubuntu-wayland)调度下一次绘制，Renderer 在取图前再次检查，若同一轮重复请求且仍在等帧，返回 `kSkipped`。提交失败时撤销客户端回调和待应用的缩放状态。帧回调只用于调度，图集发布仍取决于呈现结果，资源回收仍以 GPU 同步为准。
+
+暂存、提交与退役已使用故障注入验证。Ubuntu 真机嵌套 Sway 已验证编辑器的受控设备重建、主动撤销和重挂、真实次优呈现后的交换链重建，以及独立 Game 的主动 Reopen。Linux 后端保留 NVIDIA ICD 已载入的 TLS 辅助库，避免重复创建实例时耗尽静态 TLS 空间。GTX 1050 Ti 上 52 次设备创建与销毁配对，Khronos Validation 零错误。驱动实际丢失设备或表面后的自动恢复待验。[真机恢复记录](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#ubuntu-vulkan-设备重建与表面重挂)
+
 ## 项目场景和着色器
 
 桌面 Game 宿主通过 `--project <Project.toml>` 选择 Modular 项目，通过 `--scene clear|triangle|indexed-mesh|mesh-transform|retained-scene` 选择 OriginGame 场景。省略场景名时，OriginGame 使用逐帧移动的索引四边形。场景共享同一业务模块、游戏入口及部署包。OriginGame 作为引擎功能的增量式演示项目，新增可运行场景继续累积于此，验收观察器与独立契约测试留在 Tests。桌面和 Android 的取色方式见 [Renderer 平台呈现验收](../../Tests/Renderer/README.md)。

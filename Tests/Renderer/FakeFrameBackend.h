@@ -3,6 +3,7 @@
 #include "FrameBackend.h"
 
 #include <OverlayDraw.h>
+#include <PanguPlatform.h>
 #include <RenderScene.h>
 #include <RendererSession.h>
 
@@ -70,8 +71,10 @@ struct BackendControls
     BackendGate* SubmitGate{};
     BackendGate* PresentGate{};
     AcquireResult NextAcquire = AcquireResult::kReady;
+    PresentResult NextPresent = PresentResult::kRequested;
     std::optional<Error> NextTrianglePreparationError;
     std::optional<Error> NextPresentError;
+    std::optional<Error> NextRetireError;
     std::optional<NativeErrorCode> LostDuringCommandWait;
     std::optional<NativeErrorCode> LostBeforeDrain;
     std::optional<NativeErrorCode> LostDuringRetire;
@@ -85,6 +88,9 @@ struct BackendObservations
     std::size_t TextureLoads{};
     std::size_t TextureReleases{};
     std::size_t DeviceOpens{};
+#if PG_PLATFORM_LINUX
+    const NativeSurface* LastOpenSurface{};
+#endif
     std::size_t SubmitHealthChecks{};
     std::uint64_t IndexedSubmissions{};
     std::uint64_t QuadOpens{};
@@ -98,7 +104,7 @@ struct BackendObservations
     std::vector<BackendEvent> Events;
 };
 
-class FakeFrameBackend final : public FrameBackend
+class FakeFrameBackend : public FrameBackend
 {
 public:
     [[nodiscard]] BackendControls& Controls() noexcept { return Script; }
@@ -117,6 +123,9 @@ public:
         }
         ++DeviceSerial;
         ++History.DeviceOpens;
+#if PG_PLATFORM_LINUX
+        History.LastOpenSurface = desc.PresentationSurface;
+#endif
         Record(BackendCall::kOpen);
         if (Script.OpenGate != nullptr)
         {
@@ -208,7 +217,7 @@ public:
         return {};
     }
 
-    [[nodiscard]] Status PresentImage() noexcept override
+    [[nodiscard]] Result<PresentResult> PresentImage() noexcept override
     {
         Record(BackendCall::kPresent);
         if (Script.PresentGate != nullptr)
@@ -216,7 +225,8 @@ public:
             Script.PresentGate->Pause();
         }
         const auto error = std::exchange(Script.NextPresentError, std::nullopt);
-        return error ? Status{std::unexpected(*error)} : Status{};
+        const auto result = std::exchange(Script.NextPresent, PresentResult::kRequested);
+        return error ? Result<PresentResult>{std::unexpected(*error)} : result;
     }
 
     [[nodiscard]] Status CheckDevice(RendererStage stage) noexcept override
@@ -235,6 +245,10 @@ public:
     [[nodiscard]] Status RetireSurface() noexcept override
     {
         Record(BackendCall::kRetireSurface);
+        if (const auto error = std::exchange(Script.NextRetireError, std::nullopt))
+        {
+            return std::unexpected(*error);
+        }
         if (const auto lost = std::exchange(Script.LostDuringRetire, std::nullopt))
         {
             Script.LostBeforeDrain = lost;
@@ -265,10 +279,11 @@ private:
         return error ? Status{std::unexpected(*error)} : Status{};
     }
 
-    void WaitForCommandFence() noexcept override
+    [[nodiscard]] Status WaitForCommandFence(RendererStage /*stage*/) noexcept override
     {
         Record(BackendCall::kWaitCommandFence);
         Script.LostBeforeDrain = std::exchange(Script.LostDuringCommandWait, std::nullopt);
+        return {};
     }
 
     [[nodiscard]] Status TakeFailure(RendererStage stage) noexcept

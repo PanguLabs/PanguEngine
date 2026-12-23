@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Result.h>
 #include <variant>
 
 // 平台 SDK 的不透明类型仅用于借用，不将平台头传入跨平台状态机。
@@ -10,6 +11,7 @@ struct ANativeWindow;
 
 namespace pg::renderer
 {
+struct PixelSize;
 struct Win32Surface
 {
     HWND__* Window{};
@@ -19,6 +21,12 @@ struct WaylandSurface
 {
     wl_display* Display{};
     wl_surface* Surface{};
+    // 宿主借出回调，将比例更新与这次 WSI 提交放进同一次表面 commit。
+    const void* Context{};
+    Status (*Present)(const void* context, PixelSize size, void* data, bool (*submit)(void*)) noexcept {};
+    bool (*FramePending)(const void* context) noexcept {};
+
+    [[nodiscard]] bool WaitingForFrame() const noexcept { return FramePending != nullptr && FramePending(Context); }
 };
 
 struct AndroidSurface
@@ -45,6 +53,11 @@ public:
     }
 
     [[nodiscard]] const NativeSurfaceHandle& Handle() const noexcept { return HandleValue; }
+    [[nodiscard]] bool WaitingForFrame() const noexcept
+    {
+        const auto* wayland = std::get_if<WaylandSurface>(&HandleValue);
+        return wayland != nullptr && wayland->WaitingForFrame();
+    }
 
 private:
     NativeSurfaceHandle HandleValue;

@@ -8,6 +8,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/../../../cmake/Platform/Linux/WaylandDependen
 
 add_library(PanguWaylandWindow INTERFACE)
 add_library(ThirdParty::WaylandWindow ALIAS PanguWaylandWindow)
+# 协议生成由使用方按需接线，避免将生成文件暴露给其他宿主。
 target_link_libraries(
     PanguWaylandWindow
     INTERFACE

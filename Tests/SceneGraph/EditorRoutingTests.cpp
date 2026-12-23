@@ -1,4 +1,5 @@
 #include "../Input/InputFixture.h"
+#include "DesktopEvents.h"
 #include "EditorInput.h"
 #include "EditorPlatform.h"
 #include "EditorRouter.h"
@@ -18,6 +19,7 @@
 #include <expected>
 #include <gtest/gtest.h>
 #include <imgui.h>
+#include <memory>
 #include <utility>
 namespace pg::input::test::play_fixture
 {
@@ -139,6 +141,26 @@ TEST_F(EditorRouting, EditorStep)
     ASSERT_TRUE(editorStep);
     EXPECT_TRUE(editorStep->RawEvents().empty());
     ASSERT_TRUE(Desktop.System().EndStep(editorId));
+}
+
+TEST_F(EditorRouting, NativeCommitAfterFocusClickDoesNotReachPlay)
+{
+    editor::EditorPlatform platform;
+    editor::EditorRouter router(Desktop, platform, Play);
+    ASSERT_TRUE(Session.OpenPreview(Host, Workspace, kRoot, Report));
+    ASSERT_TRUE(router.StartPlay(Session, Report, Now));
+    ASSERT_TRUE(router.Dispatch(Sample(MouseButtonEvent{.Down = true}), UiHit::kEditor));
+    ASSERT_TRUE(router.Dispatch(Sample(MouseButtonEvent{}), UiHit::kEditor));
+    ASSERT_EQ(router.Focus(), InputFocus::kEditor);
+    const auto session = std::make_shared<const app::detail::TextInputSession>();
+    const app::detail::DesktopTextEvent pending{.Sample = Sample(TextCommitEvent{"旧提交"}), .Session = session};
+    ASSERT_TRUE(router.Dispatch(Sample(MouseButtonEvent{.Down = true}), UiHit::kScene));
+    ASSERT_EQ(router.Focus(), InputFocus::kGame);
+    ASSERT_TRUE(router.Dispatch(pending, UiHit::kScene));
+    const auto step = Desktop.System().BeginStep(Play.Context());
+    ASSERT_TRUE(step);
+    EXPECT_TRUE(step->RawEvents().empty());
+    EXPECT_TRUE(Desktop.System().EndStep(Play.Context()));
 }
 TEST_F(EditorRouting, CloseCancel)
 {

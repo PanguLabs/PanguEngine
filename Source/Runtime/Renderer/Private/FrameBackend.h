@@ -25,6 +25,12 @@ enum class AcquireResult : std::uint8_t
     kReattach,
 };
 
+enum class PresentResult : std::uint8_t
+{
+    kRequested,
+    kReattach,
+};
+
 struct FrameDraw
 {
     const std::array<TriangleVertex, 3>* Triangle{};
@@ -62,7 +68,10 @@ public:
         }
         if ((draw.Scene != nullptr && !draw.Scene->Records.empty()) || draw.Overlay != nullptr)
         {
-            WaitForCommandFence();
+            if (const auto waited = WaitForCommandFence(RendererStage::kSubmit); !waited)
+            {
+                return waited;
+            }
             if (const auto health = CheckDevice(RendererStage::kSubmit); !health)
             {
                 return health;
@@ -78,8 +87,8 @@ public:
     [[nodiscard]] virtual Status Submit(LinearColor color, FrameDraw draw) noexcept = 0;
     // 查询原生设备状态。观察到设备丢失后，退役路径跳过队列等待。
     [[nodiscard]] virtual Status CheckDevice(RendererStage stage) noexcept = 0;
-    [[nodiscard]] virtual Status PresentImage() noexcept = 0;
-    // 通过 Forge 的同步接口清理。也用于失败回滚。
+    [[nodiscard]] virtual Result<PresentResult> PresentImage() noexcept = 0;
+    // 队列未确认空闲时保留挂接并返回可重试错误。设备丢失时完成退役并报告错误。
     [[nodiscard]] virtual Status RetireSurface() noexcept = 0;
     // 始终完成后端销毁。返回值报告清理期间首次观察到的设备丢失。
     [[nodiscard]] virtual Status Close() noexcept = 0;
@@ -91,7 +100,7 @@ protected:
 
 private:
     friend class pg::renderer::RendererSession;
-    virtual void WaitForCommandFence() noexcept = 0;
+    [[nodiscard]] virtual Status WaitForCommandFence(RendererStage stage) noexcept = 0;
     [[nodiscard]] virtual Status PrepareGeometry(FrameDraw draw) noexcept = 0;
     RendererSession* Session{};
 };

@@ -6,6 +6,7 @@
 #include <SceneGraph.h>
 #include <ScenePlaySession.h>
 #include <ScopeAccess.h>
+#include <Window.h>
 #include <WorldInput.h>
 #include <chrono>
 #include <expected>
@@ -189,5 +190,19 @@ std::expected<void, EditorSaveError> EditorPlay::ResolveClose(SceneDocumentSessi
     }
     CloseState = Close::kClosing;
     return {};
+}
+
+std::expected<void, EditorSaveError> EditorPlay::ResolveNativeClose(SceneDocumentSession& documents,
+                                                                    const Result<window::DialogChoice>& answer)
+{
+    if (answer == window::DialogChoice::kSave)
+    {
+        return ResolveClose(documents, DirtyChoice::kSave);
+    }
+    if (answer == window::DialogChoice::kDiscard)
+    {
+        return ResolveClose(documents, DirtyChoice::kDiscard);
+    }
+    return ResolveClose(documents, DirtyChoice::kCancel);
 }
 } // namespace pg::editor

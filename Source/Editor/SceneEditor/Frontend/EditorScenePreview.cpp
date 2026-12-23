@@ -15,6 +15,7 @@
 #include <initializer_list>
 #include <optional>
 #include <string>
+#include <utility>
 
 namespace pg::editor
 {
@@ -167,8 +168,12 @@ pg::Status EditorScenePreview::Detach(renderer::RendererSession& renderer)
 pg::Status EditorScenePreview::CloseRenderer(renderer::RendererSession& renderer, EditorScenePreview& preview,
                                              EditorScenePreview& game)
 {
-    // Close 即使返回旧设备的错误，也会清空场景并释放设备占用。此后桥接可归还旧实例。
-    [[maybe_unused]] const auto closed = renderer.Close();
+    const auto closed = renderer.Close();
+    if (!closed && renderer::IsSurfaceRetirementPending(closed.error()))
+    {
+        return closed;
+    }
+    // 确认关闭后，桥接可归还旧实例，即使关闭报告了旧设备的错误。
     for (auto* view : {&preview, &game})
     {
         if (const auto detached = view->DetachBridge(renderer); !detached)
@@ -180,11 +185,17 @@ pg::Status EditorScenePreview::CloseRenderer(renderer::RendererSession& renderer
     return {};
 }
 
-pg::Status EditorScenePreview::RestartRenderer(renderer::RendererSession& renderer,
-                                               const renderer::RendererOpenDesc& desc, EditorScenePreview& preview,
-                                               EditorScenePreview& game)
+EditorRenderDevice::EditorRenderDevice(renderer::RendererOpenDesc desc)
+    : Desc(std::move(desc))
 {
-    return CloseRenderer(renderer, preview, game).and_then([&] { return renderer.Open(desc); });
+}
+
+pg::Status EditorRenderDevice::Open(renderer::RendererSession& renderer) const { return renderer.Open(Desc); }
+
+pg::Status EditorRenderDevice::Restart(renderer::RendererSession& renderer, EditorScenePreview& preview,
+                                       EditorScenePreview& game) const
+{
+    return EditorScenePreview::CloseRenderer(renderer, preview, game).and_then([&] { return Open(renderer); });
 }
 
 std::string EditorScenePreview::Diagnostic() const

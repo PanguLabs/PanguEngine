@@ -3,6 +3,7 @@
 
 #include <Result.h>
 #include <SceneDocumentSession.h>
+#include <Window.h>
 #include <chrono>
 #include <cstdint>
 #include <expected>
@@ -45,6 +46,8 @@ public:
     void RequestClose(SceneDocumentSession& documents);
     [[nodiscard]] std::expected<void, EditorSaveError> ResolveClose(SceneDocumentSession& documents,
                                                                     DirtyChoice choice);
+    [[nodiscard]] std::expected<void, EditorSaveError> ResolveNativeClose(SceneDocumentSession& documents,
+                                                                          const Result<window::DialogChoice>& answer);
 
 private:
     friend class PlayInput;

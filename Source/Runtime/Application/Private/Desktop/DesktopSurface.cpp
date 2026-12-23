@@ -69,6 +69,7 @@ void DesktopSurface::Publish() const noexcept
 void DesktopSurface::Invalidate() noexcept
 {
     Current.reset();
+    AttachRollbackPending = false;
     Publish();
 }
 
@@ -116,7 +117,7 @@ Status DesktopSurface::Sync(const Drawable& drawable, std::uint64_t nativeGenera
         }
         Paused = true;
     }
-    if (Current && !Paused && AttachedGeneration == nativeGeneration &&
+    if (Current && !AttachRollbackPending && !Paused && AttachedGeneration == nativeGeneration &&
         SameHandle(Current->Surface, drawable.Surface) && Current->Size.Width == size.Width &&
         Current->Size.Height == size.Height)
     {
@@ -145,6 +146,14 @@ Status DesktopSurface::Sync(const Drawable& drawable, std::uint64_t nativeGenera
     }
     if (auto result = Session->Attach(renderer::SurfaceId{++Attempt}, drawable.Surface, size); !result)
     {
+        if (renderer::IsSurfaceRetirementPending(result.error()))
+        {
+            // 失败的挂接仍持有原生窗口。下一次同步先退役这个代次。
+            Current = drawable;
+            AttachedGeneration = nativeGeneration;
+            AttachRollbackPending = true;
+            Publish();
+        }
         return result;
     }
     AttachedGeneration = nativeGeneration;

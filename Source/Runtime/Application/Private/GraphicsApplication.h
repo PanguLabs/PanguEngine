@@ -103,6 +103,8 @@ private:
     renderer::RendererOpenDesc OpenDesc;
     std::optional<Drawable> CurrentDrawable;
     std::optional<Error> FrameFailure;
+    // 同一应用帧里的后续绘制请求复用错误，下一帧才重试退役。
+    std::optional<Error> FrameRetirementFailure;
 };
 
 [[nodiscard]] PG_APPLICATION_API Status

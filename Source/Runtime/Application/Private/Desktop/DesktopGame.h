@@ -2,6 +2,9 @@
 #include "../GraphicsApplication.h"
 #include "DesktopInput.h"
 #include "GameInput.h"
+#ifdef __linux__
+#include "LinuxGamepad.h"
+#endif
 
 namespace pg::app::detail
 {
@@ -36,7 +39,7 @@ private:
     window::Settings Settings;
     DesktopEvents Events;
     std::unique_ptr<GameWindowDriver> Native;
-    Win32GamepadSource Gamepads;
+    PlatformGamepadSource Gamepads;
     GameWindowDriver* Driver;
     GamepadSource* Pads;
     renderer::RendererSession* Injected{};

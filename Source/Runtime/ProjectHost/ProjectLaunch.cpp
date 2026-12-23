@@ -6,8 +6,10 @@
 #include "ProjectArguments.h"
 #include <InputManifest.h>
 #include <InputMapping.h>
-#include <WindowModule.h>
 #include <iterator>
+#endif
+#if (defined(PG_PROJECT_DESKTOP_SETTINGS) && defined(PG_PROJECT_GRAPHICS_HOST)) || defined(PG_PROJECT_DESKTOP_EDITOR)
+#include <WindowModule.h>
 #endif
 #include <PanguPlatform.h>
 

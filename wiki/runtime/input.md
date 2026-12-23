@@ -18,6 +18,14 @@ A、B、X、Y 对应 FaceSouth、FaceEast、FaceWest、FaceNorth。适配器还�
 
 实体手柄校准须记录型号、厂商、驱动版本、双摇杆静止时各轴的原始漂移范围、实测死区和扳机按下与释放的原始值。完成实测前沿用第一阶段映射默认值。
 
+## Ubuntu Wayland 采样
+
+桌面适配层通过 xkbcommon 读取布局和修饰键，物理键保留独立标识，原始相对指针样本按接收顺序提交。`text-input-v3` 的组合与提交按协议批次归当前编辑控件。切换焦点会使旧批次失效。剪贴板经当前席位的数据设备传输 UTF-8，外部内容读取有等待上限，消息泵推进非阻塞写入。私有 Sway 的虚拟键盘已验证中文字形更新、裁剪及失焦时中止逐键派发。
+
+Ubuntu 隔离实窗使用合成按键驱动实际输入法。GNOME Shell 46 与 IBus libpinyin 已观察到中文预编辑、候选定位、提交和取消。私有 Sway 与 Fcitx5 拼音已验证可见预编辑选区、中文提交，以及 Ctrl+S 在组合期间不写盘、Esc 清除组合。GTK3 与 Editor 已验证跨进程 UTF-8 剪贴板往返。[Sway 1.10.1 候选窗](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#sway-候选窗复验)已通过两档缩放下的显示、跟随、提交与取消检查。Sway 1.9 的对照未显示候选窗。原生 GNOME 登录桌面已通过[实体键鼠与人工输入法验收](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#ubuntu-实体键鼠与人工输入法验收)，覆盖 IBus 拼音预编辑、候选、提交、取消及 PIE 相对鼠标输入。[真机补验续记](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#真机补验续记)
+
+Linux 手柄适配层使用 libudev 枚举和监视标准手柄节点，经 libevdev 读取状态。初次打开、重连与事件丢失后的同步以当前完整报告为准。Input 负责死区、阈值与迟滞。完整状态及边沿由合成报告覆盖，[Ubuntu 实体手柄补验](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#ubuntu-实体手柄补验)通过普通拔插及 Game / PIE 的 A 键与焦点检查。一次持续按住 RT 重连时，初始快照为 0，延迟上报满值后发生一次误触发。[第三阶段验收记录](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#第三阶段验收结果)
+
 ## 资源与失败处理
 
 | 资源 | 首版契约 |

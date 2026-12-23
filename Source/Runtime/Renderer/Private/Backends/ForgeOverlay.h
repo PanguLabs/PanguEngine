@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ForgeOverlayUpload.h"
+
 #include <OverlayDraw.h>
 #include <RendererTypes.h>
 #include <Result.h>
@@ -16,6 +18,7 @@ struct Renderer;
 struct RenderTarget;
 struct Shader;
 struct Texture;
+struct TextureDesc;
 
 namespace pg::renderer::detail
 {
@@ -33,17 +36,12 @@ public:
     void Close(Renderer& device) noexcept;
 
 private:
+    friend class ForgeOverlayTestAccess;
+
     struct Atlas
     {
         Texture* Image{};
         DescriptorSet* Descriptors{};
-    };
-
-    struct CopyRect
-    {
-        OverlayRect Region;
-        std::uint32_t RowPitch{};
-        std::uint64_t Offset{};
     };
 
     struct AtlasChange
@@ -54,9 +52,20 @@ private:
     };
 
     [[nodiscard]] Status PrepareAtlas(Renderer& device, const OverlayDraw& draw) noexcept;
-    [[nodiscard]] Status PrepareGeometry(const RenderTarget& target, const OverlayDraw& draw) noexcept;
+    [[nodiscard]] Status PrepareGeometry(Renderer& device, const RenderTarget& target,
+                                         const OverlayDraw& draw) noexcept;
+    [[nodiscard]] const Atlas* FindPublishedAtlas(OverlayTextureId id) const noexcept;
+    [[nodiscard]] const Atlas& AtlasForDraw(OverlayTextureId id) const noexcept;
     void ClearTransient(Renderer& device) noexcept;
     static void ReleaseAtlas(Renderer& device, Atlas atlas) noexcept;
+    [[nodiscard]] static bool HasNativePipeline(const Pipeline& pipeline) noexcept;
+    [[nodiscard]] static OverlayUploadAlignment UploadAlignment() noexcept;
+    [[nodiscard]] static bool CreateAtlasImage(Renderer& device, TextureDesc& desc, Texture*& image) noexcept;
+    [[nodiscard]] static Status FlushBuffer(Renderer& device, Buffer& buffer, std::uint64_t size) noexcept;
+    static void BeginAtlasUpload(Cmd& command, Texture& image) noexcept;
+    static void CopyAtlasImage(Cmd& command, Texture& image, const Texture& previous) noexcept;
+    static void OrderAtlasCopies(Cmd& command, const Texture& image) noexcept;
+    static void CopyAtlasRect(Cmd& command, Texture& image, Buffer& upload, const CopyRect& copy) noexcept;
 
     std::map<OverlayTextureId, Atlas> Textures;
     std::map<OverlayTextureId, AtlasChange> Pending;

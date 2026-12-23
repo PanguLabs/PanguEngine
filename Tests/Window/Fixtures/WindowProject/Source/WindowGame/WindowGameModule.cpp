@@ -1,6 +1,7 @@
 #include "WindowGameModule.h"
 #include <ActionSet.h>
 #include <ApplicationModule.h>
+#include <DocumentSceneFrame.h>
 #include <EcsModule.h>
 #include <Error.h>
 #include <GameEntry.h>
@@ -10,14 +11,19 @@
 #include <InputModule.h>
 #include <ModuleDeclaration.h>
 #include <ModuleDescriptor.h>
+#include <PanguApplication.h>
 #include <RegistrationContext.h>
+#include <RenderScene.h>
 #include <Result.h>
+#include <SceneComponentBinding.h>
+#include <ScopeAccess.h>
 #include <ScopeBuildContext.h>
 #include <ScopeIdentity.h>
 #include <WindowRequests.h>
 #include <World.h>
 #include <WorldAccess.h>
 #include <WorldInput.h>
+#include <WorldRenderScene.h>
 #include <array>
 #include <cstddef>
 #include <cstdio>
@@ -40,6 +46,7 @@ namespace
 constexpr input::Action<input::Axis2, input::Behavior::kState> kMove{"WindowGame.Move"};
 constexpr input::Action<bool, input::Behavior::kState> kFire{"WindowGame.Fire"};
 constexpr module::DeclarationId kGameplayDeclaration{.Bytes = {std::byte{0xaf}, std::byte{0x17}}};
+constexpr module::DeclarationId kSceneBridge{.Bytes = {std::byte{0xaf}, std::byte{0x18}}};
 constexpr std::array kDependencies{
     module::ModuleDependency{.Id = app::kApplicationModuleId, .Version = {.Major = 1}},
     module::ModuleDependency{.Id = ecs::kEcsModuleId, .Version = {.Major = 1}},
@@ -77,6 +84,7 @@ public:
         std::error_code error;
         Unbound = std::filesystem::exists("unbound-requests", error);
         Observed = std::filesystem::exists("observe-window", error);
+        ObserveScene = std::filesystem::exists("observe-window-scene", error);
         std::puts("window-session-started");
         return {};
     }
@@ -88,10 +96,26 @@ public:
         {
             return std::unexpected(access.error());
         }
+        if (ObserveScene)
+        {
+            const auto bridge = app::WorldRenderScene::Acquire(host, handle, kModuleId, kSceneBridge);
+            if (!bridge)
+            {
+                return std::unexpected(bridge.error());
+            }
+            Host = &host;
+            WorldAccess = *access;
+            SceneBridge = *bridge;
+        }
         const auto world = access->TryBorrow();
         if (!world)
         {
             return std::unexpected(world.error());
+        }
+        if (ObserveScene)
+        {
+            // flecs 的类型索引按模块缓存，材质查询前须在 WindowGame 内显式注册。
+            (*world)->Native().component<scene::SceneRenderable>();
         }
         (*world)
             ->Native()
@@ -100,6 +124,11 @@ public:
             .run(
                 [this, simulation = &**world](auto&)
                 {
+                    if (ObserveScene)
+                    {
+                        std::puts("window-stepped");
+                        std::fflush(stdout);
+                    }
                     const auto view = app::ReadSimulationInput(*simulation);
                     if (view && view->Actions)
                     {
@@ -109,7 +138,7 @@ public:
                 });
         return {};
     }
-    Result<app::LoopControl> Frame(app::GraphicsContext& graphics) const noexcept
+    Result<app::LoopControl> Frame(app::GraphicsContext& graphics) noexcept
     {
         if (SubmitFailure)
         {
@@ -122,7 +151,7 @@ public:
             color.G = Next == 2 ? 1.F : 0.F;
             color.B = Next > 2 ? 1.F : 0.F;
         }
-        const auto frame = graphics.Present(color);
+        const auto frame = ObserveScene ? DrawWindowScene(graphics) : graphics.Present(color);
         if (!frame)
         {
             return std::unexpected(frame.error());
@@ -143,6 +172,48 @@ public:
     }
 
 private:
+    [[nodiscard]] Result<app::FrameResult> DrawWindowScene(app::GraphicsContext& graphics) noexcept
+    {
+        const auto world = WorldAccess.TryBorrow();
+        if (!world)
+        {
+            return std::unexpected(world.error());
+        }
+        const auto bridge = SceneBridge.TryBorrow();
+        if (!bridge)
+        {
+            return std::unexpected(bridge.error());
+        }
+        if (Scene == renderer::SceneId{})
+        {
+            const auto scene = graphics.CreateScene();
+            if (!scene)
+            {
+                return std::unexpected(scene.error());
+            }
+            if (const auto bound = (*bridge)->Bind(*Host, *scene); !bound)
+            {
+                return std::unexpected(bound.error());
+            }
+            Scene = *scene;
+        }
+        // 保持同一 Recipe 实体及模型，只在窗口模式改变后替换材质。
+        // 恢复后由观察器请求新材质，使组合器保留的旧缓冲无法通过截图检查。
+        std::error_code error;
+        RestoredFrame = RestoredFrame || std::filesystem::exists("restored-frame", error);
+        const auto* texture = Next == 2 || RestoredFrame ? "Textures/tile.png" : "Textures/brick.png";
+        (*world)->Native().each(
+            [&](scene::SceneRenderable& visual)
+            {
+                if (visual.Material.Value != texture)
+                {
+                    visual.Material.Value = texture;
+                }
+            });
+        return SceneFrame.Draw(graphics, **bridge, **world, Scene, false)
+            .transform([](app::DocumentFrameResult result) { return result.Frame; });
+    }
+
     static void ReportSizeRejection(const app::WindowRequests& requests, std::string_view phase)
     {
         const auto size = requests.Submit(app::SetContentSize{.Width = 640, .Height = 480});
@@ -221,10 +292,17 @@ private:
         {.Name = "exit", .Command = app::ExitGame{}},
     });
     std::size_t Next{};
+    const engine::EngineHost* Host{};
+    module::ScopeAccess<ecs::World> WorldAccess;
+    module::ScopeAccess<app::WorldRenderScene> SceneBridge;
+    renderer::SceneId Scene;
+    app::DocumentSceneFrame SceneFrame;
     std::optional<app::WindowRequest> Pending;
     std::optional<Error> SubmitFailure;
     bool Unbound{};
     bool Observed{};
+    bool ObserveScene{};
+    bool RestoredFrame{};
 };
 } // namespace
 
@@ -245,6 +323,10 @@ const module::ModuleDefinition* QueryModule() noexcept
             if (const auto declared = input::DeclareActionSet(registration, kGameplayDeclaration, actions); !declared)
             {
                 return declared;
+            }
+            if (const auto bridge = app::WorldRenderScene::Declare(registration, kSceneBridge); !bridge)
+            {
+                return bridge;
             }
             return registration.DeclareFactory(
                 app::kGameEntryDeclaration, service::Scope::kHost,

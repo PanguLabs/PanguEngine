@@ -143,7 +143,12 @@ bool DesktopInput::TakeClockReset() noexcept { return std::exchange(ResetClock, 
 
 Status DesktopInput::Dispatch(const DesktopEvent& event, std::optional<input::ContextId> receiver)
 {
-    if (const auto* sample = std::get_if<input::Event>(&event))
+    const auto* text = std::get_if<DesktopTextEvent>(&event);
+    if (text != nullptr && (text->Session.expired() || !Editor || receiver != Editor))
+    {
+        return {};
+    }
+    if (const auto* sample = text == nullptr ? std::get_if<input::Event>(&event) : &text->Sample)
     {
         // 手柄无窗口编号。错窗样本仍须推进共享设备状态和接收序号。
         if (receiver != Focused || (sample->WindowId && Surface && sample->WindowId != Surface))

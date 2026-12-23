@@ -15,6 +15,8 @@ public:
     WindowDriver(WindowDriver&&) = delete;
     WindowDriver& operator=(WindowDriver&&) = delete;
     [[nodiscard]] virtual Status Apply(std::uint64_t token, const window::Control& control) = 0;
+    // 异步后端需要销毁尚未确认的原生约束，此时 Current 仍报告未捕获。
+    [[nodiscard]] virtual Status CancelPendingPointer(bool /*capture*/, bool /*relative*/) { return {}; }
     // 同一原生窗口可能正由宿主拖拽，游戏不能接管或释放这次捕获。
     [[nodiscard]] virtual bool HostOwnsCapture() const noexcept { return false; }
     [[nodiscard]] virtual window::Metrics Current() const noexcept = 0;
@@ -28,6 +30,9 @@ public:
     {
     }
     Status Apply(std::uint64_t token, const window::Control& control) override { return Surface.Apply(token, control); }
+#ifdef __linux__
+    [[nodiscard]] Status CancelPendingPointer(bool capture, bool relative) override;
+#endif
     [[nodiscard]] window::Metrics Current() const noexcept override { return Surface.Current(); }
     [[nodiscard]] window::Capabilities Supported() const noexcept override { return Surface.Supported(); }
 

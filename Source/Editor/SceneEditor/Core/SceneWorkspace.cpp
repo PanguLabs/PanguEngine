@@ -726,7 +726,9 @@ Status SceneWorkspace::Apply(const EditTransaction& edit)
             .After = std::make_shared<const SceneDocument>(std::move(candidate)),
         });
     }
+    History.resize(AppliedChanges);
     History.push_back(std::move(changes));
+    ++AppliedChanges;
     for (const auto& change : History.back())
     {
         Documents.at(change.Asset).Current = change.After;
@@ -737,11 +739,26 @@ Status SceneWorkspace::Apply(const EditTransaction& edit)
 
 Status SceneWorkspace::Undo()
 {
-    if (History.empty())
+    if (!CanUndo())
     {
         return Failure(Reason::kNothingToUndo, {});
     }
-    for (const auto& change : History.back())
+    return Replay(AppliedChanges - 1, false);
+}
+
+Status SceneWorkspace::Redo()
+{
+    if (!CanRedo())
+    {
+        return Failure(Reason::kNothingToRedo, {});
+    }
+    return Replay(AppliedChanges, true);
+}
+
+Status SceneWorkspace::Replay(std::size_t index, bool forward)
+{
+    const auto& changes = History.at(index);
+    for (const auto& change : changes)
     {
         const auto found = Documents.find(change.Asset);
         if (found == Documents.end())
@@ -749,16 +766,17 @@ Status SceneWorkspace::Undo()
             return Failure(Reason::kNotOpen, change.Asset);
         }
         // 关闭后重开可能读到外部改过的版本。
-        if (found->second.Path != change.Path || !found->second.Current || *found->second.Current != *change.After)
+        const auto& expected = forward ? change.Before : change.After;
+        if (found->second.Path != change.Path || !found->second.Current || *found->second.Current != *expected)
         {
             return Failure(Reason::kVersionChanged, change.Asset);
         }
     }
-    for (const auto& change : History.back())
+    for (const auto& change : changes)
     {
-        Documents.at(change.Asset).Current = change.Before;
+        Documents.at(change.Asset).Current = forward ? change.After : change.Before;
     }
-    History.pop_back();
+    AppliedChanges = forward ? index + 1 : index;
     RefreshPreviews();
     return {};
 }

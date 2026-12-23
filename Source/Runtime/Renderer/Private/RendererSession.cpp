@@ -170,6 +170,7 @@ RendererSession::~RendererSession() noexcept
     }
     PG_CHECK(OwnerThread() == std::this_thread::get_id(), "RendererSession must be destroyed on its session thread");
     [[maybe_unused]] const auto closed = Close();
+    PG_CHECK(State == SessionState::kClosed, "RendererSession destruction requires completed surface retirement");
 }
 
 Status RendererSession::Open() noexcept { return Open({}); }
@@ -720,9 +721,14 @@ Result<FrameResult> RendererSession::PresentFrame(LinearColor color, detail::Fra
     {
         return RetireForReattach();
     }
-    if (const auto presented = Backend->PresentImage(); !presented)
+    const auto presented = Backend->PresentImage();
+    if (!presented)
     {
         return FailFrame(presented.error());
+    }
+    if (*presented == detail::PresentResult::kReattach)
+    {
+        return RetireForReattach();
     }
     if (nextAtlas)
     {
@@ -747,7 +753,11 @@ Status RendererSession::Close() noexcept
     const bool recoveryPaused = State == SessionState::kRecoveryPaused;
     if (!recoveryPaused && State != SessionState::kDeviceLostClosed)
     {
-        [[maybe_unused]] const auto retired = RetireAttachment();
+        if (const auto retired = RetireAttachment(); !retired && Attachment != AttachmentState::kNone)
+        {
+            State = SessionState::kClosing;
+            return retired;
+        }
         [[maybe_unused]] const auto closed = CloseDevice();
     }
 
@@ -839,7 +849,14 @@ Status RendererSession::RetireAttachment() noexcept
     {
         if (const auto retired = Backend->RetireSurface(); !retired)
         {
-            [[maybe_unused]] const auto error = ObserveDeviceError(retired.error());
+            const auto error = ObserveDeviceError(retired.error());
+            if (!DeviceLostError())
+            {
+                // 保持窗口借用，下一次 Present 只重试退役。
+                RequestDetach(ActiveSurface);
+                return std::unexpected(
+                    MakeRendererError(RendererStage::kDrain, RendererError::kSurfaceRetirementPending, error.Native()));
+            }
         }
     }
     if (Attachment != AttachmentState::kNone)

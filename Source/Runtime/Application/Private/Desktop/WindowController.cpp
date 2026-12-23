@@ -4,6 +4,9 @@
 #include "Window.h"
 #include "WindowRequests.h"
 #include "WindowTypes.h"
+#ifdef __linux__
+#include "NativeView.h"
+#endif
 #include <optional>
 #include <utility>
 #include <variant>
@@ -58,6 +61,13 @@ bool SameOwner(const WindowPolicy& saved, const WindowPolicy& current)
            saved.SurfaceGeneration == current.SurfaceGeneration && saved.PointerEpoch == current.PointerEpoch;
 }
 } // namespace
+#ifdef __linux__
+Status NativeWindowDriver::CancelPendingPointer(bool capture, bool relative)
+{
+    return window::detail::BorrowNative(Surface).CancelPendingPointer(capture, relative);
+}
+#endif
+
 Status WindowController::Drain()
 {
     std::erase_if(InFlight, [&](const auto& entry) { return !Queue.IsPending(entry.first); });
@@ -225,18 +235,29 @@ Status WindowController::Reconcile()
 }
 Status WindowController::RevokePointer()
 {
+    const auto previous = Driver.Current();
+    const bool hostOwnsCapture = Driver.HostOwnsCapture();
+    const auto owns = [id = previous.Id](const Authorization& authority)
+    { return authority.Latest != 0 && authority.NativeGeneration == id; };
+    const bool capture = !hostOwnsCapture && owns(Capture);
+    const bool relative = owns(Relative);
     Queue.RevokePointer();
     Capture = {};
     Relative = {};
     std::erase_if(InFlight, [&](const auto& entry) { return !Queue.IsPending(entry.first); });
+    const auto canceled = capture || relative ? Driver.CancelPendingPointer(capture, relative) : Status{};
     const auto actual = Driver.Current();
     // 即使约束已由系统解除，也须使旧持有者隐藏的光标重新可见。
     Status visible;
-    if (actual.Id != 0 && !actual.Relative && Driver.Supported().Relative)
+    if (!hostOwnsCapture && actual.Id != 0 && !actual.Relative && Driver.Supported().Relative)
     {
         visible = Driver.Apply(0, window::RelativeMouse{false});
     }
     const auto corrected = Reconcile();
+    if (!canceled)
+    {
+        return canceled;
+    }
     return visible ? corrected : visible;
 }
 bool WindowController::TakeExit() noexcept

@@ -1,5 +1,6 @@
 #pragma once
 #include "DesktopSurface.h"
+#include <Result.h>
 
 namespace pg::window
 {

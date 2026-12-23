@@ -70,8 +70,26 @@ target_compile_options(
 )
 
 set(forgeVulkanConfig "${CMAKE_CURRENT_SOURCE_DIR}/PanguForgeVulkanConfig.h")
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR (ANDROID AND NOT PANGU_ENGINE_PRODUCER))
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(forgeVulkanSource "${CMAKE_CURRENT_BINARY_DIR}/Vulkan.c")
+    pangu_apply_third_party_patch(
+        SOURCE_DIR "${forgeRepo}"
+        RELATIVE_PATH Common_3/Graphics/Vulkan/Vulkan.c
+        PATCH_FILE "${CMAKE_CURRENT_SOURCE_DIR}/Patch/0003-vulkan-present-result.patch"
+        INPUT_SHA256 4e9a33c40b304beec6119f082e25443fd65891c28b0775cca9d61a097b23f5f1
+        OUTPUT_SHA256 e80c267c81592a86eb62383e2420e4e84465fcdff6b6f53aecc2b92513a5927a
+        OUTPUT_FILE "${forgeVulkanSource}"
+    )
+    set_source_files_properties(
+        "${forgeVulkanSource}"
+        PROPERTIES
+            INCLUDE_DIRECTORIES
+                "${forgeCommon}/Graphics/Vulkan"
+    )
+elseif(ANDROID AND NOT PANGU_ENGINE_PRODUCER)
     set(forgeVulkanSource "${forgeCommon}/Graphics/Vulkan/Vulkan.c")
+endif()
+if(forgeVulkanSource)
     set_property(
         SOURCE "${forgeVulkanSource}"
         APPEND PROPERTY COMPILE_OPTIONS -include "${forgeVulkanConfig}"

@@ -5,11 +5,9 @@
 #include "Window.h"
 #include <array>
 #include <basetsd.h>
-#include <chrono>
 #include <cstdint>
 #include <minwindef.h>
 #include <utility>
-#include <vector>
 #include <winnls.h>
 #include <winuser.h>
 
@@ -162,27 +160,9 @@ constexpr auto kScanUsages = std::to_array<std::uint8_t>({
 }
 } // namespace
 
-void DesktopEvents::Push(DesktopEvent event) { Pending.push_back(std::move(event)); }
-std::vector<DesktopEvent> DesktopEvents::Drain() { return std::exchange(Pending, {}); }
-Status DesktopEvents::OnWindow(const window::WindowEvent& event)
-{
-    Push(event);
-    return {};
-}
 Status DesktopEvents::OnMessage(const NativeMessage& message)
 {
     return TranslateMessageInput(message, message.Actual, *this);
-}
-
-void AppendInput(input::DeviceId device, const window::Metrics& metrics, input::EventPayload payload,
-                 DesktopEvents& events)
-{
-    events.Push(input::Event{
-        .Timestamp = std::chrono::steady_clock::now(),
-        .DeviceId = device,
-        .WindowId = metrics.Id,
-        .Payload = std::move(payload),
-    });
 }
 
 void AppendKey(const NativeMessage& message, const window::Metrics& metrics, input::LogicalKey logical,

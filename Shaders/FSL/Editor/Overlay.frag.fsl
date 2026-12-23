@@ -14,7 +14,8 @@ float4 PS_MAIN(OverlayOutput In)
     float4 Out;
     // ImGui 顶点颜色使用 sRGB；交换链 RTV 在混合后负责写入 sRGB。
     float3 srgb = In.Color.rgb;
-    float3 light = lerp(srgb / 12.92f, pow((srgb + 0.055f) / 1.055f, 2.4f), step(0.04045f, srgb));
+    float3 exponent = float3(2.4f, 2.4f, 2.4f);
+    float3 light = lerp(srgb / 12.92f, pow((srgb + 0.055f) / 1.055f, exponent), step(0.04045f, srgb));
     Out = float4(light, In.Color.a) * SampleTex2D(gOverlayAtlas, gSamplerBilinearClamp, In.UV);
     RETURN(Out);
 }

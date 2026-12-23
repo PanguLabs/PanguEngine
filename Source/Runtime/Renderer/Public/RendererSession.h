@@ -64,9 +64,9 @@ public:
     [[nodiscard]] Status Release(SceneId scene, MeshId mesh) noexcept;
     [[nodiscard]] Status Release(SceneId scene, TextureId texture) noexcept;
     [[nodiscard]] Status Release(SceneId scene, MaterialId material) noexcept;
-    // 由 Application 为每次尝试分配新代次，挂接成功后保活窗口至 Detach 或 Close。
+    // 由 Application 为每次尝试分配新代次。挂接成功或回滚报告队列等待失败时，保活窗口至退役完成。
     [[nodiscard]] Status Attach(SurfaceId id, NativeSurface surface, PixelSize size) noexcept;
-    // 会话线程同步解除指定代次的窗口借用。
+    // 会话线程同步解除指定代次的窗口借用。队列等待失败时保留借用，调用方可以重试。
     [[nodiscard]] Status Detach(SurfaceId id) noexcept;
     void RequestDetach(SurfaceId id) noexcept;
     [[nodiscard]] Status SetPaused(bool paused) noexcept;
@@ -83,8 +83,8 @@ public:
                                                          const MeshTransform& transform) noexcept;
     [[nodiscard]] Result<FrameResult> PresentTriangle(LinearColor clearColor,
                                                       const std::array<TriangleVertex, 3>& vertices) noexcept;
-    // 会话线程同步清理并释放进程占用，返回已记录的首个错误。
-    // 终止本次运行并使其场景及资源引用失效。
+    // 会话线程同步清理并释放进程占用，返回已记录的首个错误。完成关闭后场景及资源引用失效。
+    // 队列等待失败时保留进程占用和窗口借用，须重试关闭再销毁会话。
     [[nodiscard]] Status Close() noexcept;
 
 private:

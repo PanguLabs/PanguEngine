@@ -87,7 +87,8 @@ target_compile_definitions(
         PG_PROJECT_LAYOUT="${PANGU_TARGET_KIND}/${PANGU_LINK_MODE}/${CMAKE_BUILD_TYPE}"
         PG_PROJECT_PLATFORM="${platform}"
 )
-if(WIN32 AND (projectGraphicsHost OR (PANGU_TARGET_KIND STREQUAL Editor AND TARGET PanguSceneEditorFrontend)))
+if(((WIN32 OR LINUX) AND projectGraphicsHost)
+    OR (PANGU_TARGET_KIND STREQUAL Editor AND TARGET PanguSceneEditorFrontend))
     target_link_libraries("${projectHostTarget}" PRIVATE Pangu::Window)
     if(importedGameHost)
         # 此目标只编译 LinkedGame.cpp，入口和解码器已经在 GameHostSupport 中。
@@ -148,8 +149,11 @@ if(PANGU_LINK_MODE STREQUAL Modular)
         target_link_libraries("${projectHostTarget}" PRIVATE PanguSceneEditorCore)
         if(TARGET PanguSceneEditorFrontend)
             target_compile_definitions("${projectHostTarget}" PRIVATE PG_PROJECT_DESKTOP_EDITOR)
+            target_sources("${projectHostTarget}" PRIVATE "../../Editor/SceneEditor/Frontend/SceneEditorWindow.cpp")
             target_link_libraries("${projectHostTarget}" PRIVATE PanguSceneEditorFrontend)
-            _pangu_stage_win32_graphics_runtime("${projectHostTarget}")
+            if(WIN32)
+                _pangu_stage_win32_graphics_runtime("${projectHostTarget}")
+            endif()
         endif()
     endif()
     if(IOS AND projectGameTarget)

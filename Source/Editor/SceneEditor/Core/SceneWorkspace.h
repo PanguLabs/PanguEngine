@@ -1,6 +1,7 @@
 #pragma once
 
 #include <SceneContentTypes.h>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
@@ -32,6 +33,7 @@ enum class EditErrorReason : std::uint8_t
     kSaveFailed,
     kNothingToUndo,
     kVersionChanged,
+    kNothingToRedo,
 };
 
 struct OverrideCollision
@@ -136,7 +138,9 @@ public:
     [[nodiscard]] Status Save(scene::AssetId id);
     [[nodiscard]] Status Apply(const EditTransaction& edit);
     [[nodiscard]] Status Undo();
-    [[nodiscard]] bool CanUndo() const noexcept { return !History.empty(); }
+    [[nodiscard]] Status Redo();
+    [[nodiscard]] bool CanUndo() const noexcept { return AppliedChanges != 0; }
+    [[nodiscard]] bool CanRedo() const noexcept { return AppliedChanges < History.size(); }
     [[nodiscard]] bool IsDirty(scene::AssetId id) const;
     [[nodiscard]] std::expected<scene::SceneDocument, scene::ContentIssue> Read(scene::AssetId asset) override;
     [[nodiscard]] scene::Composition Preview(scene::AssetId root);
@@ -162,11 +166,13 @@ private:
     };
 
     [[nodiscard]] static Status Load(scene::AssetId id, Entry& entry);
+    [[nodiscard]] Status Replay(std::size_t index, bool forward);
     void RefreshPreviews();
 
     scene::FieldSchema Schema;
     std::map<scene::AssetId, Entry> Documents;
     std::vector<std::vector<DocumentChange>> History;
+    std::size_t AppliedChanges{};
     std::vector<ScenePlaySession*> Previews;
 };
 } // namespace pg::editor

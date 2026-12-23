@@ -10,7 +10,7 @@
 
 Linux Wayland 窗口取色、Android 真机画面与生命周期验收见 [Renderer 平台呈现验收](Renderer/README.md)。
 
-Windows 桌面实窗、输入和项目双模式验收见[窗口测试](Window/README.md)。各次前台授权结果和手工设备覆盖单独记录。
+Windows 与 Ubuntu 桌面实窗、输入和项目双模式验收见[窗口测试](Window/README.md)。Ubuntu 的环境选择与证据要求见 [Ubuntu Wayland 验收方法](#ubuntu-wayland-验收方法)。
 
 `InputParity.*` 在输入集成目标中对照作者源与真实 Cook 产物，覆盖逐步输入、重开会话与损坏部署。`Input.IndependentProject` 在两个隔离的桌面 Project 构建图内分别验证 Modular 和 Monolithic 的编译、链接、实际加载与退出。`Renderer.Headless` 保留通用工具入口的无输入依赖回归。筛选命令为 `ctest --preset windows-full -R 'InputParity[.]|^(Input[.]IndependentProject|Renderer[.]Headless)$' --no-tests=error --output-on-failure`。[Runtime 输入契约](../wiki/runtime/input.md)
 
@@ -41,7 +41,9 @@ Meta 首版的强类型访问、描述 Pin、真实卸载及 ARM64 移动最终�
 
 `Tests/` 保留测试源码、辅助脚本、夹具定义、必要输入和预期结果。需要版本化的二进制样本应有明确用途和来源；与运行时生成的产物区分。
 
-运行生成的日志、对象、归档、临时工程及缓存归属对应宿主的 BuildRoot。桌面测试在 `<平台 BuildRoot>/Tests/<测试单元>/` 保存生成物，测试单元使用可读的稳定名称。GoogleTest 用例目录保留 `<目标名>.<测试套件名>.<用例名>`，例如 `Tests/PanguMetaContextTests.MetaOwnership.ExistingAliases/`。每个用例在自己的目录运行并写入 `result.xml`。可变夹具在所属目录内生成或从只读输入复制。首次重置使用空目录并写入 `.pangu-test-run`。重跑前核对该标记的目录身份。若固定位置已有未标记的旧结果，整体备份后再运行。普通测试不生成 AbiProfile 收据或兼容证明，不直接修改共享源码中的正式文件。
+运行生成的日志、对象、归档、临时工程及缓存归属对应宿主的 BuildRoot。桌面测试在 `<平台 BuildRoot>/Tests/<测试单元>/` 保存生成物，默认使用完整 CTest 注册名或独立脚本的专项名称。子目录使用完整职责名称，禁止使用含义不明的缩写。Windows 路径过长时先减少嵌套，确需缩写时按[路径命名规范](../wiki/foundation/build-system.md#构建与测试路径命名)记录超限证据和例外。工作目录示例见[测试工作目录](../wiki/foundation/testing.md#测试工作目录)。
+
+GoogleTest 用例目录保留 `<目标名>.<测试套件名>.<用例名>`，例如 `Tests/PanguMetaContextTests.MetaOwnership.ExistingAliases/`。每个用例在自己的目录运行并写入 `result.xml`。可变夹具在所属目录内生成或从只读输入复制。首次重置使用空目录并写入 `.pangu-test-run`。重跑前核对该标记的目录身份。若固定位置已有未标记的旧结果，整体备份后再运行。普通测试不生成 AbiProfile 收据或兼容证明，不直接修改共享源码中的正式文件。
 
 Engine 的桌面测试配置图固定在其平台构建根的 `Tests/Engine`。声明了自有 CTest 用例的 Project 将测试配置图放在自身平台构建根的 `Tests/Project`。Windows Project 平台构建根为 `<项目目录>/Build/Windows`，Linux 和 macOS 分别使用 `~/PanguProjectBuild/<项目名>/Linux` 和 `~/PanguProjectBuild/<项目名>/macOS`。各用例在所属平台构建根的 `Tests/<用例名>` 执行。
 
@@ -156,6 +158,22 @@ Module 基准的三桌面构建入口与采样命令见 [Benchmark 说明](../Be
 
 桌面 `<platform>-tests` preset 在 `<平台 BuildRoot>/Tests/Engine/` 配置 Engine 测试图。需要构建内置项目的专项显式选择清单，并对项目配置根调用正式目标。ProjectIntegration 的 BuildReuse 验证共享 Editor 的清单枚举和构建复用。[构建系统集成测试](BuildSystem/README.md)
 
+### Ubuntu Wayland 验收方法
+
+按[桌面验收规范](../wiki/foundation/testing.md#ubuntu-wayland-桌面验收)选择环境。一次验收可以复用同一份部署包，分别记录两层结果。
+
+| 层次 | 运行方式 | 重点检查 |
+| --- | --- | --- |
+| 自动化回归 | 在私有嵌套 Sway 中运行现有实窗 CTest，使用独立项目副本、布局和输入席位 | 窗口尺寸与模式、合成输入、截图取色、编辑与试玩流程 |
+| 真机最终验收 | 启动已部署的 Game 和 Editor，直接连接 Ubuntu on Wayland 登录会话的 GNOME / Mutter | 实际显示器上的 Vulkan 画面、缩放与拾取、输入法候选定位、跨应用剪贴板、焦点与指针捕获、最小化与恢复 |
+
+1. 按 [Ubuntu 桌面操作指南](../docs/misc/unlock-ubuntu-screen.md)确认 `seat0` 的活动用户和 Wayland 会话。核对实际显示输出、`XDG_RUNTIME_DIR` 和 `WAYLAND_DISPLAY`。仅从 GNOME 终端启动 CTest 不会改变观察器创建的嵌套环境。
+2. 在原生桌面用 `cua-driver` 按 PID 和窗口 ID 确认目标。输入前复核前台归属，失焦或身份不明时停止输入。自动操作受限时可手工核验，并注明操作方式。合成按键驱动真实输入法可以验证预编辑与提交，实体键鼠和手柄另行记录。
+3. 区分普通失焦、遮挡和系统最小化。核对窗口可见性、`suspended` 与恢复事件的到达时机、模拟步数和呈现计数，确认恢复后出现新画面。仅凭计数停止无法排除 Vulkan 等待，也无法证明引擎已处理挂起通知。
+4. 按轮次注明源码与部署版本、直接连接的合成器及版本、物理或虚拟输出、缩放、GPU、输入法、输入来源和证据路径。桌面不可用时可按[虚拟显示指南](../docs/misc/ubuntu-wayland-virtual-display.md)继续隔离回归，单列原生桌面待验项。结束后恢复原桌面状态。
+
+专项命令见[窗口](Window/README.md#ubuntu-wayland)、[渲染](Renderer/README.md#linux-wayland-桌面验收)和[场景编辑器](SceneGraph/README.md#ubuntu-wayland)。
+
 ## 双模式 ModuleManager 验收
 
 桌面默认 Modular。修改原生模块库加载、Query 或 Module 与 EngineHost 的跨模式行为时，按需运行 Game 模块与宿主专项。修改父模式、目标类型或同目录模式切换时，先构建两套 Game Release 的 `PanguEngineTargets`，再串行运行 Matrix 和 Switch。修改部署、搬移或清理时，在 Linux 或 macOS 运行 RuntimeDeployment。[Game 模块与宿主专项](Module/README.md#game-模块与宿主专项) · [链接模式和运行库部署命令](BuildSystem/README.md#模块链接模式专项)
@@ -188,6 +206,6 @@ ProjectBehavior 复用启用测试目标的 Game Monolithic 消费图，直接�
 
 `SceneGraph.ProjectScene` 在桌面 Full 上构建并启动真实 Docking 部署包，验证 Cook 后的场景与无 GPU World、Editor 预览和试玩一致。用例记录桌面实际呈现结果。macOS 无渲染设备时验证包启动和 World 一致性。移动端的最终链接、包成员与设备运行分别记录。[ECS 桌面验收](ECS/README.md#桌面运行)
 
-Windows 实窗验收由 [SceneGraph.InteractiveEditor](SceneGraph/README.md) 驱动，使用隔离的 OriginGame 项目和生产构建图，按实际客户区识别控件和采样场景。
+Windows 和 Linux 编辑器实窗验收使用 `cmake -P Tests/SceneGraph/InteractiveEditor.cmake`，Linux GPU 恢复使用 `cmake -P Tests/SceneGraph/WaylandRecovery.cmake`。两项均不注册 CTest，详见[执行说明](SceneGraph/README.md)。Windows 交互验收由 PowerShell 驱动，使用隔离的 OriginGame 项目和生产构建图，按实际客户区识别控件和采样场景。
 
 用例目录保留完整 CTest 名称，例如 `Tests/PluginIntegration.BuildToolConfigure/`、`Tests/TestInfrastructure.Registration/` 和 `Tests/Renderer.ProjectShaders/`。目录名中无法直接作为文件名的字符替换为 `_`。同级 `.owner` 文件记录完整 CTest 名称，配置或发现时检查目录归属。BuildTools 的独立测试图位于 `Tests/<工具名>/`，各工具组在 `Tests/BuildTools.<工具名>.<组名>/` 写入 `ctest.log` 和 CTest 生成的 `result.xml`。

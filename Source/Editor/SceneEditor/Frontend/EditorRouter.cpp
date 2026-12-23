@@ -167,7 +167,12 @@ pg::Status EditorRouter::Dispatch(const app::detail::DesktopEvent& event, UiHit 
         }
         return Desktop.Dispatch(event, editor);
     }
-    const auto& sample = std::get<input::Event>(event);
+    const auto* text = std::get_if<app::detail::DesktopTextEvent>(&event);
+    if (text != nullptr && (text->Session.expired() || Focus() != InputFocus::kEditor))
+    {
+        return {};
+    }
+    const auto& sample = text != nullptr ? text->Sample : std::get<input::Event>(event);
     const auto route = Route(sample, hit);
     std::optional<input::ContextId> receiver;
     if (route == InputRoute::kEditor)
@@ -206,7 +211,14 @@ pg::Status EditorRouter::Dispatch(const app::detail::DesktopEvent& event, UiHit 
     }
     for (const auto& raw : step->RawEvents())
     {
-        Platform.Feed(raw);
+        if (text != nullptr)
+        {
+            Platform.FeedText(raw, text->Session);
+        }
+        else
+        {
+            Platform.Feed(raw);
+        }
     }
     return Desktop.System().EndStep(*editor);
 }

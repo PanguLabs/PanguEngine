@@ -1,15 +1,17 @@
 #pragma once
 
+#include "DesktopDevice.h" // IWYU pragma: export
 #include "DesktopEvents.h"
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <optional>
 #include <span>
+#include <string_view>
 
 namespace pg::app::detail
 {
 using window::detail::NativeMessage;
-inline constexpr input::DeviceId kKeyboardDevice = 1;
-inline constexpr input::DeviceId kMouseDevice = 2;
-void AppendInput(input::DeviceId device, const window::Metrics& metrics, input::EventPayload payload,
-                 DesktopEvents& events);
 [[nodiscard]] Status TranslateMessageInput(const NativeMessage& message, const window::Metrics& metrics,
                                            DesktopEvents& events);
 void AppendKey(const NativeMessage& message, const window::Metrics& metrics, input::LogicalKey logical,
@@ -23,7 +25,7 @@ struct CompositionUpdate
     std::optional<std::wstring_view> Result = std::nullopt;
     std::optional<std::wstring_view> Preedit = std::nullopt;
     std::optional<std::size_t> Cursor = std::nullopt;
-    std::optional<std::span<const BYTE>> Attributes = std::nullopt;
+    std::optional<std::span<const std::uint8_t>> Attributes = std::nullopt;
 };
 [[nodiscard]] Status ApplyComposition(const CompositionUpdate& update, const window::Metrics& metrics,
                                       DesktopEvents& events);

@@ -8,6 +8,10 @@ if(NOT PANGU_ENGINE_ALLOW_LOCAL_OVERRIDE)
 endif()
 
 function(_pangu_build_renderer_project target)
+    set(kind Game)
+    if(ARGV1 STREQUAL "Editor")
+        set(kind Editor)
+    endif()
     set(graphics OFF)
     set(triangle OFF)
     set(triangleLink OFF)
@@ -70,7 +74,7 @@ function(_pangu_build_renderer_project target)
             "-DCMAKE_C_COMPILER:FILEPATH=${CMAKE_C_COMPILER}" "-DCMAKE_CXX_COMPILER:FILEPATH=${CMAKE_CXX_COMPILER}"
             "-DCMAKE_BUILD_TYPE:STRING=${buildType}" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DBUILD_TESTING=OFF
             "-DPANGU_ENGINE_SOURCE_DIR:PATH=${PANGU_ENGINE_SOURCE_DIR}"
-            "-DPANGU_ENGINE_BUILD_ROOT:PATH=${producer}" -DPANGU_TARGET_KIND=Game
+            "-DPANGU_ENGINE_BUILD_ROOT:PATH=${producer}" "-DPANGU_TARGET_KIND=${kind}"
             "-DPANGU_ENGINE_ALLOW_LOCAL_OVERRIDE:BOOL=${PANGU_ENGINE_ALLOW_LOCAL_OVERRIDE}"
             "-DPANGU_LINK_MODE:STRING=${PANGU_LINK_MODE}" "-DPANGU_RENDERER_TEST_GRAPHICS:BOOL=${graphics}"
             "-DPANGU_RENDERER_TEST_TRIANGLE:BOOL=${triangle}" "-DPANGU_RENDERER_TEST_TRIANGLE_LINK:BOOL=${triangleLink}"
@@ -90,13 +94,16 @@ function(_pangu_build_renderer_project target)
     if(unrelatedGame)
         message(FATAL_ERROR "Building ${target} produced unrelated project Game artifacts: ${unrelatedGame}")
     endif()
+    set(rendererHeadless OFF)
     if(target STREQUAL CheckContext OR target STREQUAL InputConsumer)
         file(GLOB rendererLibraries "${producer}/Bin/*PanguRenderer*" "${producer}/Lib/*PanguRenderer*"
             "${producer}/Bin/*PanguWindow*" "${producer}/Lib/*PanguWindow*")
         if(rendererLibraries)
             message(FATAL_ERROR "The headless consumer built graphical artifacts: ${rendererLibraries}")
         endif()
+        set(rendererHeadless ON)
     endif()
+    set(rendererHeadless "${rendererHeadless}" PARENT_SCOPE)
     set(rendererProducerBuild "${producer}" PARENT_SCOPE)
     set(rendererProjectBuild "${projectBuild}" PARENT_SCOPE)
     set(rendererProjectRunRoot "${PANGU_TEST_ROOT}" PARENT_SCOPE)
@@ -117,6 +124,9 @@ function(_pangu_run_relocated_unix requiredModule)
             LD_DEBUG=libs
         )
         set(loadPrefix "calling init:")
+    endif()
+    if(rendererHeadless)
+        list(PREPEND loaderEnv --unset=DISPLAY --unset=WAYLAND_DISPLAY --unset=WAYLAND_SOCKET)
     endif()
     set(offline "${rendererProjectRunRoot}/OfflineBuild")
     set(offlineProducer "${rendererProjectRunRoot}/OfflineEngineBuild")

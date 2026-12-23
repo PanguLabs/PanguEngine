@@ -20,6 +20,7 @@ struct Drawable
 {
     renderer::NativeSurface Surface;
     renderer::PixelSize Size;
+    bool OutsideOutputs{};
 };
 
 // 仅在 Renderer 会话线程使用。宿主须在释放原生窗口前成功退休或关闭会话。
@@ -59,5 +60,6 @@ private:
     std::uint64_t AttachedGeneration{};
     bool Released{};
     bool Paused{};
+    bool AttachRollbackPending{};
 };
 } // namespace pg::app::detail

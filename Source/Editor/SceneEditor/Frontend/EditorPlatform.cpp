@@ -1,9 +1,7 @@
-#include <windows.h> // IWYU pragma: keep
-
+#include "EditorPlatform.h"
 #include "EditorInput.h"
 #include "EditorOverlay.h"
 #include "EditorPanels.h"
-#include "EditorPlatform.h"
 #include <InputEvent.h>
 #include <ModuleError.h>
 #include <Result.h>
@@ -14,6 +12,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <filesystem>
 #include <fstream>
@@ -21,11 +20,10 @@
 #include <imgui_internal.h>
 #include <iterator>
 #include <memory>
-#include <minwindef.h>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
-#include <sysinfoapi.h>
 #include <system_error>
 #include <utility>
 #include <variant>
@@ -164,33 +162,6 @@ EditorPlatform& Backend(const ImGuiContext* context)
 {
     return *static_cast<EditorPlatform*>(context->IO.BackendPlatformUserData);
 }
-std::string MergeFont(ImFontAtlas& fonts)
-{
-    fonts.AddFontDefaultVector();
-    std::array<wchar_t, MAX_PATH> root{};
-    const auto length = GetWindowsDirectoryW(root.data(), static_cast<UINT>(root.size()));
-    if (length > 0 && length < root.size())
-    {
-        for (const auto* file : {"msyh.ttc", "simsun.ttc", "simhei.ttf"})
-        {
-            const auto path = std::filesystem::path(root.data()) / "Fonts" / file;
-            std::error_code error;
-            if (!std::filesystem::is_regular_file(path, error))
-            {
-                continue;
-            }
-            ImFontConfig config;
-            config.MergeMode = true;
-            const auto utf8 = path.u8string();
-            const std::string name(utf8.begin(), utf8.end());
-            if (fonts.AddFontFromFileTTF(name.c_str(), 16.F, &config) != nullptr)
-            {
-                return "中文字体 " + name;
-            }
-        }
-    }
-    return "未找到中文字体，部分汉字将显示为缺字";
-}
 } // namespace
 EditorPlatform::~EditorPlatform()
 {
@@ -222,7 +193,8 @@ pg::Status EditorPlatform::Open(window::Window& window, std::string layout)
     auto& style = ImGui::GetStyle();
     style.Colors[ImGuiCol_WindowBg] = {0.10F, 0.11F, 0.14F, 1.0F};
     style.Colors[ImGuiCol_TitleBgActive] = {0.18F, 0.25F, 0.37F, 1.0F};
-    Message = MergeFont(*io.Fonts);
+    io.Fonts->AddFontDefaultVector();
+    Message = MergePlatformFont(*io.Fonts);
     auto& hooks = ImGui::GetPlatformIO();
     hooks.Platform_GetClipboardTextFn = [](ImGuiContext* context) -> const char*
     {
@@ -244,30 +216,48 @@ pg::Status EditorPlatform::Open(window::Window& window, std::string layout)
             self.Message = "写入剪贴板失败";
         }
     };
-    hooks.Platform_SetImeDataFn = [](ImGuiContext* context, ImGuiViewport*, ImGuiPlatformImeData* data)
-    {
-        auto& self = Backend(context);
-        if (!data->WantVisible)
-        {
-            self.EndText();
-            return;
-        }
-        if (self.Native->Current().Id == 0)
-        {
-            return;
-        }
-        self.TextActive = true;
-        if (!self.Native->SetTextInput(true, {.X = data->InputPos.x, .Y = data->InputPos.y}, data->InputLineHeight))
-        {
-            self.Message = "输入法候选框定位失败";
-        }
-    };
+    // 默认回调只在 IME 数据变化时运行。控件身份变化也必须结束原生会话。
+    hooks.Platform_SetImeDataFn = nullptr;
+    ImGuiContextHook imeHook;
+    imeHook.Type = ImGuiContextHookType_EndFramePost;
+    imeHook.Callback = [](ImGuiContext* context, ImGuiContextHook*) { Backend(context).UpdateTextInput(); };
+    ImGui::AddContextHook(Context, &imeHook);
     return {};
 }
+
+void EditorPlatform::UpdateTextInput()
+{
+    const auto& data = Context->PlatformImeData;
+    const auto id = data.WantVisible && Context->InputTextState.ID == Context->ActiveId ? Context->ActiveId : 0;
+    if (id != TextWidget)
+    {
+        EndText();
+        TextWidget = id;
+    }
+    if (id == 0 || Native->Current().Id == 0)
+    {
+        return;
+    }
+    const auto& previous = Context->PlatformImeDataPrev;
+    if (TextActive && data.InputPos.x == previous.InputPos.x && data.InputPos.y == previous.InputPos.y &&
+        data.InputLineHeight == previous.InputLineHeight)
+    {
+        return;
+    }
+    TextActive = true;
+    if (!Native->SetTextInput(true, {.X = data.InputPos.x, .Y = data.InputPos.y}, data.InputLineHeight))
+    {
+        Message = "输入法候选框定位失败";
+    }
+}
+
 void EditorPlatform::EndText()
 {
     Composition.clear();
     Selection = {};
+    TextWidget = 0;
+    PendingText.clear();
+    PreeditSession.reset();
     constexpr window::Point kOrigin{};
     if (std::exchange(TextActive, false) && !Native->SetTextInput(false, kOrigin, 0))
     {
@@ -291,8 +281,7 @@ bool EditorPlatform::AnyButtonDown() const noexcept
 }
 void EditorPlatform::UpdateCapture(bool enabled)
 {
-    const auto metrics = Native->Current();
-    if (metrics.Id != 0 && metrics.Captured != enabled && !Native->Apply(0, window::Capture{.Enabled = enabled}))
+    if (!detail::UpdatePointerCapture(*Native, enabled))
     {
         Message = "更新编辑器鼠标捕获失败";
     }
@@ -420,6 +409,7 @@ void EditorPlatform::Feed(const input::Event& event)
     }
     else if (const auto* composition = std::get_if<input::TextCompositionEvent>(&payload))
     {
+        PreeditSession.reset();
         Composition = composition->Text;
         Selection = {};
     }
@@ -428,6 +418,106 @@ void EditorPlatform::Feed(const input::Event& event)
         Selection = *selection;
     }
 }
+
+void EditorPlatform::FeedText(const input::Event& event, const TextSession& session)
+{
+    if (TextWidget == 0 || session.expired())
+    {
+        return;
+    }
+    if (const auto* text = std::get_if<input::TextCommitEvent>(&event.Payload))
+    {
+        Composition.clear();
+        Selection = {};
+        PendingText.push_back({.Text = text->Text, .Session = session, .BeforeEvent = Context->InputEventsNextEventId});
+        return;
+    }
+    Feed(event);
+    if (std::holds_alternative<input::TextCompositionEvent>(event.Payload))
+    {
+        PreeditSession = session;
+    }
+}
+
+bool EditorPlatform::InputText(const char* label, const char* hint, std::span<char> buffer, int flags)
+{
+    const auto draw = [&] { return ImGui::InputTextWithHint(label, hint, buffer.data(), buffer.size(), flags); };
+    const auto* context = ImGui::GetCurrentContext();
+    if (context->IO.BackendPlatformName != kBackend)
+    {
+        return draw();
+    }
+    auto& self = Backend(context);
+    if (self.PendingText.empty() || self.TextWidget != context->ActiveId || self.TextWidget != ImGui::GetID(label))
+    {
+        return draw();
+    }
+    const auto before = [](unsigned left, unsigned right) { return static_cast<std::int32_t>(left - right) < 0; };
+    const auto nextEvent =
+        context->InputEventsQueue.empty() ? context->InputEventsNextEventId : context->InputEventsQueue.front().EventId;
+    const auto end = std::ranges::find_if(self.PendingText, [&](const TextCommit& commit)
+                                          { return before(nextEvent, commit.BeforeEvent); });
+    if (end == self.PendingText.begin())
+    {
+        return draw();
+    }
+    // 普通字符由 ImGui 逐帧分发。按事件 ID 合并当前帧可达的系统提交，且只对所属控件生效。
+    auto& characters = ImGui::GetIO().InputQueueCharacters;
+    const std::span ordinary{characters.Data, static_cast<std::size_t>(characters.Size)};
+    ImVector<ImWchar> combined;
+    std::size_t copied{};
+    for (auto commit = self.PendingText.begin(); commit != end; ++commit)
+    {
+        if (commit->Session.expired())
+        {
+            continue;
+        }
+        const auto after = std::ranges::count_if(
+            context->InputEventsTrail, [&](const ImGuiInputEvent& event)
+            { return event.Type == ImGuiInputEventType_Text && !before(event.EventId, commit->BeforeEvent); });
+        const auto split = ordinary.size() - std::min(ordinary.size(), static_cast<std::size_t>(after));
+        for (const auto character : ordinary.subspan(copied, split - copied))
+        {
+            combined.push_back(character);
+        }
+        copied = split;
+        for (std::string_view remaining = commit->Text; !remaining.empty();)
+        {
+            unsigned codepoint{};
+            const auto used =
+                ImTextCharFromUtf8(&codepoint, std::to_address(remaining.begin()), std::to_address(remaining.end()));
+            if (used <= 0)
+            {
+                break;
+            }
+            combined.push_back(
+                static_cast<ImWchar>(codepoint <= IM_UNICODE_CODEPOINT_MAX ? codepoint : IM_UNICODE_CODEPOINT_INVALID));
+            remaining.remove_prefix(static_cast<std::size_t>(used));
+        }
+    }
+    self.PendingText.erase(self.PendingText.begin(), end);
+    for (const auto character : ordinary.subspan(copied))
+    {
+        combined.push_back(character);
+    }
+    characters.swap(combined);
+    const bool changed = draw();
+    if (!characters.empty())
+    {
+        characters.swap(combined);
+    }
+    return changed;
+}
+
+std::string_view EditorPlatform::Preedit() const noexcept
+{
+    if (PreeditSession && (PreeditSession->expired() || TextWidget != Context->ActiveId))
+    {
+        return {};
+    }
+    return Composition;
+}
+
 bool EditorPlatform::HasPreedit()
 {
     const auto* context = ImGui::GetCurrentContext();
@@ -444,7 +534,7 @@ void EditorPlatform::DrawPreedit()
 void EditorPlatform::DrawComposition() const
 {
     const auto& ime = Context->PlatformImeData;
-    if (!ime.WantVisible || Composition.empty())
+    if (!ime.WantVisible || Preedit().empty())
     {
         return;
     }

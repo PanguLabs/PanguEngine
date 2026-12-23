@@ -13,7 +13,6 @@
 #include <utility>
 #include <variant>
 #include <winerror.h>
-#include <xinput.h>
 
 namespace pg::app::detail
 {
@@ -57,7 +56,12 @@ TEST_F(DesktopPad, HeldReconnect)
     Open({Bind(Describe(kInteract), DeviceKind::kGamepad, GamepadButton::kFaceSouth)});
     Poll();
     auto& pad = Source.Slots.front();
-    pad = {.Connected = true, .Buttons = XINPUT_GAMEPAD_A, .RightStick = {.X = 12345, .Y = 0}, .Name = "pad"};
+    pad = {
+        .Connected = true,
+        .Buttons = GamepadButtonMask(GamepadButton::kFaceSouth),
+        .RightStick = {.X = 12345, .Y = 0},
+        .Name = "pad",
+    };
     Poll();
     Poll();
     const auto first = System.BeginStep(Id);
@@ -76,7 +80,7 @@ TEST_F(DesktopPad, HeldReconnect)
     ASSERT_TRUE(System.EndStep(Id));
     pad = {.Connected = true, .Name = "pad"};
     Poll();
-    pad.Buttons = XINPUT_GAMEPAD_A;
+    pad.Buttons = GamepadButtonMask(GamepadButton::kFaceSouth);
     Poll();
     const auto next = System.BeginStep(Id);
     ASSERT_TRUE(next);
@@ -90,7 +94,7 @@ TEST_F(DesktopPad, HeldReconnect)
     EXPECT_TRUE(lost->Canceled(kInteract));
     ASSERT_EQ(lost->RawEvents().size(), 1U);
     ASSERT_TRUE(System.EndStep(Id));
-    pad = {.Connected = true, .Buttons = XINPUT_GAMEPAD_A, .Name = "replacement"};
+    pad = {.Connected = true, .Buttons = GamepadButtonMask(GamepadButton::kFaceSouth), .Name = "replacement"};
     auto& other = Source.Slots.at(1);
     other.Connected = true;
     Poll();
@@ -100,7 +104,7 @@ TEST_F(DesktopPad, HeldReconnect)
     ASSERT_TRUE(System.EndStep(Id));
     pad.Buttons = 0;
     Poll();
-    pad.Buttons = other.Buttons = XINPUT_GAMEPAD_A;
+    pad.Buttons = other.Buttons = GamepadButtonMask(GamepadButton::kFaceSouth);
     Poll();
     pad = {};
     Poll();
@@ -117,7 +121,10 @@ TEST_F(DesktopPad, AxisSample)
     pad.Connected = true;
     ASSERT_TRUE(Events.PollGamepads(Source));
     ASSERT_EQ(Events.Drain().size(), 1U);
-    pad.Buttons = XINPUT_GAMEPAD_Y | XINPUT_GAMEPAD_A | 0x0400;
+    constexpr std::uint16_t kUnknownButtonBit = 0x8000;
+    constexpr std::uint16_t kFaceButtons =
+        GamepadButtonMask(GamepadButton::kFaceNorth) | GamepadButtonMask(GamepadButton::kFaceSouth);
+    pad.Buttons = kFaceButtons | kUnknownButtonBit;
     pad.LeftTrigger = 1;
     pad.RightTrigger = 255;
     pad.LeftStick = {.X = -32768, .Y = 32767};

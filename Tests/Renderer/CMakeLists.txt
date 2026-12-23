@@ -1,5 +1,9 @@
 cmake_minimum_required(VERSION 4.0)
 
+if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    message(FATAL_ERROR "PanguRendererTests requires Clang; found '${CMAKE_CXX_COMPILER_ID}'.")
+endif()
+
 if(APPLE AND NOT IOS)
     _pangu_enable_apple_graphics_languages()
 endif()
@@ -13,18 +17,34 @@ pangu_require_googletest(RTTI ON)
 
 add_executable(PanguRendererTests SessionTests.cpp RenderSceneTests.cpp SceneDrawDataTests.cpp ForgeFileLoadTests.cpp)
 target_include_directories(PanguRendererTests PRIVATE "${PROJECT_SOURCE_DIR}/Source/ThirdParty/TheForge")
+if(WIN32 OR LINUX)
+    target_sources(PanguRendererTests PRIVATE OverlayUploadTests.cpp)
+endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_sources(
         PanguRendererTests
         PRIVATE
-            WaylandConfigurationTests.cpp
             SurfacePresentQueueTests.cpp
+            VulkanOverlayPresentTests.cpp
+            "${PROJECT_SOURCE_DIR}/Source/Runtime/Renderer/Private/Backends/ForgeOverlay.cpp"
+            "${PROJECT_SOURCE_DIR}/Source/Runtime/Renderer/Private/Backends/ForgeOverlayVulkan.cpp"
     )
-    target_link_libraries(PanguRendererTests PRIVATE ThirdParty::TheForge)
     target_include_directories(
         PanguRendererTests
         PRIVATE
-            "${PROJECT_SOURCE_DIR}/Source/Runtime/Application/Private/Platform"
+            "${PROJECT_SOURCE_DIR}/Shaders/FSL"
+            "${PROJECT_SOURCE_DIR}/Source/Runtime/Application/Private/Desktop"
+    )
+    target_link_libraries(PanguRendererTests PRIVATE ThirdParty::TheForge)
+    # 测试使用真实 ForgeOverlay 方法，把原生销毁调用重定向到生命周期探针。
+    # C++ 符号对应当前 Linux ABI 下的 Forge removeResource(Texture*) 重载。
+    target_link_options(
+        PanguRendererTests
+        PRIVATE
+            "LINKER:--wrap=removeDescriptorSet"
+            "LINKER:--wrap=_Z14removeResourceP7Texture"
+            "LINKER:--wrap=removeSwapChain"
+            "LINKER:--wrap=exitSemaphore"
     )
 endif()
 if(APPLE AND NOT IOS)
@@ -97,7 +117,7 @@ pangu_register_gtest(
         regression
 )
 
-if(WIN32 AND PANGU_BUILD_TRIANGLE_SHADER_CHECK)
+if((WIN32 OR LINUX) AND PANGU_BUILD_TRIANGLE_SHADER_CHECK)
     include("${PROJECT_SOURCE_DIR}/cmake/PanguTriangleShaders.cmake")
     pangu_add_triangle_shaders(TARGET PanguOverlayShaderCheck BUILD_ROOT "${CMAKE_BINARY_DIR}" OVERLAY_SHADERS)
 endif()

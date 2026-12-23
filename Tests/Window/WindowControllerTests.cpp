@@ -42,6 +42,13 @@ public:
         return {};
     }
     [[nodiscard]] window::Metrics Current() const noexcept override { return Actual; }
+    [[nodiscard]] bool HostOwnsCapture() const noexcept override { return HostCapturing; }
+    [[nodiscard]] Status CancelPendingPointer(bool capture, bool relative) override
+    {
+        Actual.Captured = Actual.Captured && !capture;
+        Actual.Relative = Actual.Relative && !relative;
+        return {};
+    }
     [[nodiscard]] window::Capabilities Supported() const noexcept override
     {
         return {.Title = true, .Size = true, .Display = true, .Capture = true, .Relative = true};
@@ -50,6 +57,7 @@ public:
     window::Metrics Actual{.Id = 1, .Focused = true};
     bool FailDispatch{};
     bool DeferExecution{};
+    bool HostCapturing{};
     std::thread::id Execution;
     std::vector<std::uint64_t> Calls;
 };
@@ -246,6 +254,28 @@ TEST(WindowControl, ExitConsumedOnce)
     queue.End();
     EXPECT_EQ(exit.State(), RequestState::kSucceeded);
     EXPECT_EQ(other.State(), RequestState::kCanceled);
+}
+
+TEST(WindowControl, StopPreservesHostCapture)
+{
+    RequestQueue queue;
+    const auto endpoint = queue.Begin(true);
+    queue.Update({.Active = true, .Focused = true, .SurfaceGeneration = 1});
+    DelayedDriver driver;
+    WindowController controller(queue, driver);
+    const auto relative = endpoint.Submit(SetRelativeMouse{true});
+    ASSERT_TRUE(relative);
+    ASSERT_TRUE(controller.Drain());
+    const auto stale = driver.Current();
+    driver.HostCapturing = true;
+    driver.Actual.Captured = true;
+    queue.End();
+    ASSERT_TRUE(controller.RevokePointer());
+    EXPECT_EQ(relative->State(), RequestState::kCanceled);
+    EXPECT_TRUE(driver.Actual.Captured);
+    EXPECT_FALSE(driver.Actual.Relative);
+    ASSERT_TRUE(controller.OnConfirmation({relative->Id(), stale, window::Outcome::kSucceeded}));
+    EXPECT_TRUE(driver.Actual.Captured);
 }
 
 TEST(WindowControl, FocusAndMissingReceipt)

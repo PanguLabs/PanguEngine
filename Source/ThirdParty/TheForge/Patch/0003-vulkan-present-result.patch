@@ -1,0 +1,76 @@
+diff --git a/Common_3/Graphics/Vulkan/Vulkan.c b/Common_3/Graphics/Vulkan/Vulkan.c
+--- a/Common_3/Graphics/Vulkan/Vulkan.c
++++ b/Common_3/Graphics/Vulkan/Vulkan.c
+@@ -5250,7 +5250,8 @@
+     descColor.mClearValue = pDesc->mColorClearValue;
+     descColor.mSampleCount = SAMPLE_COUNT_1;
+     descColor.mSampleQuality = 0;
+-    descColor.mStartState = RESOURCE_STATE_PRESENT;
++    // Leave WSI images undefined until the application has acquired them.
++    descColor.mStartState = RESOURCE_STATE_UNDEFINED;
+     descColor.mNodeIndex = pRenderer->mUnlinkedRendererIndex;
+
+     char buffer[32] = { 0 };
+@@ -6003,7 +6004,10 @@
+     // Unlike DX12, Vulkan textures start in undefined layout.
+     // To keep in line with DX12, we transition them to the specified layout manually so app code doesn't have to worry about this
+     // Render targets wont be created during runtime so this overhead will be minimal
+-    TransitionInitialLayout(pRenderer, pRenderTarget->pTexture, pDesc->mStartState);
++    if (pDesc->mStartState != RESOURCE_STATE_UNDEFINED)
++    {
++        TransitionInitialLayout(pRenderer, pRenderTarget->pTexture, pDesc->mStartState);
++    }
+
+ #if defined(USE_MSAA_RESOLVE_ATTACHMENTS)
+     if (pDesc->mFlags & TEXTURE_CREATION_FLAG_CREATE_RESOLVE_ATTACHMENT)
+@@ -8913,7 +8917,7 @@
+     releaseMutex(pQueue->mVk.pSubmitMutex);
+ }
+
+-void queuePresent(Queue* pQueue, const QueuePresentDesc* pDesc)
++static VkResult queuePresentImpl(Queue* pQueue, const QueuePresentDesc* pDesc, bool assertUnexpectedError)
+ {
+     ASSERT(pDesc);
+
+@@ -8938,7 +8942,7 @@
+
+ #if defined(QUEST_VR)
+         OpenXRVKQueuePresent(pDesc);
+-        return;
++        return VK_SUCCESS;
+ #endif // QUEST_VR
+
+         ASSERT(pQueue);
+@@ -9005,11 +9009,30 @@
+         }
+         else if (vk_res != VK_SUCCESS && vk_res != VK_SUBOPTIMAL_KHR)
+         {
+-            ASSERT(0);
++            if (assertUnexpectedError)
++            {
++                ASSERT(0);
++            }
++            else
++            {
++                LOGF(eERROR, "vkQueuePresentKHR returned %d", vk_res);
++            }
+         }
+
+         releaseMutex(pQueue->mVk.pSubmitMutex);
+-    }
++        return vk_res;
++    }
++    return VK_ERROR_INITIALIZATION_FAILED;
++}
++
++VkResult panguQueuePresentWithResult(Queue* pQueue, const QueuePresentDesc* pDesc)
++{
++    return queuePresentImpl(pQueue, pDesc, false);
++}
++
++void queuePresent(Queue* pQueue, const QueuePresentDesc* pDesc)
++{
++    (void)queuePresentImpl(pQueue, pDesc, true);
+ }
+
+ void waitForFences(Renderer* pRenderer, uint32_t fenceCount, Fence** ppFences)

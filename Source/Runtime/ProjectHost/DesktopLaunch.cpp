@@ -9,6 +9,8 @@
 #include <Result.h>
 #include <WindowTypes.h>
 
+#include <algorithm>
+#include <array>
 #include <cstdint>
 #include <expected>
 #include <limits>
@@ -33,22 +35,26 @@ std::unexpected<Error> Fail(std::string& error, std::string message)
     return std::unexpected(Error{ErrorDomainId::Constant<0x70672e6c61756e63ULL>(), 1});
 }
 
-bool IsGameFlag(std::wstring_view value)
+bool IsFlag(GameArgument value, std::string_view flag) { return std::ranges::equal(value, flag); }
+
+bool IsGameFlag(GameArgument value)
 {
-    return value == L"--width" || value == L"--height" || value == L"--project" || value == L"--scene" ||
-           value == L"--windowed" || value == L"--fullscreen";
+    constexpr std::array<std::string_view, 6> kFlags{
+        "--width", "--height", "--project", "--scene", "--windowed", "--fullscreen",
+    };
+    return std::ranges::any_of(kFlags, [value](std::string_view flag) { return IsFlag(value, flag); });
 }
 
-std::optional<std::uint32_t> ParseSize(std::wstring_view value)
+std::optional<std::uint32_t> ParseSize(GameArgument value)
 {
     std::uint32_t size{};
     for (const auto character : value)
     {
-        if (character < L'0' || character > L'9')
+        if (character < '0' || character > '9')
         {
             return {};
         }
-        const auto digit = static_cast<std::uint32_t>(character - L'0');
+        const auto digit = static_cast<std::uint32_t>(character - '0');
         if (size > (kMaxSize - digit) / 10U)
         {
             return {};
@@ -115,7 +121,7 @@ Status ReadMappings(const Json& assets, const Json& input, input::InputManifest&
 }
 } // namespace
 
-Result<GameArguments> ParseGameArguments(std::span<const std::wstring_view> args, std::string& error)
+Result<GameArguments> ParseGameArguments(std::span<const GameArgument> args, std::string& error)
 {
     error.clear();
     GameArguments result;
@@ -123,13 +129,14 @@ Result<GameArguments> ParseGameArguments(std::span<const std::wstring_view> args
     {
         const auto flag = args.front();
         args = args.subspan(1);
-        if (flag == L"--windowed" || flag == L"--fullscreen")
+        const bool windowed = IsFlag(flag, "--windowed");
+        if (windowed || IsFlag(flag, "--fullscreen"))
         {
             if (result.Display)
             {
                 return Fail(error, "Repeated or conflicting display mode");
             }
-            result.Display = flag == L"--windowed" ? window::Mode::kWindowed : window::Mode::kBorderless;
+            result.Display = windowed ? window::Mode::kWindowed : window::Mode::kBorderless;
             continue;
         }
         if (!IsGameFlag(flag))
@@ -143,9 +150,10 @@ Result<GameArguments> ParseGameArguments(std::span<const std::wstring_view> args
         }
         const auto value = args.front();
         args = args.subspan(1);
-        if (flag == L"--width" || flag == L"--height")
+        const bool width = IsFlag(flag, "--width");
+        if (width || IsFlag(flag, "--height"))
         {
-            auto& field = flag == L"--width" ? result.Width : result.Height;
+            auto& field = width ? result.Width : result.Height;
             const auto size = ParseSize(value);
             if (field || !size)
             {
@@ -155,7 +163,7 @@ Result<GameArguments> ParseGameArguments(std::span<const std::wstring_view> args
         }
         else
         {
-            auto& field = flag == L"--project" ? result.Project : result.Scene;
+            auto& field = IsFlag(flag, "--project") ? result.Project : result.Scene;
             if (!field.empty())
             {
                 return Fail(error, "Repeated " + name);

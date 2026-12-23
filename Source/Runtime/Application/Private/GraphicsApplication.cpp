@@ -1,4 +1,5 @@
 #include "GraphicsApplication.h"
+#include "Desktop/RendererShutdown.h"
 #include <string_view>
 
 #include <ApplicationModule.h>
@@ -28,6 +29,7 @@
 #include <optional>
 #include <print>
 #include <span>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -36,11 +38,12 @@ namespace pg::app
 namespace detail
 {
 Status GraphicsApplication::Open() noexcept { return Session.Open(OpenDesc); }
-Status GraphicsApplication::Close() noexcept { return Session.Close(); }
+Status GraphicsApplication::Close() noexcept { return CloseRendererWithSurface(Session); }
 
 Result<LoopControl> GraphicsApplication::Frame(GameEntry& entry, const Drawable& drawable) noexcept
 {
     CurrentDrawable = drawable;
+    FrameRetirementFailure.reset();
     GraphicsContext context(*this);
     const auto frame = entry.Frame(context);
     if (const auto lost = Session.DeviceLostError())
@@ -51,6 +54,10 @@ Result<LoopControl> GraphicsApplication::Frame(GameEntry& entry, const Drawable&
     {
         return std::unexpected(*FrameFailure);
     }
+    if (frame == LoopControl::kContinue && FrameRetirementFailure)
+    {
+        return std::unexpected(*FrameRetirementFailure);
+    }
     return frame;
 }
 
@@ -60,6 +67,11 @@ Status GraphicsApplication::Reopen() noexcept
     if (opened)
     {
         FrameFailure.reset();
+        FrameRetirementFailure.reset();
+    }
+    else if (renderer::IsSurfaceRetirementPending(opened.error()))
+    {
+        FrameRetirementFailure = opened.error();
     }
     else if (!FrameFailure && !Session.RecoveryError())
     {
@@ -80,6 +92,10 @@ Result<FrameResult> GraphicsApplication::Present(auto draw) noexcept
     {
         return std::unexpected(*FrameFailure);
     }
+    if (FrameRetirementFailure)
+    {
+        return std::unexpected(*FrameRetirementFailure);
+    }
     if (const auto recovery = Session.RecoveryError())
     {
         return std::unexpected(*recovery);
@@ -90,17 +106,28 @@ Result<FrameResult> GraphicsApplication::Present(auto draw) noexcept
     }
     if (const auto ready = Surface.Sync(*CurrentDrawable, NativeGeneration); !ready)
     {
-        FrameFailure = ready.error();
-        return std::unexpected(*FrameFailure);
+        if (renderer::IsSurfaceRetirementPending(ready.error()))
+        {
+            FrameRetirementFailure = ready.error();
+        }
+        else
+        {
+            FrameFailure = ready.error();
+        }
+        return std::unexpected(ready.error());
     }
     const auto frame = draw(Session);
     if (!frame)
     {
         const auto error = frame.error();
-        if (error != renderer::MakeRendererError(renderer::RendererStage::kSubmit,
-                                                 renderer::RendererError::kInvalidVertex) &&
-            error != renderer::MakeRendererError(renderer::RendererStage::kScene,
-                                                 renderer::RendererError::kSceneSyncIncomplete))
+        if (renderer::IsSurfaceRetirementPending(error))
+        {
+            FrameRetirementFailure = error;
+        }
+        else if (error != renderer::MakeRendererError(renderer::RendererStage::kSubmit,
+                                                      renderer::RendererError::kInvalidVertex) &&
+                 error != renderer::MakeRendererError(renderer::RendererStage::kScene,
+                                                      renderer::RendererError::kSceneSyncIncomplete))
         {
             FrameFailure = error;
         }
@@ -139,7 +166,13 @@ Status GraphicsApplication::RunFrames(DesktopWindow& window, GameEntry& entry) n
         {
             if (const auto paused = Surface.Sync(**drawable, 1); !paused)
             {
-                return paused;
+                if (!renderer::IsSurfaceRetirementPending(paused.error()))
+                {
+                    return paused;
+                }
+                std::this_thread::sleep_for(kSurfaceRetirementRetryDelay);
+                previous = Clock::now();
+                continue;
             }
             if (const auto waited = window.WaitForEvent(); !waited)
             {
@@ -164,7 +197,13 @@ Status GraphicsApplication::RunFrames(DesktopWindow& window, GameEntry& entry) n
         const auto frame = Frame(entry, **drawable);
         if (!frame)
         {
-            return std::unexpected(frame.error());
+            if (!renderer::IsSurfaceRetirementPending(frame.error()))
+            {
+                return std::unexpected(frame.error());
+            }
+            std::this_thread::sleep_for(kSurfaceRetirementRetryDelay);
+            previous = Clock::now();
+            continue;
         }
         if (*frame == LoopControl::kStop)
         {

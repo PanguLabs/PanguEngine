@@ -1,3 +1,14 @@
+#include <PanguPlatform.h>
+#if PG_PLATFORM_WINDOWS
+#include "NativeView.h"
+#include "WindowController.h"
+#include "WindowState.h"
+#include <libloaderapi.h>
+#include <minwindef.h>
+#include <windef.h>
+#include <windows.h> // IWYU pragma: keep
+#include <winuser.h>
+#endif
 #include "../ECS/EcsHostFixture.h"
 #include "../Input/InputFixture.h"
 #include "DesktopEvents.h"
@@ -10,13 +21,10 @@
 #include "EditorScenePreview.h"
 #include "FakeFrameBackend.h"
 #include "NativeSurface.h"
-#include "NativeView.h"
 #include "PlayInputFixture.h"
 #include "ProjectArguments.h"
 #include "RendererDeclaration.h"
 #include "SceneEditorModule.h"
-#include "WindowController.h"
-#include "WindowState.h"
 #include <ApplicationModule.h>
 #include <EcsModule.h>
 #include <EditorAssetIndex.h>
@@ -65,17 +73,13 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <initializer_list>
-#include <libloaderapi.h>
 #include <memory>
-#include <minwindef.h>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
 #include <variant>
 #include <vector>
-#include <windef.h>
-#include <winuser.h>
 
 static_assert(IMGUI_VERSION_NUM == 19310);
 #ifndef IMGUI_HAS_DOCK
@@ -85,39 +89,45 @@ static_assert(IMGUI_VERSION_NUM == 19310);
 namespace
 {
 using pg::project::DesktopEditorMode;
-[[nodiscard]] auto ParseDesktopEditorArguments(std::initializer_list<std::wstring_view> args)
+[[nodiscard]] auto ParseDesktopEditorArguments(std::initializer_list<std::filesystem::path> args)
 {
-    return pg::project::ParseDesktopEditorArguments({args.begin(), args.size()});
+    std::vector<pg::project::DesktopEditorArgument> arguments;
+    arguments.reserve(args.size());
+    for (const auto& arg : args)
+    {
+        arguments.emplace_back(arg.native());
+    }
+    return pg::project::ParseDesktopEditorArguments(arguments);
 }
 
 TEST(EditorHost, LaunchModes)
 {
-    const auto project = ParseDesktopEditorArguments({L"--project", L"Project.toml"});
+    const auto project = ParseDesktopEditorArguments({"--project", "Project.toml"});
     if (!project)
     {
         FAIL() << "Expected project activation";
     }
     EXPECT_EQ(project->Mode, DesktopEditorMode::kActivate);
-    EXPECT_EQ(project->Manifest, std::filesystem::path{L"Project.toml"});
+    EXPECT_EQ(project->Manifest, std::filesystem::path{"Project.toml"});
     EXPECT_FALSE(project->Scene);
 
-    const auto play = ParseDesktopEditorArguments({L"--project", L"Project.toml", L"--play-scene", L"Main.scene"});
+    const auto play = ParseDesktopEditorArguments({"--project", "Project.toml", "--play-scene", "Main.scene"});
     if (!play)
     {
         FAIL() << "Expected the existing scene play mode";
     }
     EXPECT_EQ(play->Mode, DesktopEditorMode::kPlay);
-    EXPECT_EQ(play->Scene, std::filesystem::path{L"Main.scene"});
+    EXPECT_EQ(play->Scene, std::filesystem::path{"Main.scene"});
 
-    const auto edit = ParseDesktopEditorArguments({L"--edit-scene", L"Main.scene", L"--project", L"Project.toml"});
+    const auto edit = ParseDesktopEditorArguments({"--edit-scene", "Main.scene", "--project", "Project.toml"});
     if (!edit)
     {
         FAIL() << "Expected scene edit with a path";
     }
     EXPECT_EQ(edit->Mode, DesktopEditorMode::kEdit);
-    EXPECT_EQ(edit->Scene, std::filesystem::path{L"Main.scene"});
+    EXPECT_EQ(edit->Scene, std::filesystem::path{"Main.scene"});
 
-    const auto defaultEdit = ParseDesktopEditorArguments({L"--edit-scene", L"--project", L"Project.toml"});
+    const auto defaultEdit = ParseDesktopEditorArguments({"--edit-scene", "--project", "Project.toml"});
     if (!defaultEdit)
     {
         FAIL() << "Expected scene edit without a path";
@@ -125,37 +135,36 @@ TEST(EditorHost, LaunchModes)
     EXPECT_EQ(defaultEdit->Mode, DesktopEditorMode::kEdit);
     EXPECT_FALSE(defaultEdit->Scene);
 
-    EXPECT_FALSE(ParseDesktopEditorArguments({L"--project", L"Project.toml", L"--edit-scene", L"--play-scene", L"a"}));
-    EXPECT_FALSE(ParseDesktopEditorArguments({L"--project", L"Project.toml", L"--play-scene", L"a", L"--edit-scene"}));
-    EXPECT_FALSE(ParseDesktopEditorArguments({L"--project", L"Project.toml", L"--edit-scene", L"--edit-scene"}));
-    EXPECT_FALSE(ParseDesktopEditorArguments({L"--project"}));
-    EXPECT_FALSE(ParseDesktopEditorArguments({L"--project", L""}));
-    EXPECT_FALSE(ParseDesktopEditorArguments({L"--project", L"Project.toml", L"--play-scene"}));
-    EXPECT_FALSE(ParseDesktopEditorArguments({L"--edit-scene"}));
-    EXPECT_FALSE(ParseDesktopEditorArguments({L"--play-scene", L"Main.scene"}));
+    EXPECT_FALSE(ParseDesktopEditorArguments({"--project", "Project.toml", "--edit-scene", "--play-scene", "a"}));
+    EXPECT_FALSE(ParseDesktopEditorArguments({"--project", "Project.toml", "--play-scene", "a", "--edit-scene"}));
+    EXPECT_FALSE(ParseDesktopEditorArguments({"--project", "Project.toml", "--edit-scene", "--edit-scene"}));
+    EXPECT_FALSE(ParseDesktopEditorArguments({"--project"}));
+    EXPECT_FALSE(ParseDesktopEditorArguments({"--project", ""}));
+    EXPECT_FALSE(ParseDesktopEditorArguments({"--project", "Project.toml", "--play-scene"}));
+    EXPECT_FALSE(ParseDesktopEditorArguments({"--edit-scene"}));
+    EXPECT_FALSE(ParseDesktopEditorArguments({"--play-scene", "Main.scene"}));
 }
 
 TEST(EditorHost, ProjectPathCanBeginWithDashes)
 {
-    const auto project = ParseDesktopEditorArguments({L"--project", L"--sample/Project.toml"});
+    const auto project = ParseDesktopEditorArguments({"--project", "--sample/Project.toml"});
     if (!project)
     {
         FAIL() << "Expected a required project path beginning with two dashes";
     }
     EXPECT_EQ(project->Mode, DesktopEditorMode::kActivate);
-    EXPECT_EQ(project->Manifest, std::filesystem::path{L"--sample/Project.toml"});
+    EXPECT_EQ(project->Manifest, std::filesystem::path{"--sample/Project.toml"});
 }
 
 TEST(EditorHost, PlayScenePathCanBeginWithDashes)
 {
-    const auto play =
-        ParseDesktopEditorArguments({L"--project", L"Project.toml", L"--play-scene", L"--intro.scene.json"});
+    const auto play = ParseDesktopEditorArguments({"--project", "Project.toml", "--play-scene", "--intro.scene.json"});
     if (!play)
     {
         FAIL() << "Expected a required play scene path beginning with two dashes";
     }
     EXPECT_EQ(play->Mode, DesktopEditorMode::kPlay);
-    EXPECT_EQ(play->Scene, std::filesystem::path{L"--intro.scene.json"});
+    EXPECT_EQ(play->Scene, std::filesystem::path{"--intro.scene.json"});
 }
 
 class EditorImGuiContext
@@ -430,6 +439,7 @@ TEST_F(EditorRoutingHost, OrderedSystemReleaseAndFocusLoss)
     ASSERT_TRUE(Desktop.System().EndStep(Play.Context()));
 }
 
+#if PG_PLATFORM_WINDOWS
 class NativeInputWindows
 {
 public:
@@ -717,6 +727,8 @@ TEST(EditorInput, NativeCaptureTransferEndsWindowMoveBeforeNextPress)
     EXPECT_FLOAT_EQ(window->Pos.x, 20.0F);
     EXPECT_FLOAT_EQ(window->Pos.y, 20.0F);
 }
+
+#endif
 
 struct EditorPlay : testing::Test
 {
@@ -1077,8 +1089,22 @@ TEST_F(EditorRecovery, DeviceLossAndFailedOpenPreserveBothWorlds)
     const auto borrow = renderer->TryBorrow();
     ASSERT_TRUE(borrow);
     auto& session = **borrow;
-    ASSERT_TRUE(session.Open());
     auto& backend = detail::RendererSessionTestAccess::FakeBackend(session);
+    const auto surface = NativeSurface{WaylandSurface{.Context = &session}};
+    RendererOpenDesc desc;
+#if PG_PLATFORM_LINUX
+    desc.PresentationSurface = &surface;
+#endif
+    const auto checkOpen = [&](std::size_t count)
+    {
+        EXPECT_EQ(backend.Observations().DeviceOpens, count);
+#if PG_PLATFORM_LINUX
+        EXPECT_EQ(backend.Observations().LastOpenSurface, &surface);
+#endif
+    };
+    const pg::editor::EditorRenderDevice device(std::move(desc));
+    ASSERT_TRUE(device.Open(session));
+    checkOpen(1);
     EditorScenePreview preview;
     EditorScenePreview game;
     const auto previewScope = scene.PreviewReport().World;
@@ -1092,7 +1118,6 @@ TEST_F(EditorRecovery, DeviceLossAndFailedOpenPreserveBothWorlds)
     ASSERT_TRUE(preview.Sync(session, scene.PreviewWorld()));
     ASSERT_TRUE(game.Sync(session, scene.PlayWorld()));
     const auto generation = session.OverlayDeviceGeneration();
-    const auto surface = NativeSurface{WaylandSurface{}};
     const PixelSize size{.Width = 64, .Height = 64};
     ASSERT_TRUE(session.Attach(SurfaceId{1}, surface, size));
     EditorImGuiContext ui;
@@ -1111,11 +1136,27 @@ TEST_F(EditorRecovery, DeviceLossAndFailedOpenPreserveBothWorlds)
     ASSERT_EQ(session.PresentOverlay(game.Drawable(), {}, {}, *before), FrameResult::kPresentRequested);
     overlay.ConfirmPresented();
 
+    backend.Controls().NextRetireError = MakeRendererError(RendererStage::kDrain, RendererError::kNativeFailure);
+    const auto pending = device.Restart(session, preview, game);
+    ASSERT_FALSE(pending);
+    EXPECT_TRUE(IsSurfaceRetirementPending(pending.error()));
+    EXPECT_TRUE(preview.Drawable());
+    EXPECT_TRUE(game.Drawable());
+    checkOpen(1);
+    ASSERT_TRUE(device.Restart(session, preview, game));
+    checkOpen(2);
+    ASSERT_TRUE(preview.Bind(Host, session, previewScope));
+    ASSERT_TRUE(game.Bind(Host, session, playScope));
+    ASSERT_TRUE(preview.Sync(session, scene.PreviewWorld()));
+    ASSERT_TRUE(game.Sync(session, scene.PlayWorld()));
+    ASSERT_TRUE(session.Attach(SurfaceId{2}, surface, size));
+    const auto replacementGeneration = session.OverlayDeviceGeneration();
+
     constexpr pg::NativeErrorCode kLoss{.Source = pg::NativeErrorSourceId{1}, .Value = 29};
     constexpr pg::NativeErrorCode kOpenFailure{.Source = pg::NativeErrorSourceId{1}, .Value = 51};
     const auto loss = MakeRendererError(RendererStage::kSubmit, RendererError::kDeviceLost, kLoss);
     backend.FailNext(RendererStage::kSubmit, RendererError::kDeviceLost, kLoss);
-    const auto active = draw(generation);
+    const auto active = draw(replacementGeneration);
     ASSERT_TRUE(active);
     const auto failed = session.PresentOverlay(game.Drawable(), {}, {}, *active);
     ASSERT_FALSE(failed);
@@ -1123,21 +1164,23 @@ TEST_F(EditorRecovery, DeviceLossAndFailedOpenPreserveBothWorlds)
     EXPECT_EQ(session.DeviceLostError(), loss);
 
     backend.FailNext(RendererStage::kOpen, RendererError::kNativeFailure, kOpenFailure);
-    const auto unavailable = EditorScenePreview::RestartRenderer(session, {}, preview, game);
+    const auto unavailable = device.Restart(session, preview, game);
     ASSERT_FALSE(unavailable);
     EXPECT_EQ(unavailable.error(),
               MakeRendererError(RendererStage::kOpen, RendererError::kNativeFailure, kOpenFailure));
     EXPECT_FALSE(preview.Drawable());
     EXPECT_FALSE(game.Drawable());
-    ASSERT_TRUE(EditorScenePreview::RestartRenderer(session, {}, preview, game));
-    EXPECT_GT(session.OverlayDeviceGeneration(), generation);
+    checkOpen(3);
+    ASSERT_TRUE(device.Restart(session, preview, game));
+    checkOpen(4);
+    EXPECT_GT(session.OverlayDeviceGeneration(), replacementGeneration);
     ASSERT_TRUE(preview.Bind(Host, session, previewScope));
     ASSERT_TRUE(game.Bind(Host, session, playScope));
     ASSERT_TRUE(preview.Sync(session, scene.PreviewWorld()));
     ASSERT_TRUE(game.Sync(session, scene.PlayWorld()));
     EXPECT_TRUE(preview.Drawable());
     EXPECT_TRUE(game.Drawable());
-    ASSERT_TRUE(session.Attach(SurfaceId{2}, surface, size));
+    ASSERT_TRUE(session.Attach(SurfaceId{3}, surface, size));
     const auto after = draw(session.OverlayDeviceGeneration());
     ASSERT_TRUE(after);
     ASSERT_FALSE(after->AtlasUpdates.empty());

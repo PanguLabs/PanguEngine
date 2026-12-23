@@ -1,19 +1,85 @@
 # 桌面场景编辑器验收
 
-`SceneGraph.InteractiveEditor` 在 Windows Full 测试图注册。运行环境需要可交互的 Windows 桌面、D3D12 设备、Windows PowerShell 和 Windows 英语（美国）OCR 识别组件。观察器用客户区截图核对 Editor 中显示的文字和场景像素，通过 Win32 消息向自己启动且校验过所有权的窗口发送输入。该用例与其他独占 GPU 实窗测试串行。
+交互验收和 Wayland GPU 恢复均由 `cmake -P` 显式运行，不注册到 CTest，也不随 Full 执行。在已提交且干净的工作区设置 `LLVM_ROOT`，准备 CMake 4、Ninja 和对应平台工具链。两个入口各自复制 OriginGame、锁定当前提交并构建，无需预先运行 CTest。请与共享相同构建目录或桌面的其他任务串行执行。可在 `-P` 前传 `-DPANGU_TEST_BUILD_JOBS=4` 指定并行度，Windows 默认 4，Linux 默认 8。重复运行会刷新各自目录，请先备份要保留的证据。
+
+## Windows
+
+运行环境需要可交互的 Windows 桌面、D3D12 设备、Windows PowerShell 和 Windows 英语（美国）OCR 识别组件。观察器用客户区截图核对 Editor 中显示的文字和场景像素，通过 Win32 消息向自己启动且校验过所有权的窗口发送输入。该用例与其他独占 GPU 实窗测试串行。
 
 实窗观察器向目标客户区发送鼠标移动、按下与释放，并使用 E 的物理扫描码 `0x12`。它对照面板拖拽、Escape、重新聚焦、关闭保存失败与取消、停止并重开后的场景。仅在编辑器项目副本中，当 `exit-pie` 标记存在时，门的交互动作改为提交 `ExitGame`，校验只结束试玩。构建独立 Game 前恢复原始源码。[联合运行命令](../Window/README.md)
 
 ```powershell
+cmake -P Tests/SceneGraph/InteractiveEditor.cmake
+```
+
+以下 CTest 单独运行，包含进程所有权检查。
+
+```powershell
 cmake --preset windows-tests -DPANGU_BUILD_TRIANGLE_SHADER_CHECK=ON -DPANGU_ENGINE_ALLOW_LOCAL_OVERRIDE=OFF
 cmake --build Build/Windows/Tests/Engine --target PanguProjectSceneTest
-ctest --preset windows-full -R '^(SceneGraph[.](InteractiveEditor|ProjectScene)|Renderer[.]ScenePresentation)$' --no-tests=error --output-on-failure
+ctest --preset windows-full -R '^(SceneGraph[.]ProjectScene|Renderer[.]ScenePresentation)$' --no-tests=error --output-on-failure
 ctest --preset windows-full -R '^SceneGraph[.]OriginGameDoor$' --no-tests=error --output-on-failure
 ctest --preset windows-full -R '^SceneGraph[.]InteractiveEditorProcessOwnership$' --no-tests=error --output-on-failure
 ```
 
-严格版本锁需要已提交且干净的工作区。驱动在 `Build/Windows/Tests/IE` 准备可写的完整 OriginGame 副本，通过 `Engine.commit` 固定当前提交。工作目录内独立的 `IE/E` 和 `IE/G` 分别保存 Modular Editor 与 Monolithic Game 生产构建。截图、私有 `layout.ini` 和进程输出保存在 `IE/Observe`，显式构建结束时间保存在 `IE/build-times.log`。下次运行前复制要保留的证据。
+严格版本锁需要已提交且干净的工作区。驱动在 `Build/Windows/Tests/SceneGraph.InteractiveEditor/Project` 准备可写的完整 OriginGame 副本，通过 `Engine.commit` 固定当前提交。工作目录内独立的 `SceneGraph.InteractiveEditor/EditorEngine` 和 `SceneGraph.InteractiveEditor/GameEngine` 分别保存 Modular Editor 与 Monolithic Game 生产构建。截图、私有 `layout.ini` 和进程输出保存在 `SceneGraph.InteractiveEditor/Observe`，显式构建结束时间保存在 `SceneGraph.InteractiveEditor/build-times.log`。下次运行前复制要保留的证据。
 
 实窗 PIE 和独立 Game 都执行 E 开门、途中反向、回到闭门和再次开门，观察器比较两者的画面位置。`SceneGraph.OriginGameDoor` 在项目消费图将同一正式场景分别经 GameEntry 载入 Cook Recipe、经 ScenePlaySession 启动 Play World。两个 World 执行相同的固定步长和 E 输入，逐步比较完整变换、检查反向与端点，并验证左侧参照不动。
 
 `SceneGraph.InteractiveEditorProcessOwnership` 覆盖窗口出现前已退出的子进程和证据写盘失败。观察器在恢复产品线程前绑定私有 Win32 Job，关闭 Job 后才保存证据。该专项使用受控的无窗口进程。
+
+## Ubuntu Wayland
+
+真机最终验收时，在 GNOME 登录桌面直接启动 `PanguEditor`，重点复核输入法候选窗、跨应用剪贴板及 PIE 失焦后的指针释放。见 [Ubuntu Wayland 验收方法](../README.md#ubuntu-wayland-验收方法)。
+
+交互验收脚本和独立 CTest `Window.GameAcceptance` 通过私有嵌套 Sway 连接运行。准备可呈现的 Vulkan 设备，以及 Sway、swaymsg、grim、wtype、wayland-info、zenity 和可显示中文的系统字体。可从已解锁的 GNOME Wayland 会话启动，也可按 [Ubuntu 虚拟显示指南](../../docs/misc/ubuntu-wayland-virtual-display.md) 启动独立 Mutter，再给验收进程设置对应的 `WAYLAND_DISPLAY`。Sway 观察器从自己的 socket 取窗口树和截图，输入目标是本轮启动的前台进程。
+
+```sh
+dbus-run-session -- cmake -P Tests/SceneGraph/InteractiveEditor.cmake
+```
+
+以下 CTest 独立于交互验收。
+
+```sh
+cmake --preset linux-tests -DPANGU_TARGET_KIND=Editor -DPANGU_LINK_MODE=Modular -DPANGU_BUILD_TRIANGLE_SHADER_CHECK=ON
+cmake --build --preset linux-full --target PanguSceneEditorFrontendTests
+ctest --preset linux-full -j 1 --no-tests=error -V -R 'DoorParity[.]|^SceneGraph[.]InteractiveEditorProcessOwnership$'
+ctest --preset linux-full -j 1 --no-tests=error -V -R '^(Window[.]GameAcceptance|Renderer[.]DesktopFrame)$'
+```
+
+证据位于 Linux BuildRoot 的 `Tests/SceneGraph.InteractiveEditor/Observe` 和 `Tests/Window.GameAcceptance/Observe`。两个实窗用例使用相互隔离的项目副本。所有权反例及固定步长 DoorParity 可以在没有可呈现 GPU 的环境运行。实窗的 FaceSouth 用例需要分配物理手柄，设置 `PANGU_WAYLAND_PHYSICAL_GAMEPAD=1` 后按观察器提示驱动手柄，未分配设备时日志记录未验收。
+
+2026-12-22 在 Ubuntu 真机分轮补验，`53e19dd` 的 `SceneGraph.ProjectScene` 和 `c0b8e39` 的 `SceneGraph.InteractiveEditor` 均为 1/1。GNOME 承载的私有 Sway 中，两档缩放验证启动后的可见画面、保存重开、PIE 与独立 Game 的 E 键门位、面板拖靠、取消关闭，以及 Escape 和失焦后的光标恢复。虚拟键盘覆盖中文字形和裁剪。此前隔离 Mutter 上的 `kOpen/kNoDevice` 与旧版 Editor 崩溃各自留档。[第三阶段定向补验](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#真机定向补验)
+
+续验的 `390dcbc` 以严格 Git 版本锁重建及运行 `SceneGraph.InteractiveEditor`，1/1，耗时 711.43 秒。随后用该正式部署启动隔离项目副本，在独立 GNOME 上用 IBus libpinyin 验证中文预编辑、候选定位、提交和取消，在私有 Sway 中核对 Fcitx5 预编辑选区、组合期间 Ctrl+S 与 Esc，以及 GTK3 剪贴板往返。输入均为合成事件。该轮未覆盖 Sway 候选窗。[真机补验续记](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#真机补验续记)
+
+### Fcitx 5 拼音候选窗
+
+[候选窗专项](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#sway-候选窗复验)通过 `PANGU_WAYLAND_FCITX5=1` 启用。默认流程只检查合成字符、字形和裁剪，不要求安装 Fcitx 5。专项另需 Sway 1.10 或更新版本、`dbus-daemon`、`fcitx5`、`fcitx5-remote`、Classic UI 和拼音插件。详见 [Fcitx 的 Sway 配置说明](https://fcitx-im.org/wiki/Using_Fcitx_5_on_Wayland#Sway)。使用 Sway 1.9 时，能输入和提交中文仍可能没有候选弹窗。
+
+从仓库根目录运行。下例使用 `moozen-ubuntu` 上为本轮准备的独立工具目录。其他环境若已有合适版本，可省略 `PATH` 设置。
+
+```sh
+PATH="/opt/sway-1.10.1/bin:$PATH" \
+  PANGU_WAYLAND_FCITX5=1 dbus-run-session -- cmake -P Tests/SceneGraph/InteractiveEditor.cmake
+```
+
+观察器在私有 Sway 席位中启动独立 D-Bus 和 Fcitx 5，使用测试目录内的配置与词库。两档缩放都由虚拟键盘逐键输入拼音。观察器依据 Editor 上报的逻辑光标矩形检查浅色横排候选面板的边界与文字像素，验证提交后消失、再次输入后跟随光标移动、取消后不重复提交。显式启用后，缺少依赖或无法看到候选窗会使验收失败。
+
+证据在 Linux 测试根的 `SceneGraph.InteractiveEditor/Observe/candidates-1.0/`、`SceneGraph.InteractiveEditor/Observe/candidates-1.25/` 及 `SceneGraph.InteractiveEditor/Observe/fcitx5/`。本专项不验证用户自定义主题或实体键盘。
+
+### Wayland Vulkan 设备与表面恢复
+
+准备上述 Wayland 环境及 Vulkan SDK 的 Khronos Validation 和 LunarG API dump 层。脚本使用 `linux-tests` 配置并显式构建独立宿主，只为恢复专项准备自己的 Editor 项目副本，无需运行交互验收，也不构建独立 Game。
+
+宿主入口位于 [WaylandRecoveryHost.cpp](WaylandRecoveryHost.cpp)，探针位于 [WaylandRecoveryProbe.h](WaylandRecoveryProbe.h)。两个宿主复用 ProjectHost 的启动代码和同一份 `EditorRuntime` 实现，各自链接自己的帧循环。测试标记文件只由独立宿主读取。启用测试的构建图也不会把探针链接进 `PanguEditor`。
+
+```bash
+PATH="/opt/sway-1.10.1/bin:$PATH" dbus-run-session -- cmake -P Tests/SceneGraph/WaylandRecovery.cmake
+# 只跑一轮 PIE 重建
+dbus-run-session -- cmake -Drounds=1 -P Tests/SceneGraph/WaylandRecovery.cmake
+```
+
+`-Drounds` 指定 PIE 连续重建次数（1–100），默认 50 次。旧环境变量 `PANGU_WAYLAND_GPU_RECOVERY` 不再生效。编辑态另重建一次。观察器检查同一进程和主窗口、世界标识、图集重传、中文字形、未保存编辑、撤销重做、试玩门位和输入、保存及退出。随后核对主动撤销附件后的重挂、尺寸与全屏切换，以及同一设备上两个临时原生窗口的呈现请求和退役。独立 Game 由 `Renderer.ScenePresentation` 验证主动 Reopen。
+
+Linux 测试根的 `SceneGraph.WaylandRecovery/Gpu/Recovery/` 保存编辑器日志和画面，`SceneGraph.WaylandRecovery/Gpu/api.log.txt` 记录 Vulkan 调用。逐项核对设备、表面与交换链创建和销毁计数，单独统计驱动返回值。受控重启和重挂不能证明驱动丢失设备或原生表面后的自动恢复。本测试不复位 GPU。

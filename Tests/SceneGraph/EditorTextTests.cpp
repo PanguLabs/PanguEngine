@@ -1,3 +1,4 @@
+#include "DesktopEvents.h"
 #include "EditorOverlay.h"
 #include "EditorPanels.h"
 #include "EditorPlatform.h"
@@ -13,10 +14,70 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <iterator>
+#include <memory>
 #include <string>
 #include <utility>
 namespace pg::editor
 {
+TEST(EditorText, NativeCommitStaysWithItsWidget)
+{
+    window::Window native;
+    EditorPlatform platform;
+    ASSERT_TRUE(platform.Open(native, {}));
+    std::array<char, 64> first{};
+    std::array<char, 64> second{};
+    ImVec2 secondPos{};
+    ImGuiID firstId{};
+    ImGuiID secondId{};
+    const auto frame = [&](bool firstFocus = false)
+    {
+        platform.NewFrame({.Content = {.Width = 600, .Height = 400}, .Framebuffer = {.Width = 600, .Height = 400}},
+                          0.016F);
+        ImGui::SetNextWindowPos({0, 0});
+        ImGui::SetNextWindowSize({300, 160});
+        ImGui::Begin("Text fields");
+        firstId = ImGui::GetID("First");
+        secondId = ImGui::GetID("Second");
+        if (firstFocus)
+        {
+            ImGui::SetKeyboardFocusHere();
+        }
+        EditorPlatform::InputText("First", nullptr, first);
+        EditorPlatform::InputText("Second", nullptr, second);
+        secondPos = ImGui::GetItemRectMin();
+        ImGui::End();
+        ImGui::Render();
+    };
+    frame(true);
+    frame();
+    ASSERT_EQ(ImGui::GetActiveID(), firstId);
+    auto oldSession = std::make_shared<const app::detail::TextInputSession>();
+    const auto commit = [&](const char* value, const auto& session)
+    {
+        platform.FeedText({.Timestamp = {}, .DeviceId = 1, .WindowId = 1, .Payload = input::TextCommitEvent{value}},
+                          session);
+    };
+    ImGui::GetIO().AddMousePosEvent(secondPos.x + 5.F, secondPos.y + 5.F);
+    ImGui::GetIO().AddMouseButtonEvent(0, true);
+    commit("旧提交", oldSession);
+    platform.Feed({.Timestamp = {}, .DeviceId = 1, .WindowId = 1, .Payload = input::TextCommitEvent{"q"}});
+    frame();
+    ImGui::GetIO().AddMouseButtonEvent(0, false);
+    frame();
+    ASSERT_EQ(ImGui::GetActiveID(), secondId);
+    EXPECT_EQ(std::string_view(first.data()).find('q'), std::string_view::npos);
+    EXPECT_STREQ(second.data(), "q");
+
+    commit("已撤销", oldSession);
+    oldSession.reset();
+    const auto currentSession = std::make_shared<const app::detail::TextInputSession>();
+    platform.Feed({.Timestamp = {}, .DeviceId = 1, .WindowId = 1, .Payload = input::TextCommitEvent{"a"}});
+    commit("新提交", currentSession);
+    platform.Feed({.Timestamp = {}, .DeviceId = 1, .WindowId = 1, .Payload = input::TextCommitEvent{"e"}});
+    frame();
+    EXPECT_STREQ(second.data(), "qa新提交e");
+}
+
 TEST(EditorText, CompositionAndScale)
 {
     window::Window native;

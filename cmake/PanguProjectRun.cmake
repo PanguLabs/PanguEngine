@@ -21,7 +21,7 @@ function(pangu_project_desktop_settings output description)
 endfunction()
 
 function(pangu_configure_linked_game output)
-    if(WIN32)
+    if(WIN32 OR LINUX)
         string(LENGTH "${desktopSettingsJson}" desktopSize)
         string(HEX "${desktopSettingsJson}" desktopHex)
         string(REGEX REPLACE "(..)" "0x\\1," desktopBytes "${desktopHex}")

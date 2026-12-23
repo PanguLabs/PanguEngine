@@ -1,6 +1,6 @@
 # ADR-0028 桌面消息泵与输入所有权
 
-**状态**　Accepted，Windows 首版已实施。见[窗口规范](../runtime/window.md)。
+**状态**　Accepted。Windows 首版与 Ubuntu Wayland 已接入这套路由。见[窗口规范](../runtime/window.md)。
 
 ## 背景与决策
 
@@ -13,6 +13,8 @@ Win32 消息队列属于线程。让 Game、ImGui、Renderer 各自轮询会抢�
 | 会话 | Stop 后再次 Play | 后台持有的旧端点操作新 World |
 | 表面 | 原生表面失效、替换 | 旧模式确认覆盖新表面，旧事件命中新窗口 |
 | 焦点 | 失焦、撤销指针授权 | 同一帧重新获焦后执行旧捕获请求，迟到确认释放新捕获 |
+
+Wayland 的连接与 libdecor 回调也由 Window 在同一主线程泵送。桌面适配层在回调返回前复制暂存样本，等待安全点按接收顺序分派。Wayland 的异步确认使用同一代次约束处理失焦、过期表面和旧捕获。文本组合按 Wayland 批次额外校验目标控件。[Ubuntu 第三阶段验收记录](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#第三阶段验收结果)
 
 ## 影响
 

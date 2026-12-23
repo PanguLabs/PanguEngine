@@ -2,17 +2,36 @@
 
 #include "GamepadSource.h"
 #include "NativeView.h"
+#ifdef __linux__
+#include "WaylandKeyboardState.h"
+#else
+#include "PlatformKeyboardState.h"
+#endif
 #include <InputEvent.h>
-#include <bitset>
-#include <cstdint>
-#include <string>
+#include <Result.h>
+#include <Window.h>
+#ifdef __linux__
+#include <cstddef>
+#endif
+#include <memory>
+#include <optional>
 #include <variant>
 #include <vector>
 
 namespace pg::app::detail
 {
-// 命令确认随 WindowEvent 按原序入队，宿主在 WndProc 返回后分派给控制器。
-using DesktopEvent = std::variant<window::WindowEvent, input::Event>;
+// 窗口命令确认与输入事件共用队列，宿主在原生回调返回后按接收顺序分派。
+struct TextInputSession
+{
+};
+
+struct DesktopTextEvent
+{
+    input::Event Sample;
+    std::weak_ptr<const TextInputSession> Session;
+};
+
+using DesktopEvent = std::variant<window::WindowEvent, input::Event, DesktopTextEvent>;
 
 class DesktopEvents final : public window::detail::NativeEventSink
 {
@@ -21,29 +40,28 @@ public:
     [[nodiscard]] Status OnMessage(const window::detail::NativeMessage& message) override;
     void OnTextInputReset(const window::Metrics& actual) override;
     void ClearPreedit(const window::Metrics& actual);
+#ifdef __linux__
+    [[nodiscard]] std::optional<window::detail::KeyboardClock::time_point> NextKeyboardRepeat() const noexcept override
+    {
+        return State.RepeatAt;
+    }
+    void OnPointer(const window::detail::PointerSample& pointer, const window::Metrics& metrics);
+    void OnText(const window::detail::TextBatch& batch, const window::Metrics& metrics);
+#endif
     void Push(DesktopEvent event);
     [[nodiscard]] std::vector<DesktopEvent> Drain();
     [[nodiscard]] Status PollGamepads(GamepadSource& source) { return Pads.Poll(source, *this); }
 
-    struct KeyboardState
-    {
-        std::bitset<512> ImeKeys;
-        std::wstring Preedit;
-        std::vector<BYTE> Attributes;
-        std::size_t Cursor{};
-        struct SurrogateRun
-        {
-            wchar_t Unit{};
-            std::uint16_t Count{};
-        };
-        SurrogateRun PendingHigh;
-        bool Composing{};
-    };
-    [[nodiscard]] KeyboardState& Keyboard() noexcept { return State; }
+    [[nodiscard]] PlatformKeyboardState& Keyboard() noexcept { return State; }
 
 private:
     GamepadPump Pads;
     std::vector<DesktopEvent> Pending;
-    KeyboardState State;
+#ifdef __linux__
+    std::optional<std::size_t> PendingScroll;
+    std::shared_ptr<const TextInputSession> TextSession;
+    void AppendText(input::EventPayload payload, const window::Metrics& metrics);
+#endif
+    PlatformKeyboardState State;
 };
 } // namespace pg::app::detail

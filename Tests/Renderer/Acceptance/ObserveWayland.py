@@ -1,10 +1,12 @@
 """在独立的嵌套 Wayland 桌面验证呈现像素、调整窗口尺寸和关闭。"""
 
 import argparse
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import time
@@ -45,18 +47,32 @@ def windows(node):
         yield from windows(child)
 
 
-def observe(args, runtime):
+@contextmanager
+def nested_sway(runtime, log_path, *, input_tools=False):
+    required = ("sway", "swaymsg", "grim")
+    if input_tools:
+        required += ("wtype", "wayland-info")
+    missing = [tool for tool in required if not shutil.which(tool)]
+    if missing:
+        raise RuntimeError(f"Missing Wayland acceptance tools: {', '.join(missing)}")
     tools = dict(os.environ)
-    loader_debug = tools.pop("LD_DEBUG", None)
-    parent_display = Path(tools["XDG_RUNTIME_DIR"]) / tools.get("WAYLAND_DISPLAY", "wayland-0")
+    tools.pop("LD_DEBUG", None)
+    display = tools.get("WAYLAND_DISPLAY")
+    if input_tools and not display:
+        raise RuntimeError("Set WAYLAND_DISPLAY to the parent Wayland test output")
+    parent_display = Path(tools["XDG_RUNTIME_DIR"]) / (display or "wayland-0")
+    if not parent_display.is_socket():
+        raise RuntimeError(f"Wayland parent socket unavailable: {parent_display}")
     # 使用私有 socket 目录，所有 IPC 命令和取色都只作用于测试桌面。
     tools.update(XDG_RUNTIME_DIR=str(runtime), WAYLAND_DISPLAY=str(parent_display))
     tools.pop("WAYLAND_SOCKET", None)
     tools.pop("SWAYSOCK", None)
+    tools.pop("DISPLAY", None)
     config = runtime / "sway.conf"
     config.write_text('xwayland disable\ndefault_border none\n'
-                      'for_window [app_id="PanguApplication"] floating enable, move position center\n')
-    with open("wayland-compositor.log", "w") as log:
+                      'for_window [app_id="PanguGame"] floating enable, move position center\n'
+                      'for_window [app_id="PanguEditor"] floating enable, move position center\n')
+    with open(log_path, "w") as log:
         compositor = subprocess.Popen(
             ["sway", "--unsupported-gpu", "-c", str(config)],
             env=dict(tools, WLR_BACKENDS="wayland", WLR_LIBINPUT_NO_DEVICES="1"),
@@ -71,9 +87,131 @@ def observe(args, runtime):
                     return str(ipc), display.name
 
             tools["SWAYSOCK"], tools["WAYLAND_DISPLAY"] = wait_for("nested Wayland compositor", sockets)
-            verify_window(args, tools, loader_debug)
+            if not input_tools:
+                yield tools
+                return
+            protocols = command(["wayland-info"], tools)
+            Path(log_path).with_name("wayland-protocols.log").write_bytes(protocols)
+            for interface in ("zwp_virtual_keyboard_manager_v1", "zwlr_screencopy_manager_v1", "wl_seat",
+                              "zwp_pointer_constraints_v1", "zwp_relative_pointer_manager_v1"):
+                if f"interface: '{interface}'".encode() not in protocols:
+                    raise RuntimeError(f"Nested Sway lacks {interface}")
+            command(["swaymsg", "-r", "-t", "get_seats"], tools)
+            # 保留私有键盘设备，避免各次 wtype 退出时席位丢失键盘焦点。
+            with launch(["wtype", "-s", "3600000"], tools, runtime, Path(log_path).with_name("keyboard.log")) as keyboard:
+                def keyboard_ready():
+                    ensure_running(keyboard)
+                    return any(entry["type"] == "keyboard"
+                               for entry in json.loads(command(["swaymsg", "-r", "-t", "get_inputs"], tools)))
+
+                wait_for("private virtual keyboard", keyboard_ready)
+                yield tools
         finally:
             stop_process(compositor)
+
+
+def observe(args, runtime):
+    with nested_sway(runtime, "wayland-compositor.log") as tools:
+        verify_window(args, tools, os.environ.get("LD_DEBUG"))
+
+
+class Foreground:
+    """只允许向本轮启动且已经确认前台身份的原生 Wayland 窗口发送事件。"""
+
+    def __init__(self, process, app_id, tree, run):
+        self.process = process
+        self.app_id = app_id
+        self.tree = tree
+        self.run = run
+        self.container = None
+
+    def find(self, *, focused=True):
+        ensure_running(self.process)
+        matches = [node for node in self.tree()
+                   if node.get("pid") == self.process.pid and node.get("app_id") == self.app_id
+                   and (not focused or (node.get("focused") is True and node.get("visible") is True))
+                   and (self.container is None or node["id"] == self.container)]
+        if len(matches) == 1:
+            return matches[0]
+        return None
+
+    def require(self):
+        node = self.find()
+        if not node:
+            raise RuntimeError(f"Unverifiable foreground for {self.app_id} (pid {self.process.pid})")
+        self.container = node["id"]
+        return node
+
+    def photograph(self, *, cursor=False):
+        node = self.require()
+        rect = node["rect"]
+        width, height = rect["width"], rect["height"]
+        if width <= 0 or height <= 0:
+            raise RuntimeError("Invalid foreground screenshot geometry")
+        geometry = f'{rect["x"]},{rect["y"]} {width}x{height}'
+        options = ["-c"] if cursor else []
+        screenshot = self.run(["grim", *options, "-g", geometry, "-s", "1", "-t", "ppm", "-"])
+        header = f"P6\n{width} {height}\n255\n".encode()
+        if not screenshot.startswith(header) or len(screenshot) != len(header) + width * height * 3:
+            raise RuntimeError("Invalid foreground screenshot")
+        if self.require()["rect"] != rect:
+            raise RuntimeError("Unverifiable foreground screenshot after window moved")
+        return node, screenshot, screenshot[len(header):]
+
+    def key(self, *arguments):
+        if any(argument in ("-s", "-d") for argument in arguments):
+            raise ValueError("Delayed input requires a fresh foreground check")
+        node, _, _ = self.photograph()
+        if self.require()["rect"] != node["rect"]:
+            raise RuntimeError("Foreground moved before keyboard dispatch")
+        self.run(["wtype", *arguments, "-s", "100"])
+
+    def sway(self, action):
+        reply = json.loads(self.run(["swaymsg", "-r", action]))
+        if not reply or not all(entry["success"] for entry in reply):
+            raise RuntimeError(f"Sway command rejected: {action}: {reply}")
+
+    def control(self, action):
+        node = self.require()
+        self.sway(f'[con_id={node["id"]}] {action}')
+
+    def pointer(self, x, y, action=None, *, button="button1"):
+        node, _, _ = self.photograph()
+        rect = node["rect"]
+        if not (0 <= x < rect["width"] and 0 <= y < rect["height"]):
+            raise RuntimeError(f"Pointer target ({x}, {y}) is outside the foreground")
+        self.sway(f'seat seat0 cursor set {rect["x"] + x} {rect["y"] + y}')
+        if action is not None:
+            if self.require()["rect"] != rect:
+                raise RuntimeError("Foreground moved after pointer positioning")
+            self.sway(f"seat seat0 cursor {action} {button}")
+
+
+def foreground(process, app_id, tools):
+    def run(args):
+        return command(args, tools)
+
+    def tree():
+        return list(windows(json.loads(run(["swaymsg", "-r", "-t", "get_tree"]))))
+
+    view = Foreground(process, app_id, tree, run)
+    try:
+        wait_for(f"foreground {app_id}", view.find, timeout=20)
+    except TimeoutError as error:
+        raise TimeoutError(f"{error} (pid {process.pid}); inspect the product and compositor logs") from error
+    view.require()
+    return view
+
+
+@contextmanager
+def launch(arguments, tools, cwd, log_path, **environment):
+    with open(log_path, "wb") as log:
+        process = subprocess.Popen(arguments, env=dict(tools, **environment), cwd=cwd,
+                                   stdout=log, stderr=subprocess.STDOUT)
+        try:
+            yield process
+        finally:
+            stop_process(process)
 
 
 def verify_retained(sample, reject_captures, resize, control, read_log):
@@ -168,6 +306,24 @@ def verify_retained(sample, reject_captures, resize, control, read_log):
             print(f"Rejected {action} as retained geometry", flush=True)
 
 
+def verify_triangle_swapchains(log):
+    # 驱动可在尺寸不变时要求重挂。每条重挂记录只解释紧随其后的一次创建。
+    sizes = []
+    pending = False
+    for event in re.finditer(r"Adding Vulkan swapchain @ (\d+x\d+)|Vulkan reattach after VK_SUBOPTIMAL_KHR", log):
+        size = event[1]
+        if size is None:
+            if not sizes or pending:
+                raise RuntimeError("Unexpected Vulkan reattach sequence")
+            pending = True
+        else:
+            if not pending or size != sizes[-1]:
+                sizes.append(size)
+            pending = False
+    if pending or sizes != ["720x480", "560x360"]:
+        raise RuntimeError(f"Unexpected triangle swapchains after accounting for VK_SUBOPTIMAL_KHR: {sizes}")
+
+
 def verify_window(args, tools, loader_debug):
     app_env = dict(tools)
     if args.loader_trace:
@@ -195,7 +351,7 @@ def verify_window(args, tools, loader_debug):
             def view_for(pid):
                 tree = json.loads(command(["swaymsg", "-r", "-t", "get_tree"], tools))
                 return next((w for w in windows(tree) if w.get("pid") == pid
-                             and w.get("app_id") == "PanguApplication"
+                             and w.get("app_id") == "PanguGame"
                              and (not retained or w.get("focused"))), None)
 
             def capture(size, positions, source_pid):
@@ -355,8 +511,8 @@ def verify_window(args, tools, loader_debug):
             if app.wait(timeout=8) != 0:
                 raise RuntimeError(f"{target} exit code {app.returncode}")
             log = progress.read_text()
-            if triangle and re.findall(r"Adding Vulkan swapchain @ (\d+x\d+)", log) != ["720x480", "560x360"]:
-                raise RuntimeError("The triangle run must create a swapchain only for the initial window and the resize")
+            if triangle:
+                verify_triangle_swapchains(log)
             requests = re.findall(rf"{label} present-request-progress=(\d+)", log)
             print(f"{target}: {requests[-1]} present requests; compositor close verified; exit 0")
         finally:

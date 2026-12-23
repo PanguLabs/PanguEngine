@@ -1,58 +1,11 @@
-#include <windows.h> // IWYU pragma: keep
-
 #include "EditorInput.h"
 #include <WindowTypes.h>
 #include <algorithm>
-#include <filesystem>
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <optional>
-#include <processenv.h>
-#include <string>
-#include <system_error>
 namespace pg::editor
 {
-namespace
-{
-[[nodiscard]] std::filesystem::path EnvironmentPath(const wchar_t* name)
-{
-    const auto size = GetEnvironmentVariableW(name, nullptr, 0);
-    if (size == 0)
-    {
-        return {};
-    }
-    std::wstring value(size, L'\0');
-    const auto length = GetEnvironmentVariableW(name, value.data(), size);
-    if (length == 0 || length >= size)
-    {
-        return {};
-    }
-    value.resize(length);
-    return std::filesystem::path{value};
-}
-
-} // namespace
-std::string EditorLayoutPath()
-{
-    auto path = EnvironmentPath(L"PANGU_EDITOR_LAYOUT_PATH");
-    if (path.empty())
-    {
-        const auto local = EnvironmentPath(L"LOCALAPPDATA");
-        if (local.empty())
-        {
-            return {};
-        }
-        path = local / "PanguEngine" / "SceneEditor.ini";
-    }
-    std::error_code error;
-    if (path.has_parent_path())
-    {
-        std::filesystem::create_directories(path.parent_path(), error);
-    }
-    const auto utf8 = path.u8string();
-    return error ? std::string{} : std::string{utf8.begin(), utf8.end()};
-}
-
 UiHit HitTest(unsigned dockspace, window::Point client)
 {
     const auto* center = ImGui::DockBuilderGetCentralNode(dockspace);
