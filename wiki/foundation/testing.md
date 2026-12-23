@@ -34,9 +34,11 @@ Android/iOS 交叉编译只保留 Toolchain 编译探针，不发现或执行目
 
 ## Ubuntu Wayland 桌面验收
 
+验收前先按[桌面操作指南](../../docs/misc/unlock-ubuntu-screen.md)检查 `seat0`。已登录的 GNOME Wayland 会话锁屏时，先唤醒、解锁并复查，成功后沿用该会话。解锁失败或确认没有可用的本地桌面会话时，记录原因，再用[独立 Mutter 虚拟显示](../../docs/misc/ubuntu-wayland-virtual-display.md)继续隔离回归。
+
 Ubuntu 桌面验收分为自动化回归和真机最终验收。**按直接管理被测窗口的合成器判定覆盖范围。** 即使在 Ubuntu 真机的 GNOME 会话内启动，连接私有 Sway 的 Game 或 Editor 也只提供 Sway 环境的结果。
 
-- **自动化回归**沿用私有嵌套 Sway，供 CTest 重复驱动窗口、注入输入并核对像素。保留这些用例及其通过记录。
+- **自动化回归**沿用私有嵌套 Sway，供 CTest 和验收脚本驱动窗口、注入输入并核对像素。已解锁的 GNOME 会话可直接承载嵌套 Sway。
 - **真机最终验收**优先在 Ubuntu on Wayland 的实际登录桌面上进行。被测程序直接连接 GNOME Shell / Mutter，由 `cua-driver` 辅助观察和操作目标窗口，必要时由测试人员直接操作。涉及桌面行为的结论以该环境的实测为准。
 
 两层分别记录。仅有嵌套 Sway、独立 Mutter 虚拟显示或嵌套 GNOME 的结果时，保留其实际覆盖，原生桌面未验证的项目仍列为待验。具体步骤见 [Ubuntu Wayland 验收方法](../../Tests/README.md#ubuntu-wayland-验收方法)。

@@ -2,6 +2,8 @@
 
 用 Mutter 启动一个独立的 Wayland 合成器，给 Wayland 应用提供一个虚拟显示输出。这个输出有自己的分辨率和刷新率，无需连接实体显示器。
 
+**Ubuntu 真机锁屏时，先按[桌面操作指南](unlock-ubuntu-screen.md)唤醒并解锁原会话。** 确认 `Active=yes`、`LockedHint=no` 后使用原桌面，无需创建独立 Mutter。解锁失败或确认没有可用的本地桌面会话时，记录原因，再用下列步骤继续隔离回归。虚拟输出与[原生桌面验收](../../Tests/README.md#ubuntu-wayland-验收方法)分开记录。
+
 ## 创建虚拟显示
 
 以同一 Ubuntu 用户打开两个终端。本地终端和 SSH 终端均可使用。

@@ -55,7 +55,7 @@ macOS 的 `macos-tests` 注册 `Renderer.RetainedSceneLink`，它构建独立图
 
 Linux 首帧使用原生 Wayland 桌面。Ubuntu 构建依赖包括 `libwayland-dev`、`libdecor-0-dev`（0.2.2+）及 Forge 头所需的 `libx11-dev`。GNOME 上使用 `libdecor-0-plugin-1-gtk` 提供标题栏、拖动边框和窗口按钮。GPU 必须能够向目标窗口呈现。选卡时查询实际 Vulkan Surface 的队列族支持，再按 Forge 规则排序。在支持 xdg-shell v6 的 libdecor 和合成器上，收到 `suspended` 后暂停提交，恢复时采用最近协商的内容尺寸。
 
-在 `moozen-ubuntu` 的共享源码根运行以下命令。桌面验收使用 Python 3、Sway（含 `swaymsg`）和 `grim`。通过 SSH 执行时，使用桌面会话所属用户的 `XDG_RUNTIME_DIR` 和 `WAYLAND_DISPLAY`（本机桌面为 `wayland-0`）。
+在 `moozen-ubuntu` 的共享源码根运行以下命令。桌面验收使用 Python 3、Sway（含 `swaymsg`）和 `grim`。通过 SSH 执行时，先按[桌面操作指南](../../docs/misc/unlock-ubuntu-screen.md)检查原会话，锁屏时先唤醒并解锁。确认原会话可用后，使用其实际的 `XDG_RUNTIME_DIR` 和 `WAYLAND_DISPLAY`。
 
 ```sh
 cmake --preset linux-tests
@@ -76,18 +76,9 @@ ctest --preset linux --no-tests=error -R '^Renderer[.]DesktopFrame$' --output-on
 
 配置 `linux-tests` 时启用 `-DPANGU_BUILD_TRIANGLE_SHADER_CHECK=ON`。`Renderer.ProjectShaders` 通过同一个 OriginGame 宿主运行 `indexed-mesh` 和 `mesh-transform` 场景，在嵌套 Sway 中取色。变换场景还验证透视除法、非等比缩放后的旋转、resize 后右移以及设备重开后回到原位。
 
-若当前 GNOME 会话中的嵌套窗口长时间收不到呈现事件，可在 Ubuntu 真机启动独立 Mutter 虚拟显示。以下命令在第一个 SSH 终端运行，使用同一桌面用户的 `XDG_RUNTIME_DIR`。它打印独立 Wayland socket 的绝对路径。
+若嵌套窗口长时间收不到呈现事件，先复查 `seat0` 的锁屏状态。锁屏时按[桌面操作指南](../../docs/misc/unlock-ubuntu-screen.md)解锁，在原会话重试。解锁失败或确认没有可用的本地桌面会话时，再按[虚拟显示指南](../../docs/misc/ubuntu-wayland-virtual-display.md)启动独立 Mutter，给验收命令指定对应的 `WAYLAND_DISPLAY`。画面证据按实际输出记录。
 
-```sh
-runtime=$(mktemp -d "$XDG_RUNTIME_DIR/pg-mutter-XXXXXX")
-printf '%s\n' "$runtime/pangu-wayland"
-XDG_RUNTIME_DIR="$runtime" XDG_CONFIG_HOME="$runtime/config" XDG_CACHE_HOME="$runtime/cache" \
-    XDG_DATA_HOME="$runtime/data" GSETTINGS_BACKEND=memory \
-    dbus-run-session -- gnome-shell --wayland --headless --no-x11 \
-    --virtual-monitor 1280x720@60 --wayland-display pangu-wayland
-```
-
-在第二个终端将 `WAYLAND_DISPLAY` 设为上述路径，保留该终端原有的 `XDG_RUNTIME_DIR`，从共享源码目录运行 `WLR_RENDERER=vulkan ctest --preset linux -R '^Renderer[.]ProjectShaders$' --no-tests=error --output-on-failure`。测试结束后在第一个终端以 Ctrl+C 关闭独立桌面。该流程使用真实 Vulkan 设备和原生 Wayland 窗口，画面证据取自合成器的虚拟输出。[网格变换实施与验收](../../docs/superpowers/plans/2026-11-26-renderer-mesh-transform.md)
+从共享源码目录运行 `WLR_RENDERER=vulkan ctest --preset linux -R '^Renderer[.]ProjectShaders$' --no-tests=error --output-on-failure`。见[网格变换实施与验收](../../docs/superpowers/plans/2026-11-26-renderer-mesh-transform.md)。
 
 ## Ubuntu Wayland 第三阶段复验
 

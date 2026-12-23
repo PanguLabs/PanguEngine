@@ -32,7 +32,9 @@ ctest --preset windows-full -R '^SceneGraph[.]InteractiveEditorProcessOwnership$
 
 真机最终验收时，在 GNOME 登录桌面直接启动 `PanguEditor`，重点复核输入法候选窗、跨应用剪贴板及 PIE 失焦后的指针释放。见 [Ubuntu Wayland 验收方法](../README.md#ubuntu-wayland-验收方法)。
 
-交互验收脚本和独立 CTest `Window.GameAcceptance` 通过私有嵌套 Sway 连接运行。准备可呈现的 Vulkan 设备，以及 Sway、swaymsg、grim、wtype、wayland-info、zenity 和可显示中文的系统字体。可从已解锁的 GNOME Wayland 会话启动，也可按 [Ubuntu 虚拟显示指南](../../docs/misc/ubuntu-wayland-virtual-display.md) 启动独立 Mutter，再给验收进程设置对应的 `WAYLAND_DISPLAY`。Sway 观察器从自己的 socket 取窗口树和截图，输入目标是本轮启动的前台进程。
+交互验收脚本和独立 CTest `Window.GameAcceptance` 通过私有嵌套 Sway 连接运行。准备可呈现的 Vulkan 设备，以及 Sway、swaymsg、grim、wtype、wayland-info、zenity 和可显示中文的系统字体。Sway 观察器从自己的 socket 取窗口树和截图，输入目标是本轮启动的前台进程。
+
+优先从原 GNOME Wayland 会话启动嵌套 Sway。锁屏时先按[桌面操作指南](../../docs/misc/unlock-ubuntu-screen.md)唤醒并解锁。解锁失败或确认没有可用的本地桌面会话时，再按[验收方法](../README.md#ubuntu-wayland-验收方法)改用独立 Mutter，给验收进程指定相应的 `WAYLAND_DISPLAY`。
 
 ```sh
 dbus-run-session -- cmake -P Tests/SceneGraph/InteractiveEditor.cmake

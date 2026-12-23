@@ -19,7 +19,9 @@ ctest --preset windows-full -j 1 -R '^(Window[.]GameAcceptance|SceneGraph[.]Inte
 
 `Window.GameAcceptance` 用嵌套 Sway 做自动化回归。真机最终验收时，在 GNOME 登录桌面直接启动两种 Game 包，分别核对焦点、捕获、系统最小化与恢复。环境与证据要求见 [Ubuntu Wayland 验收方法](../README.md#ubuntu-wayland-验收方法)。
 
-在 Ubuntu 真机从共享源码配置 Editor Modular 测试图。运行原生窗口用例时设置 Wayland 会话的 `XDG_RUNTIME_DIR` 和 `WAYLAND_DISPLAY`。需要隔离用户桌面时使用 [Mutter 虚拟显示](../../docs/misc/ubuntu-wayland-virtual-display.md)，再用 `dbus-run-session` 为测试进程创建私有总线。`Window.GameAcceptance` 从该输出创建私有 Sway，要求可呈现的 Vulkan 设备。虚拟键盘和截图只用于观察器启动且确认归属的窗口。
+在 Ubuntu 真机从共享源码配置 Editor Modular 测试图。按[桌面操作指南](../../docs/misc/unlock-ubuntu-screen.md)检查原会话，锁屏时先唤醒并解锁。运行原生窗口用例时设置该会话的 `XDG_RUNTIME_DIR` 和 `WAYLAND_DISPLAY`。解锁失败或确认没有可用的本地桌面会话时，再按[验收方法](../README.md#ubuntu-wayland-验收方法)切换至独立 Mutter 虚拟显示，用 `dbus-run-session` 为测试进程创建私有总线。
+
+`Window.GameAcceptance` 在所选输出上创建私有 Sway，要求可呈现的 Vulkan 设备。虚拟键盘和截图只用于观察器启动且确认归属的窗口。
 
 ```sh
 cmake --preset linux-tests -DPANGU_TARGET_KIND=Editor -DPANGU_LINK_MODE=Modular -DPANGU_BUILD_TRIANGLE_SHADER_CHECK=ON

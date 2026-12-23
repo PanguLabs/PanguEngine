@@ -21,6 +21,12 @@ loginctl show-session "$sid" -p Name -p Type -p Active -p LockedHint
 
 这台真机的本地桌面应显示 `Name=moozen`、`Type=wayland`、`Active=yes`。`LockedHint=yes` 表示桌面已锁定。
 
+**桌面验收时，锁屏先解锁。** 记下初始锁屏状态，按以下顺序处理。
+
+1. 已登录且锁屏时，先执行下节的唤醒和解锁命令。屏幕点亮后仍需检查 `LockedHint`。
+2. 确认原会话处于活动且已解锁状态后，使用该会话的 `XDG_RUNTIME_DIR` 和 `WAYLAND_DISPLAY`。SSH 终端缺少这些变量时，先核对桌面会话和 socket，不能据此判定解锁失败。
+3. 若解锁请求失败、复查仍锁定，或确认没有可用的本地桌面会话，记录原因，再按[虚拟显示指南](ubuntu-wayland-virtual-display.md)继续隔离回归。原生桌面验收另行补做。
+
 ## 唤醒显示器并按需解锁
 
 通过 GNOME 的显示服务点亮屏幕。这一步保留当前锁屏状态。
@@ -84,7 +90,7 @@ gsettings get org.gnome.desktop.screensaver lock-delay
 
 ## 测试结束后锁屏
 
-测试结束后，在取得 `sid` 的 Ubuntu SSH 会话中执行以下命令，立即锁定本地桌面，并确认结果为 `LockedHint=yes`。
+测试结束后先释放本次亮屏请求。若本次为测试解锁了原本锁定的桌面，确认 `sid` 仍指向原会话后，在同一 Ubuntu SSH 会话中执行以下命令并确认 `LockedHint=yes`。原本已解锁的桌面保持原状。
 
 ```bash
 loginctl lock-session "$sid"

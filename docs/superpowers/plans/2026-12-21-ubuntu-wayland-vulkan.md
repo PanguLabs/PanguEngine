@@ -1,6 +1,6 @@
 # Ubuntu Wayland / Vulkan 窗口、输入与场景编辑器第三阶段 Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **归档说明**　任务 1–13 的实现已完成。下文保留原实施清单和历史轮次，复选框不再跟踪进度。当前结论见[任务 14 验收汇总](#验收汇总)，复验入口见[场景编辑器测试说明](../../../Tests/SceneGraph/README.md#ubuntu-wayland)。
 
 **目标**　让 Ubuntu 真机上的 OriginGame 独立 Game 与 `PanguEditor --project <Project.toml> --edit-scene [场景键]` 共用桌面窗口和输入，在 Vulkan 上完成编辑、保存重开、试玩和恢复。
 
@@ -10,7 +10,9 @@
 
 **规格**　[跨平台窗口、输入系统与 SceneEditor 设计](../specs/2026-12-16-window-input-scene-editor-design.md)第 3 阶段，承接[第二阶段](2026-12-19-windows-window-input-d3d12.md)与 [ADR-0028](../../../wiki/decisions/0028-desktop-window-routing.md)。
 
-**状态**　2026-12-23 已完成任务 1–13 的实现。任务 14 已记录首轮全量，Ubuntu 首轮八项产品失败均已逐项通过定向补验。两种 Game 包和 Modular Editor 的正式实窗 CTest 在嵌套 Sway 中通过。续验覆盖实际中文输入法、跨进程 UTF-8 剪贴板，以及原生 GNOME 上程序请求最小化与恢复的可见性和计数。原生 GNOME 桌面功能通过，最小化时的 Vulkan 呈现阻塞已修复，双模式包均在恢复前分派挂起事件。[Sway 1.10.1 候选窗](#sway-候选窗复验)已通过复验。[Ubuntu 实体手柄](#ubuntu-实体手柄补验)已部分验证，按住 RT 热重连出现误触发。[实体键鼠与人工输入法](#ubuntu-实体键鼠与人工输入法验收)已通过本轮定向验收。[Vulkan 设备重建与表面重挂](#ubuntu-vulkan-设备重建与表面重挂)已通过受控恢复与真实次优呈现复验，驱动实际丢失设备或表面仍待验。任务 14 保持开放，功能分支尚未合并。见[第三阶段验收](#第三阶段验收结果)、[真机定向补验](#真机定向补验)、[真机补验续记](#真机补验续记)、[原生 GNOME 专项](#原生-gnome-桌面与生命周期专项)与[阻塞修复复验](#wayland-呈现阻塞修复复验)。
+**状态**　2026-12-23，第三阶段已合入 `main`，任务 14 的验收记录已归档。[手柄按住重连误触发和 Vulkan 原生异常恢复](#遗留问题与补验条件)分别保留为未通过和未验收，不阻塞第四阶段 macOS / Metal。
+
+**合入核对**　远端 `main` 从 `9598813` 更新至 `0de364a`。该提交与功能分支 `feat/window-input-scene-editor` 的 `5e17888` 具有相同的 Git tree `e9707e80c8251f1afb91d9e47f193a784976d348`。归档前工作区干净。最后一次[手动脚本复验](#改为手动脚本后的复验)对应 `7f3ad52`，其后至 `5e17888` 仅更新本计划。本次归档未重跑全量测试。
 
 ## 全局约束
 
@@ -194,17 +196,15 @@ check_group() {
 
 ```bash
 ctest --preset linux-full -j 1 --no-tests=error -V -R '^SceneGraph[.]InteractiveEditorProcessOwnership$'
-ctest --preset linux-full -j 1 --no-tests=error -V -R '^(Window[.]GameAcceptance|SceneGraph[.]InteractiveEditor|Renderer[.]DesktopFrame)$'
+ctest --preset linux-full -j 1 --no-tests=error -V -R '^(Window[.]GameAcceptance|Renderer[.]DesktopFrame)$'
+cmake -P Tests/SceneGraph/InteractiveEditor.cmake
 ```
 
 ## 任务 14　真机补验、回归与归档
 
 **文件**　更新本计划、[窗口测试](../../../Tests/Window/README.md)、[渲染验收](../../../Tests/Renderer/README.md)、[场景验收](../../../Tests/SceneGraph/README.md)、[平台现状](../../../wiki/foundation/platform.md)、[Window](../../../wiki/runtime/window.md)、[Input](../../../wiki/runtime/input.md)、[Rendering](../../../wiki/runtime/rendering.md)、[ADR-0028](../../../wiki/decisions/0028-desktop-window-routing.md) 与 `Source/ThirdParty/WaylandWindow/README.md`。只写实际完成的支持范围。
 
-- [ ] 在 Ubuntu 真实桌面分别记录下表结果。先用一个可辨识的反例校验每种观察方法，记录真机、虚拟输出和合成输入各自的证据。缺外设或缺协议的行单列，不阻塞其他行。
-- [ ] 先在 Editor 测试图运行 `cmake --workflow --preset linux-full`，核对实际配置和用例清单。再按下列顺序串行切换 Game 图，每次重配后重新构建。两种模式结束后恢复开工前缓存中的目标、模式和 Shader 检查选项。涉及运行库部署时按 [BuildSystem 验收](../../../Tests/BuildSystem/README.md) 加跑 RuntimeDeployment。
-- [ ] Windows 重跑受影响的 Window、DesktopHost、Renderer、SceneEditor 和双模式部署用例。共享队列、渲染或构建接线发生变化时在已配置的 Windows 桌面执行 `cmake --workflow --preset windows-full`。合并前核对远端基线、已测 tree 和工作区，同 tree 按仓库规则复用全量结果。
-- [ ] 逐项核对规格与回归记录，补齐争议项复验。记录提交、宿主、目标、构建类型、编译、链接、运行、跳过、失败、真实设备与限制，不拼接不同轮次的通过数。评审和验收完成并归档后，确认无运行任务依赖再清理本计划临时目录。提交 `docs: 归档 Ubuntu Wayland 与 Vulkan 第三阶段验收`。
+Ubuntu 和 Windows 的 Release / Editor Modular 首轮全量、双模式部署与定向复验按提交分别记录。Ubuntu Game 专项使用以下命令串行切换链接模式，结束后恢复 Editor Modular 配置。
 
 ```bash
 for mode in Modular Monolithic; do
@@ -215,15 +215,28 @@ for mode in Modular Monolithic; do
 done
 ```
 
-| 验收项目 | 通过条件 | 初始状态 |
-| --- | --- | --- |
-| Game 与 Editor | 两种 Game 包和 Modular Editor 均可启动、实际呈现并安全退出，门轨迹逐步一致 | 待验 |
-| 中文与剪贴板 | 记录实际输入法、合成器、组合和提交、候选框、可观察选区、快捷键隔离及跨应用 UTF-8 往返 | 待验 |
-| 缩放与指针 | 分别记录至少两种有效比例、逻辑和物理尺寸、截图、命中、裁剪、约束及 Escape 恢复 | 待验 |
-| 标准手柄 | Ubuntu 至少一款，记录厂商、型号、设备访问、按钮、双摇杆、扳机、死区、迟滞、断连、按住重连与 PIE 焦点。跨三桌面平台至少两家厂商另行汇总 | [部分通过，按住 RT 重连误触发](#ubuntu-实体手柄补验) |
-| 生命周期 | 普通失焦仍推进，真实最小化暂停并恢复，确认框可取消，记录 compositor 是否提供 suspended。仅收到失焦不能判定最小化通过 | 待验 |
-| Vulkan | 图集局部更新、resize、表面重挂与设备恢复。分列真实画面、故障注入和可用的验证层诊断 | 待验 |
-| 回归与交付 | Linux 完整测试、双模式专项、独立项目和无窗口反例、Windows 受影响项逐轮归档 | 待验 |
+### 验收汇总
+
+| 验收项目 | 结论与证据 |
+| --- | --- |
+| Game 与 Editor | [嵌套 Sway](#真机定向补验)与[原生 GNOME](#原生-gnome-桌面与生命周期专项)均验证了 Modular、Monolithic Game 和 Modular Editor。编辑、保存失败后继续编辑、重开及 Play/Stop 通过，独立 Game 与 PIE 的开门结果一致。 |
+| 中文与剪贴板 | [GNOME / IBus 人工输入](#ubuntu-实体键鼠与人工输入法验收)的提交和取消通过。[Fcitx5 候选窗](#sway-候选窗复验)在 Sway 1.10.1 通过，1.9 未显示。另已验证[组合期间 Ctrl+S 隔离和 GTK3 跨进程 UTF-8 往返](#输入法剪贴板与最小化)。 |
+| 缩放与指针 | [嵌套 Sway](#真机定向补验)在 1.0× 与 1.25× 验证裁剪、命中及光标恢复。[原生 GNOME](#ubuntu-实体键鼠与人工输入法验收)验证实体键鼠、相对运动与 Esc 解锁。 |
+| 标准手柄 | [部分通过](#ubuntu-实体手柄补验)。普通拔插、A 键控制及 PIE 焦点隔离通过。持续按住 RT 热重连出现一次误触发。 |
+| 生命周期 | 普通失焦继续推进，取消关闭通过。`979c787`、`b79f140` 修复呈现阻塞及短时隐藏积时。[GNOME 双模式复验](#wayland-呈现阻塞修复复验)确认最小化期间已分派挂起事件，恢复后继续呈现。 |
+| Vulkan | [受控设备重建、主动表面重挂和真实次优呈现恢复](#ubuntu-vulkan-设备重建与表面重挂)通过。独立恢复宿主的[脚本复验](#改为手动脚本后的复验)覆盖编辑态 1 次和 PIE 50 次重建，验证层零错误。原生异常恢复待验。 |
+| 双模式与无窗口隔离 | [Ubuntu 定向补验](#真机定向补验)中两种 Game 模式的 Renderer 实窗各 4/4，独立项目和无窗口隔离通过。[首轮部署验证](#第三阶段验收结果)中 Ubuntu RuntimeDeployment、Windows ModeMatrix 和 ModeSwitch 通过。 |
+
+**全量与复验**　`21fc526` [首轮全量](#第三阶段验收结果)中 Ubuntu 为 637/646，Windows 为 646/648，两端均零跳过。Ubuntu 的 `BenchmarkIsolation` 和 Windows 的两项失败均已定向复验通过，Ubuntu 其余八项产品失败也已在[后续轮次](#真机定向补验)逐项通过。各轮结果独立保留，合入版本没有单轮全量通过记录。
+
+**当前入口**　自 `7f3ad52` 起，`Window.GameAcceptance` 和 `SceneGraph.InteractiveEditorProcessOwnership` 仍由 CTest 执行。编辑器交互和 Wayland GPU 恢复改为[独立 CMake 脚本](#改为手动脚本后的复验)。历史记录中的交互 CTest 名称仅适用于当时的版本。
+
+### 遗留问题与补验条件
+
+1. **手柄按住重连未通过。** [现场记录](#原生-gnome-采样与重连)显示，持续按住 RT 时，重连初值为 0，约 4.76 秒后上报 255 并触发一次 Fire。现有采样无法区分延迟上报与新按下，原因未定。换另一型号做对照，分别验证按住接回不触发、释放再按触发一次、空手接回后首次按下立即生效。另补测摇杆死区边界、模拟扳机迟滞和跨平台厂商覆盖。
+2. **Vulkan 原生异常恢复未验收。** 本阶段未捕获 `VK_ERROR_DEVICE_LOST`、`VK_ERROR_SURFACE_LOST_KHR` 或 `VK_ERROR_OUT_OF_DATE_KHR`。后续按实际返回值分别记录恢复路径、首个有效画面、编辑与 PIE 状态及验证层诊断。受控重建和 `VK_SUBOPTIMAL_KHR` 的结果仅覆盖各自路径。
+
+手柄验收仍有失败项，保留 `.superpowers/sdd/2026-12-21-ubuntu-wayland-vulkan/` 中的现场材料。待补验和评审完成、必要结论归档且确认无运行任务依赖后再清理。
 
 ### 第三阶段验收结果
 
@@ -288,7 +301,7 @@ Linux 使用共享挂载源码与 ext4 BuildRoot。各轮按所列提交完成�
 | `c0b8e39` | Ubuntu，恢复 Release、Editor Modular、Shader ON、local override OFF 后 | DesktopHost 55 项、Renderer 52 项、SceneEditor Frontend 41 项和编辑器观察器所有权 1 项，定向 149/149 | `restored.cache`、`restored-tests.log` |
 | `c0b8e39` | Windows，Editor Modular 测试图 | Renderer 定向 59/59 | `windows-renderer-build.log`、`windows-renderer-test.log` |
 
-Game 图按任务 14 命令串行切换和重建。Editor 图由 `ctest --preset linux-full -j 1 --no-tests=error` 按表内用例筛选，Game 双模式使用 `--preset linux`。首轮 Ubuntu 的八项产品失败均已在独立补验轮次通过，首轮全量仍为 637/646。Windows 保留原全量结果。本轮未重跑全量。最终产品基线 `c0b8e39` 的 tree 为 `1b07877a6c120426b0899d144ed906542fad5b7f`，后续合并前按仓库规则核对远端基线与已测 tree。
+Game 图按任务 14 命令串行切换和重建。Editor 图由 `ctest --preset linux-full -j 1 --no-tests=error` 按表内用例筛选，Game 双模式使用 `--preset linux`。首轮 Ubuntu 的八项产品失败均已在独立补验轮次通过，首轮全量仍为 637/646。Windows 保留原全量结果。本轮未重跑全量。本轮产品基线 `c0b8e39` 的 tree 为 `1b07877a6c120426b0899d144ed906542fad5b7f`。
 
 | 验收范围 | 本轮证据及限制 |
 | --- | --- |
@@ -322,7 +335,7 @@ Ubuntu 使用共享挂载源码和 ext4 BuildRoot，测试图为 Release、Edito
 - **GTK3 与 PanguEditor 剪贴板**　正式部署的 `ime-otkxn490` 中，真实 GTK3 进程发布“盘古中文-42”，Editor 以 Ctrl+V 接收并追加 `x`，再经 Ctrl+A 和 Ctrl+C 回传。GTK3 收到“盘古中文-42x”，项目场景文件未变。该轮与 Fcitx 快捷键复验均退出 0，私有会话留有 FUSE 和总线关闭诊断。
 - **原生 GNOME xdg-shell v6 最小化**　使用上一轮 `c0b8e39` 正式部署的 Modular PanguGame WindowGame 夹具。GDB 仅在该测试进程发起 `libdecor_frame_set_minimized`，协议捕获到 `xdg_toplevel.set_minimized`。窗口观察工具按同一 PID 与窗口 ID 核对在屏、隐藏、激活恢复。`native-min.ilYRmt` 两次隐藏期采样相隔 6 秒，均为 195 步、194 次呈现且 `suspended` 计数为 0。恢复后才处理 `suspended` 与恢复，两事件之间 0 步、0 帧，随后增加 139 步、138 次呈现，未见连续补步。`native-min.qDg7Zr` 的窗口可见性同样变化，整轮未见 `suspended` 或恢复事件。因此证据只覆盖程序发起的系统最小化、可见性和所采计数，挂起通知的及时性与稳定性仍待验，隐藏期也无法排除 Vulkan WSI 等待。
 
-Ubuntu 原始证据在 `$HOME/PanguEngineBuild/Linux/Tests/Engine/Testing/acceptance-80abcca/`，XML、协议日志、截图和观察采样副本在本计划临时目录的 `acceptance/`。原生最小化使用窗口可见性、协议和计数观测。实体键鼠、手柄、人工 IME 输入、真实 GPU 丢失和异常表面重挂仍待验，任务 14 保持开放。
+Ubuntu 原始证据在 `$HOME/PanguEngineBuild/Linux/Tests/Engine/Testing/acceptance-80abcca/`，XML、协议日志、截图和观察采样副本在本计划临时目录的 `acceptance/`。原生最小化使用窗口可见性、协议和计数观测。该轮结束时，实体键鼠、手柄、人工 IME 输入、真实 GPU 丢失和异常表面重挂仍待验。
 
 ### 原生 GNOME 桌面与生命周期专项
 
@@ -433,7 +446,7 @@ USB 直连。内核识别为 `Microsoft X-Box 360 pad`，USB ID `045e:028e`，�
 
 本轮人工输入、候选与取消、PIE 开门和相对鼠标操作通过。人工中文结果以成功激活智能拼音后的操作为准，未对桌面输入源自动切换作出保证。Ctrl+S 组合隔离和跨应用剪贴板沿用[前次定向记录](#真机补验续记)。编辑器退出码为 0，场景文件哈希未变。结束后确认 IBus 引擎为原先的 `xkb:us::eng`，输入源列表未变。
 
-Ubuntu 证据目录为 `$HOME/PanguEngineBuild/Linux/Tests/Engine/Testing/manual-d5a156d/editor1/`。应用事件见 `trace` 与 `run.log`，候选及取消见 `ni.png`、`escaped.png`，开门轨迹见 `initial.png`、`play.png`、`open.png`。按住 RT 热重连误触发和真实 GPU 异常恢复仍保留在任务 14。
+Ubuntu 证据目录为 `$HOME/PanguEngineBuild/Linux/Tests/Engine/Testing/manual-d5a156d/editor1/`。应用事件见 `trace` 与 `run.log`，候选及取消见 `ni.png`、`escaped.png`，开门轨迹见 `initial.png`、`play.png`、`open.png`。按住 RT 热重连误触发和真实 GPU 异常恢复见[遗留问题与补验条件](#遗留问题与补验条件)。
 
 ### Ubuntu Vulkan 设备重建与表面重挂
 
@@ -455,7 +468,7 @@ Ubuntu 证据目录为 `$HOME/PanguEngineBuild/Linux/Tests/Engine/Testing/manual
 
 Ubuntu 证据根为 `$HOME/PanguEngineBuild/Linux/Tests/Engine/Testing/recovery-55c074f/`。原始 `red.log`、`full2.log`、`stress1.log` 至 `stress4.log`、`tlscontrol.log` 和 `fixed1.log` 首行指向各自隔离目录。`formal.log` 保留编辑器通过与 Game 首次失败，`formal-gpu/` 保存像素、验证层和 API 记录，`game-fail/`、`tri-1/` 至 `tri-3/` 与 `game-passed/`、`game-second.log` 分别保存 Game 失败、归因和复验。
 
-**边界**　通过受控设备重建、主动撤销与重挂、真实次优呈现恢复。未复位驱动，未捕获 `VK_ERROR_DEVICE_LOST`、`VK_ERROR_SURFACE_LOST_KHR` 或 `VK_ERROR_OUT_OF_DATE_KHR`。原生异常下的自动恢复仍待验，任务 14 保持开放。
+**边界**　通过受控设备重建、主动撤销与重挂、真实次优呈现恢复。未复位驱动，未捕获 `VK_ERROR_DEVICE_LOST`、`VK_ERROR_SURFACE_LOST_KHR` 或 `VK_ERROR_OUT_OF_DATE_KHR`。原生异常下的自动恢复仍待验。
 
 #### 独立恢复宿主复验
 

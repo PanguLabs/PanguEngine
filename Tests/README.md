@@ -164,13 +164,13 @@ Module 基准的三桌面构建入口与采样命令见 [Benchmark 说明](../Be
 
 | 层次 | 运行方式 | 重点检查 |
 | --- | --- | --- |
-| 自动化回归 | 在私有嵌套 Sway 中运行现有实窗 CTest，使用独立项目副本、布局和输入席位 | 窗口尺寸与模式、合成输入、截图取色、编辑与试玩流程 |
+| 自动化回归 | 在私有嵌套 Sway 中运行 Game 实窗 CTest，另行执行[编辑器交互和 GPU 恢复脚本](SceneGraph/README.md#ubuntu-wayland)。使用独立项目副本、布局和输入席位 | 窗口尺寸与模式、合成输入、截图取色、编辑与试玩流程、受控设备重建与表面重挂 |
 | 真机最终验收 | 启动已部署的 Game 和 Editor，直接连接 Ubuntu on Wayland 登录会话的 GNOME / Mutter | 实际显示器上的 Vulkan 画面、缩放与拾取、输入法候选定位、跨应用剪贴板、焦点与指针捕获、最小化与恢复 |
 
-1. 按 [Ubuntu 桌面操作指南](../docs/misc/unlock-ubuntu-screen.md)确认 `seat0` 的活动用户和 Wayland 会话。核对实际显示输出、`XDG_RUNTIME_DIR` 和 `WAYLAND_DISPLAY`。仅从 GNOME 终端启动 CTest 不会改变观察器创建的嵌套环境。
+1. 按 [Ubuntu 桌面操作指南](../docs/misc/unlock-ubuntu-screen.md)确认 `seat0` 的活动用户和 Wayland 会话，记录初始锁屏状态。**若 `LockedHint=yes`，先唤醒并解锁原会话。** 确认 `Active=yes`、`LockedHint=no` 后，核对实际输出、`XDG_RUNTIME_DIR` 和 `WAYLAND_DISPLAY`，沿用原桌面。解锁失败或确认没有可用的本地桌面会话时，记录原因，再按[虚拟显示指南](../docs/misc/ubuntu-wayland-virtual-display.md)继续隔离回归，单列原生桌面待验项。
 2. 在原生桌面用 `cua-driver` 按 PID 和窗口 ID 确认目标。输入前复核前台归属，失焦或身份不明时停止输入。自动操作受限时可手工核验，并注明操作方式。合成按键驱动真实输入法可以验证预编辑与提交，实体键鼠和手柄另行记录。
 3. 区分普通失焦、遮挡和系统最小化。核对窗口可见性、`suspended` 与恢复事件的到达时机、模拟步数和呈现计数，确认恢复后出现新画面。仅凭计数停止无法排除 Vulkan 等待，也无法证明引擎已处理挂起通知。
-4. 按轮次注明源码与部署版本、直接连接的合成器及版本、物理或虚拟输出、缩放、GPU、输入法、输入来源和证据路径。桌面不可用时可按[虚拟显示指南](../docs/misc/ubuntu-wayland-virtual-display.md)继续隔离回归，单列原生桌面待验项。结束后恢复原桌面状态。
+4. 按轮次注明源码与部署版本、直接连接的合成器及版本、物理或虚拟输出、缩放、GPU、输入法、输入来源和证据路径。结束后释放临时亮屏请求，恢复原锁屏状态。
 
 专项命令见[窗口](Window/README.md#ubuntu-wayland)、[渲染](Renderer/README.md#linux-wayland-桌面验收)和[场景编辑器](SceneGraph/README.md#ubuntu-wayland)。
 
