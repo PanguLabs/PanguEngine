@@ -236,7 +236,7 @@ macOS 使用共享挂载源码、MacPorts Clang 23.1.2、CMake 4.4.3、macOS 14.
 
 ### 实施阶段证据
 
-下表来自相应任务的已审阅提交与原始报告。任务 12 以当前验收树重新执行的结果见下节。证据目录名相对对应宿主的 `<BuildRoot>/Tests/Engine`，任务报告目录为 `.superpowers/sdd/2026-12-23-macos-metal/`。
+下表来自相应任务的已审阅提交与原始报告。任务 12 以当前验收树重新执行的结果见下节。证据目录名相对对应宿主的 `<BuildRoot>/Tests/Engine`。原任务报告目录 `.superpowers/sdd/2026-12-23-macos-metal/` 已清理。
 
 | 任务 | 主要提交 | 已取得的证据 | 仍需补验 |
 | --- | --- | --- | --- |
@@ -305,4 +305,7 @@ ctest --preset macos -j 1 --no-tests=error --output-on-failure -V -R "$selection
 - 在具备 Metal 设备、图形登录、辅助功能及屏幕录制权限的 Mac 上完成 `Window.GameAcceptance`、`Renderer.DesktopFrame`、原生 AppKit 用例与 GPU 图集回读。使用两种有效缩放，复核编辑、保存重开、PIE 焦点、正常失焦与最小化、关闭取消以及图集退役。
 - 记录实体键鼠、真实系统中文输入法和跨应用粘贴。实体手柄保留型号、厂商、连接方式、输入范围、断连、普通重连及按住重连的原始报告，完成跨平台厂商对照。
 - Ubuntu 首轮回归的全屏恢复请求出现一次失败回执。两次正式定向与同包连续复验均通过，偶发问题的根因和是否已消除仍未证实。
-- 保留此次计划临时目录与宿主证据。合并时先核对远端基线、提交关系、工作区和已测 tree。同树才直接复用已通过的全量结果。
+
+### 收尾归档
+
+2026-12-24 经用户确认，归档上述补验条件后清理本计划的 SDD 临时目录及仅含 `plan-path` 的重复目录。已核对并保留 macOS 构建根下的 `Tests/Engine/Stage4FinalFix/`。终审修复已复审通过，Shader ON、实机 GPU、桌面交互及外设仍待验收。

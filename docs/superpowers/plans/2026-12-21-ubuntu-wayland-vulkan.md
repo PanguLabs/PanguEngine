@@ -236,7 +236,7 @@ done
 1. **手柄按住重连未通过。** [现场记录](#原生-gnome-采样与重连)显示，持续按住 RT 时，重连初值为 0，约 4.76 秒后上报 255 并触发一次 Fire。现有采样无法区分延迟上报与新按下，原因未定。换另一型号做对照，分别验证按住接回不触发、释放再按触发一次、空手接回后首次按下立即生效。另补测摇杆死区边界、模拟扳机迟滞和跨平台厂商覆盖。
 2. **Vulkan 原生异常恢复未验收。** 本阶段未捕获 `VK_ERROR_DEVICE_LOST`、`VK_ERROR_SURFACE_LOST_KHR` 或 `VK_ERROR_OUT_OF_DATE_KHR`。后续按实际返回值分别记录恢复路径、首个有效画面、编辑与 PIE 状态及验证层诊断。受控重建和 `VK_SUBOPTIMAL_KHR` 的结果仅覆盖各自路径。
 
-手柄验收仍有失败项，保留 `.superpowers/sdd/2026-12-21-ubuntu-wayland-vulkan/` 中的现场材料。待补验和评审完成、必要结论归档且确认无运行任务依赖后再清理。
+2026-12-24 收尾时，手柄按住重连仍未通过，Vulkan 原生异常恢复仍未验收。经用户确认，归档上述结论后清理本计划的 SDD 临时目录。下文的临时目录路径仅用于追溯历史。清理前已核对 Ubuntu 构建根下的 `Tests/Engine/Testing/gamepad-c27250a/pad.log` 和 `Tests/SceneGraph.WaylandRecovery/Gpu/`，两处证据均保留。后续按上述条件重新取证。
 
 ### 第三阶段验收结果
 
