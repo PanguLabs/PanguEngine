@@ -17,7 +17,8 @@ if(PANGU_PROJECT_CONSUMER AND projectGraphicsHost AND PANGU_LINK_MODE STREQUAL M
     endforeach()
     set(importedGameHost ON)
 elseif(IOS AND projectGameTarget)
-    add_executable("${projectHostTarget}" MACOSX_BUNDLE IOSApplication.mm)
+    add_executable("${projectHostTarget}" MACOSX_BUNDLE IOSApplication.mm GameInputAssets.cpp)
+    _pangu_attach_desktop_settings("${projectHostTarget}")
     add_dependencies("${projectHostTarget}" "${projectTarget}_StageShaders" "${projectTarget}_StageAssets")
     target_include_directories(
         "${projectHostTarget}"
@@ -29,6 +30,7 @@ elseif(IOS AND projectGameTarget)
     target_link_libraries(
         "${projectHostTarget}"
         PRIVATE
+            Pangu::Window
             objc
             "-framework UIKit"
             "-framework Foundation"
@@ -139,7 +141,7 @@ if(PANGU_LINK_MODE STREQUAL "Monolithic")
     endif()
     target_compile_definitions("${projectHostTarget}" PRIVATE PG_PROJECT_STATIC_CATALOG)
 endif()
-if(projectGraphicsHost OR PANGU_LINK_MODE STREQUAL Modular)
+if(projectGraphicsHost OR PANGU_LINK_MODE STREQUAL Modular OR (IOS AND projectGameTarget))
     target_link_libraries("${projectHostTarget}" PRIVATE ThirdParty::NlohmannJson)
 endif()
 if(PANGU_LINK_MODE STREQUAL Modular)

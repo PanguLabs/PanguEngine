@@ -12,7 +12,7 @@ namespace pg::app::detail
 constexpr auto kGameModule = project::@game@::kModuleId;
 constexpr std::string_view kGameName{"@PANGU_PROJECT_NAME@"};
 
-#if PG_PLATFORM_ANDROID
+#if PG_PLATFORM_ANDROID || PG_PLATFORM_IOS
 inline std::string_view GameInputSettings()
 {
     static constexpr unsigned char kSettings[]{@mobileSettingsBytes@};

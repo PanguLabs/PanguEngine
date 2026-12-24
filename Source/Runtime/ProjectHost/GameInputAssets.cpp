@@ -1,4 +1,5 @@
 #include "GameInputAssets.h"
+#include "DesktopLaunch.h"
 #include "InputAssets.h"
 #include "ProjectSelection.h"
 #include "Result.h"
@@ -63,6 +64,18 @@ Result<std::vector<std::byte>> ReadMember(const fs::path& root, std::string_view
     return bytes;
 }
 } // namespace
+Result<input::MappingBundle> ReadBundleInput(std::string_view settings, std::string_view assetRoot,
+                                             std::string& diagnostic)
+{
+    ProjectSelection selection;
+    if (const auto status = ReadDesktopSettings(settings, selection, diagnostic); !status)
+    {
+        return std::unexpected(status.error());
+    }
+    selection.AssetRoot = assetRoot;
+    return ReadGameInput(selection, diagnostic);
+}
+
 Result<input::MappingBundle> ReadGameInput(const ProjectSelection& selection, std::string& error)
 {
     return ReadGameInput(selection, error, {});

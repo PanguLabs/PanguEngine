@@ -157,10 +157,8 @@ if(ANDROID OR IOS)
     list(TRANSFORM mobileShaderFiles PREPEND "\"")
     list(TRANSFORM mobileShaderFiles APPEND "\"")
     list(JOIN mobileShaderFiles "," mobileShaders)
-    if(ANDROID)
-        string(HEX "${desktopSettingsJson}" mobileSettingsHex)
-        string(REGEX REPLACE "(..)" "0x\\1," mobileSettingsBytes "${mobileSettingsHex}")
-    endif()
+    string(HEX "${desktopSettingsJson}" mobileSettingsHex)
+    string(REGEX REPLACE "(..)" "0x\\1," mobileSettingsBytes "${mobileSettingsHex}")
     configure_file("${CMAKE_CURRENT_LIST_DIR}/MobileGameConfig.h.in" MobileGameConfig.in.h @ONLY)
     file(
         GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/MobileGameConfig.h"

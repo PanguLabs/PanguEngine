@@ -35,3 +35,9 @@ AppKit 全屏回调确认显示模式，退出全屏恢复窗口化内容矩形�
 NDK Glue 持有窗口和事件队列，Application 在同一线程处理生命周期并采样 Window 提供的窗口度量。输入使用逻辑坐标，Renderer 使用物理像素。每次新窗口到达分配原生代次，每次 Vulkan 挂接尝试再分配表面代次。旧代次的触摸、尺寸和绘制不能影响新表面。
 
 `APP_CMD_TERM_WINDOW` 回调返回前，宿主同步解除 Renderer 对原生窗口的借用。Activity 进入后台或表面失效时停止模拟与呈现。原 Activity 恢复时重置首步时钟，继续已有 EngineHost、World 与输入上下文。真机分别记录同进程的 Activity 延续、两代窗口的真实呈现及用户交互。[Android 窗口与触摸验收](../../Tests/Window/README.md#android-真机触摸与-vulkan-恢复)
+
+## iOS UIKit
+
+UIKit 在主线程持有窗口、视图、CAMetalLayer 和 CADisplayLink。Window 提供逻辑点与物理像素换算，ProjectHost 更新 layer 的 drawableSize，Renderer 使用物理像素。有效视图或 layer 替换、视图离窗或像素尺寸归零时，先使旧代次失效，保活原生对象直至 Renderer 完成退役或关闭。视图布局恢复有效尺寸后可创建新代次。
+
+应用进入 inactive 时暂停推进并退役当前表面，返回 active 且可绘制时使用新代次。单独失去 key window 焦点只取消输入。恢复后的显示回调继续使用已有 EngineHost 和 World，重置首步时钟。iOS ARM64 Release Monolithic 项目已完成原生编译、最终链接与包结构检查，设备呈现和生命周期待实测。[iOS 窗口验收](../../Tests/Window/README.md#ios-uikit-与设备目标链接)

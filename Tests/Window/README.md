@@ -79,3 +79,16 @@ foreach ($mode in 'Monolithic', 'Modular') {
 脚本启动 `Scenes/origin.scene.json`，由操作者实体按住、拖动、增加手指、执行系统手势与切换前后台。普通包用前台实屏截图。观察包还核对 PixelCopy 来源和 SurfaceFlinger 两代窗口的时间戳。测试 Activity 仅在同一 Activity 和同代窗口内有界重取当前 Surface。原生 `ACTION_CANCEL`、步序和上下文只从观察包证据判断。`-Automatic` 可单独验证 ADB 前后台与两代画面，实体触摸覆盖须由交互轮次补齐。使用 `-AdbLifecycle` 时，操作者确认实体步骤完成后才由 ADB 切换前后台，确认恢复后才结束采集。
 
 将校验成功的每模式 TSV 交给 Ubuntu 的 `DoorParity.TouchMatchesKeyboard`，通过 `PANGU_DOOR_REPLAY` 指向 SMB 共享上的当轮路径。CTest 应实际打印文件与步数。严格覆盖未通过时，`--partial` 可将同轮已经逐步校验的样本导出到文件名以 `partial-door.tsv` 结尾的独立回放产物。记录严格失败原因与部分回放结果。图形回归沿用 [Android Vulkan 真机验收](../Renderer/PresentationCheck/AndroidStudio/README.md)。各项结果与待验范围见[第五阶段验收记录](../../docs/superpowers/plans/2026-12-24-android-window-input.md#第五阶段验收记录)。
+
+## iOS UIKit 与设备目标链接
+
+Windows 宿主按 `MobileInput[.]`、`IOSWindow[.]|AndroidTouch[.]`、`MobileSession[.]`、`MobileSurface[.]`、`Touch|Lifecycle` 筛选 CTest。这些用例覆盖包内映射读取、逻辑点与像素度量、触点流、输入取消、模拟推进和表面恢复。
+
+在 Mac 上从共享源码按 `ios-arm64` 构建 Release Monolithic `PanguGame` 和项目消费图的 `OriginGameForGame`。用 CMake 4.0 或以上版本显式检查 App，预期输出 `iOS OriginGame native link verified`。
+
+```bash
+app="$HOME/PanguEngineBuild/iOS/Tests/Stage6/OriginGameMonolithic/Bin/OriginGame.app"
+cmake -DappRoot="$app" -P Tests/Window/CheckIOSBundle.cmake
+```
+
+脚本检查设备 Mach-O、UIKit 入口、渲染框架、实例方法定义与 App 内的场景和输入成员。设备安装、签名、触摸投递、Metal 着色器字节码和实际呈现均待真机验收。[第六阶段构建命令与结果](../../docs/superpowers/plans/2026-12-24-ios-window-input.md#第六阶段验收记录)

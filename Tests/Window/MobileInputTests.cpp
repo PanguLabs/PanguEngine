@@ -1,9 +1,11 @@
+#include "GameInputAssets.h"
 #include "MobileInput.h"
 
 #include <ModuleError.h>
 #include <Result.h>
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <expected>
 #include <filesystem>
@@ -14,6 +16,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 namespace pg::project::test
@@ -24,6 +27,14 @@ namespace fs = std::filesystem;
 constexpr std::string_view kIndex = "Input/index.json";
 constexpr std::string_view kOriginRecipe = "Input/00000000000000000000000000003000.input.recipe";
 constexpr std::string_view kInactiveRecipe = "Input/02000000000000000000000000000000.input.recipe";
+constexpr std::string_view kActiveRecipe = "Input/01000000000000000000000000000000.input.recipe";
+constexpr std::string_view kParitySettings = R"({
+    "assets": {"inputMappings": [
+        {"id": "02000000000000000000000000000000", "path": "overlay.input.json"},
+        {"id": "01000000000000000000000000000000", "path": "game.input.json"}
+    ]},
+    "input": {"initialMappings": [{"id": "01000000000000000000000000000000", "priority": 0}]}
+})";
 
 std::string ReadText(const fs::path& file)
 {
@@ -145,16 +156,9 @@ TEST(MobileInput, IncorrectDigestFailsStartup)
 
 TEST(MobileInput, CorruptInactiveMemberFailsStartup)
 {
-    constexpr std::string_view kSettings = R"({
-        "assets": {"inputMappings": [
-            {"id": "02000000000000000000000000000000", "path": "overlay.input.json"},
-            {"id": "01000000000000000000000000000000", "path": "game.input.json"}
-        ]},
-        "input": {"initialMappings": [{"id": "01000000000000000000000000000000", "priority": 0}]}
-    })";
     PackageRead intact;
     intact.Root = PG_MOBILE_PARITY_ASSETS;
-    const auto bundle = Load(intact, kSettings);
+    const auto bundle = Load(intact, kParitySettings);
     ASSERT_TRUE(bundle) << intact.Diagnostic;
     ASSERT_EQ(bundle->Mappings.size(), 2U);
     ASSERT_EQ(bundle->InitialMappings.size(), 1U);
@@ -162,13 +166,121 @@ TEST(MobileInput, CorruptInactiveMemberFailsStartup)
     PackageRead package;
     package.Root = PG_MOBILE_PARITY_ASSETS;
     package.Corrupted = kInactiveRecipe;
-    const auto corrupt = Load(package, kSettings);
+    const auto corrupt = Load(package, kParitySettings);
     EXPECT_FALSE(corrupt);
     EXPECT_FALSE(package.Diagnostic.empty());
     EXPECT_TRUE(package.Diagnostic.contains(kInactiveRecipe));
     ASSERT_GE(package.Reads.size(), 2U);
     EXPECT_EQ(package.Reads.front(), kIndex);
     EXPECT_EQ(package.Reads.back(), kInactiveRecipe);
+}
+
+class BundleCopy final
+{
+public:
+    BundleCopy() = default;
+    BundleCopy(const BundleCopy&) = delete;
+    BundleCopy& operator=(const BundleCopy&) = delete;
+    BundleCopy(BundleCopy&&) = delete;
+    BundleCopy& operator=(BundleCopy&&) = delete;
+    ~BundleCopy()
+    {
+        if (!Directory.empty())
+        {
+            std::error_code error;
+            fs::remove_all(Directory, error);
+            EXPECT_FALSE(error) << error.message();
+        }
+    }
+
+    void Prepare(bool copyInput = true)
+    {
+        const fs::path source{PG_MOBILE_PARITY_ASSETS};
+        const auto* info = testing::UnitTest::GetInstance()->current_test_info();
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        const auto directory = source.parent_path() / (std::string{info->name()} + "-" + std::to_string(stamp));
+        std::error_code error;
+        ASSERT_TRUE(fs::create_directory(directory, error)) << error.message();
+        Directory = directory;
+        Root = Directory / "CompiledAssets";
+        if (copyInput)
+        {
+            ASSERT_TRUE(fs::create_directory(Root, error)) << error.message();
+            fs::copy(source / "Input", Root / "Input", fs::copy_options::recursive, error);
+            ASSERT_FALSE(error) << error.message();
+        }
+    }
+
+    [[nodiscard]] Result<input::MappingBundle> Load(std::string_view settings)
+    {
+        const auto utf8 = Root.u8string();
+        return ReadBundleInput(settings, std::string{utf8.begin(), utf8.end()}, Diagnostic);
+    }
+
+    [[nodiscard]] const fs::path& GetRoot() const noexcept { return Root; }
+    [[nodiscard]] const std::string& GetDiagnostic() const noexcept { return Diagnostic; }
+
+private:
+    fs::path Directory;
+    fs::path Root;
+    std::string Diagnostic;
+};
+
+TEST(MobileInput, BundleLoadsAll)
+{
+    BundleCopy copy;
+    ASSERT_NO_FATAL_FAILURE(copy.Prepare());
+    const auto bundle = copy.Load(kParitySettings);
+    ASSERT_TRUE(bundle) << copy.GetDiagnostic();
+    ASSERT_EQ(bundle->Mappings.size(), 2U);
+    ASSERT_EQ(bundle->InitialMappings.size(), 1U);
+    EXPECT_EQ(bundle->InitialMappings.front().Priority, 0);
+}
+
+TEST(MobileInput, BundleRejectsMissingIndex)
+{
+    BundleCopy copy;
+    ASSERT_NO_FATAL_FAILURE(copy.Prepare());
+    std::error_code error;
+    ASSERT_TRUE(fs::remove(copy.GetRoot() / kIndex, error)) << error.message();
+    EXPECT_FALSE(copy.Load(kParitySettings));
+    EXPECT_TRUE(copy.GetDiagnostic().contains(kIndex));
+}
+
+TEST(MobileInput, BundleRejectsMissingRecipe)
+{
+    BundleCopy copy;
+    ASSERT_NO_FATAL_FAILURE(copy.Prepare());
+    std::error_code error;
+    ASSERT_TRUE(fs::remove(copy.GetRoot() / kActiveRecipe, error)) << error.message();
+    EXPECT_FALSE(copy.Load(kParitySettings));
+    EXPECT_TRUE(copy.GetDiagnostic().contains(kActiveRecipe));
+}
+
+TEST(MobileInput, BundleRejectsCorruptInactive)
+{
+    BundleCopy copy;
+    ASSERT_NO_FATAL_FAILURE(copy.Prepare());
+    const auto path = copy.GetRoot() / kInactiveRecipe;
+    auto bytes = ReadText(path);
+    ASSERT_FALSE(bytes.empty());
+    const unsigned int first = static_cast<unsigned char>(bytes.front());
+    bytes.front() = static_cast<char>(first ^ 1U);
+    std::ofstream recipe(path, std::ios::binary);
+    ASSERT_TRUE(recipe << bytes);
+    recipe.close();
+    ASSERT_TRUE(recipe);
+    EXPECT_FALSE(copy.Load(kParitySettings));
+    EXPECT_TRUE(copy.GetDiagnostic().contains(kInactiveRecipe));
+}
+
+TEST(MobileInput, BundleWithoutMappings)
+{
+    BundleCopy copy;
+    ASSERT_NO_FATAL_FAILURE(copy.Prepare(false));
+    const auto bundle = copy.Load("{}");
+    ASSERT_TRUE(bundle) << copy.GetDiagnostic();
+    EXPECT_TRUE(bundle->Mappings.empty());
 }
 
 TEST(MobileInput, PartialReadsFillTheEntireMember)

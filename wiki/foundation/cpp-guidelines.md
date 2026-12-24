@@ -199,6 +199,18 @@ UseTexture(*result);
 
 通用 C++ 实践可参照 [C++ Core Guidelines](https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines) 的 F.16、C.20/C.21、ES.20、CP.22/CP.42 与 Per.6；按本项目的无异常及领域契约选用，不整体照搬其异常、命名或库选型建议。
 
+### Objective-C++ 静态检查
+
+LLVM 23.1.2 检查 Objective-C 实例变量时可能崩溃，见 [LLVM #65105](https://github.com/llvm/llvm-project/issues/65105)。仅对 Objective-C++ 翻译单元（`.mm`、`.M`）临时排除下述规则。`--checks` 影响同一次调用的所有文件，普通 C++ 文件应单独检查。`$project` 指向包含 `compile_commands.json` 的项目构建目录。
+
+```bash
+clang-tidy -p "$project" --checks=-cppcoreguidelines-avoid-const-or-ref-data-members \
+    Source/Runtime/ProjectHost/IOSApplication.mm
+clang-tidy -p "$project" Source/Runtime/ProjectHost/GameInputAssets.cpp
+```
+
+[.clangd](../../.clangd) 为编辑器设置同一例外。升级 LLVM 后，去掉上例中的 `--checks` 参数复验 iOS 宿主，并用新版 clangd 在关闭该豁免后复验。确认两者均不再崩溃后，移除豁免并更新本节。
+
 ## 12. 新 API / System 评审清单
 
 1. 可以在 Compile-Time 或 Build-Time 安全确定吗？实际需要哪些 Runtime 动态性？

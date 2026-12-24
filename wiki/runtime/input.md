@@ -38,6 +38,12 @@ Android Window 在 NativeActivity 的事件队列中读取设备及接触 ID，�
 
 进入后台或失去表面时暂停步进、取消当前输入贡献。恢复使用同一会话的 Context 与映射，首步重置时钟基准。Android 真机的已验证项与待验项见[第五阶段验收记录](../../docs/superpowers/plans/2026-12-24-android-window-input.md#第五阶段验收记录)。
 
+## iOS 触摸
+
+ProjectHost 启动时从 App 的 `CompiledAssets` 读取输入映射，并在主线程交付 UIKit 四类直接触摸事件。Window 使用接触期间的身份生成递增的触点 ID。触点坐标是视图左上原点的逻辑点。Input 复用移动首指分组，OriginGame 的场景门响应 `OriginGame.Interact`。失焦、暂停或表面失效后清空触点流，恢复后等待新的接触开始，并继续使用已有输入上下文和映射。
+
+Windows 合成回归覆盖接触分组、取消、迟到事件和首步时钟。Mac 检查设备 App 的回调方法定义与输入映射成员。设备触摸行为与门的逐步对照待实测。[第六阶段验收记录](../../docs/superpowers/plans/2026-12-24-ios-window-input.md#第六阶段验收记录)
+
 ## 资源与失败处理
 
 | 资源 | 首版契约 |

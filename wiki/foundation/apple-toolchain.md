@@ -76,3 +76,5 @@ iOS 原生 Game 图构建公共目标及各项目的独立 App。项目 App 使�
 42b2eeb 的 ios-arm64 正式验收覆盖 Monolithic 与 Modular 的 PanguGame 和三个内部项目，设备 Mach-O 均报告平台 2、最低 iOS 18.0 和 SDK 18.2。两种模式均通过 CrossCompileTests 最终链接检查。[项目交付验收](../../docs/superpowers/plans/2026-11-29-pangu-project.md#正式矩阵)
 
 第四阶段在 `c2c320d` 使用 `ios-arm64` 构建 Release Monolithic Game 并最终链接项目 `OriginGame`。原生 Mach-O 为设备 ARM64、平台 2、minos 18.0、SDK 18.2，导入 UIKit、QuartzCore 与 Metal，引用 `_UIApplicationMain`。导入表、链接图和符号检查确认 macOS AppKit 与桌面 Overlay 未进入 iOS 游戏。实际设备运行和签名仍待相应专项验收。[第四阶段验收记录](../../docs/superpowers/plans/2026-12-23-macos-metal.md#第四阶段验收记录)
+
+第六阶段使用 MacPorts Clang 23 和 iPhoneOS 18.2 SDK 重新编译 UIKit 输入与表面恢复入口，并最终链接 iOS ARM64 Release Monolithic OriginGame。Mac 上的 `CheckIOSBundle.cmake` 复核 Mach-O 目标、UIKit 实例方法、框架与 Cook 资源。签名、安装、Metal 字节码、实际呈现和真机触摸待专项验收。[第六阶段验收记录](../../docs/superpowers/plans/2026-12-24-ios-window-input.md#第六阶段验收记录)

@@ -109,7 +109,8 @@ endif()
 # Engine 核心和 Engine 根下 Plugin 共用此策略。
 pangu_test_context(OWNER engine ENABLED "${PANGU_BUILD_ENGINE_TESTS}")
 
-if(WIN32 OR ANDROID OR ((LINUX OR (APPLE AND NOT IOS)) AND (PANGU_TARGET_KIND STREQUAL "Game"
+if(WIN32 OR ANDROID OR (IOS AND PANGU_TARGET_KIND STREQUAL "Game")
+    OR ((LINUX OR (APPLE AND NOT IOS)) AND (PANGU_TARGET_KIND STREQUAL "Game"
     OR (PANGU_TARGET_KIND STREQUAL "Editor" AND PANGU_LINK_MODE STREQUAL "Modular")
     OR (BUILD_TESTING AND PANGU_BUILD_ENGINE_TESTS))))
     pangu_add_owned_subdirectory(SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Source/Runtime/Window"
@@ -155,6 +156,9 @@ else()
         pangu_add_monolithic_game_support()
     endif()
     add_custom_target("Pangu${PANGU_TARGET_KIND}" ALL DEPENDS PanguApplication PanguECS)
+    if(IOS AND PANGU_TARGET_KIND STREQUAL "Game")
+        add_dependencies(PanguGame PanguWindow)
+    endif()
 endif()
 if((WIN32 OR LINUX OR (APPLE AND NOT IOS)) AND PANGU_ENGINE_PRODUCER AND PANGU_TARGET_KIND STREQUAL "Game")
     # 独立消费者按需请求图形入口；纯输入工程的默认生产图无需构建该入口。

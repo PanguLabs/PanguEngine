@@ -1,0 +1,6 @@
+# LLVM #65105，升级后按 wiki/foundation/cpp-guidelines.md 复验。
+If:
+  PathMatch: '.*\.(mm|M)'
+Diagnostics:
+  ClangTidy:
+    Remove: [cppcoreguidelines-avoid-const-or-ref-data-members]
