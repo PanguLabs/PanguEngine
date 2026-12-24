@@ -157,6 +157,10 @@ if(ANDROID OR IOS)
     list(TRANSFORM mobileShaderFiles PREPEND "\"")
     list(TRANSFORM mobileShaderFiles APPEND "\"")
     list(JOIN mobileShaderFiles "," mobileShaders)
+    if(ANDROID)
+        string(HEX "${desktopSettingsJson}" mobileSettingsHex)
+        string(REGEX REPLACE "(..)" "0x\\1," mobileSettingsBytes "${mobileSettingsHex}")
+    endif()
     configure_file("${CMAKE_CURRENT_LIST_DIR}/MobileGameConfig.h.in" MobileGameConfig.in.h @ONLY)
     file(
         GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/MobileGameConfig.h"
@@ -174,16 +178,36 @@ if(ANDROID)
         endif()
     endif()
     add_library("${hostTarget}" SHARED "${CMAKE_CURRENT_LIST_DIR}/../../Source/Runtime/ProjectHost/AndroidGame.cpp")
+    _pangu_attach_desktop_settings("${hostTarget}")
     target_include_directories("${hostTarget}" PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
     target_link_libraries(
         "${hostTarget}"
         PRIVATE
             PanguBuildOptions
             Pangu::EngineHost
+            ThirdParty::NlohmannJson
             ${projectModules}
             ${selected}
     )
     _pangu_attach_graphics_platform("${hostTarget}" ON OFF)
+    if(PANGU_ANDROID_PRESENTATION_PROBE AND hostTarget STREQUAL PanguPackagedGame)
+        set(engineRoot "${CMAKE_CURRENT_LIST_DIR}/../..")
+        file(REAL_PATH "${engineRoot}/Projects/OriginGame" originGameSource)
+    endif()
+    if(PANGU_ANDROID_PRESENTATION_PROBE AND hostTarget STREQUAL PanguPackagedGame AND
+       projectDirectory STREQUAL originGameSource)
+        if(NOT EXISTS "${engineRoot}/Tests/Window/Android/DoorObserver.cpp")
+            message(FATAL_ERROR "The OriginGame door observer requires the Engine tests source tree.")
+        endif()
+        target_sources("${hostTarget}EngineEntry" PRIVATE "${engineRoot}/Tests/Window/Android/DoorObserver.cpp")
+        target_compile_definitions("${hostTarget}EngineEntry" PRIVATE PG_ANDROID_DOOR_OBSERVER)
+        target_include_directories(
+            "${hostTarget}EngineEntry"
+            PRIVATE
+                "${engineRoot}/Source/Runtime/Application/Private"
+                "${PANGU_PROJECT_OWNER_SOURCE}/Source/OriginGame"
+        )
+    endif()
     if(PANGU_LINK_MODE STREQUAL Monolithic)
         pangu_meta_host_catalog(
             TARGET "${hostTarget}"

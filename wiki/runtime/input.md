@@ -1,6 +1,6 @@
 # 平台无关输入与动作映射
 
-**状态**　Partially Frozen。第一阶段实现了无窗口合成输入、动作声明、模拟步查询和双路径资源加载。桌面独立 Project 可以显式消费 `Pangu::Input` 和 `Pangu::EngineHost`。Windows [桌面宿主](window.md) 已接入键鼠、文本、标准手柄采样以及 Game 和 PIE 会话。OriginGame 通过交互动作控制门。独立 Game 加载部署 Recipe，PIE 每次 Play 读取源，会话期间不热换。移动包内资产读取器仍待后续交付。见[第一阶段](../../docs/superpowers/plans/2026-12-18-input-mapping-cook.md)和[Windows 验收记录](../../docs/superpowers/plans/2026-12-19-windows-window-input-d3d12.md)。
+**状态**　Partially Frozen。第一阶段实现了无窗口合成输入、动作声明、模拟步查询和双路径资源加载。桌面独立 Project 可以显式消费 `Pangu::Input` 和 `Pangu::EngineHost`。Windows [桌面宿主](window.md) 已接入键鼠、文本、标准手柄采样以及 Game 和 PIE 会话。OriginGame 通过交互动作控制门。独立 Game 加载部署 Recipe，PIE 每次 Play 读取源，会话期间不热换。Android NativeActivity 从 APK 读取场景与映射 Recipe，并按原生触点事件驱动相同的 `OriginGame.Interact` 动作。见[第一阶段](../../docs/superpowers/plans/2026-12-18-input-mapping-cook.md)和[Windows 验收记录](../../docs/superpowers/plans/2026-12-19-windows-window-input-d3d12.md)。
 
 ## 宿主调用顺序
 
@@ -31,6 +31,12 @@ Linux 手柄适配层使用 libudev 枚举和监视标准手柄节点，经 libe
 桌面适配层复制 AppKit 键鼠样本，保留物理键和接收顺序。在进入编辑器文本焦点时启用 NSTextInputClient，预编辑、选区和提交按会话与控件归属交付。从当前有效候选矩形返回屏幕坐标，焦点转移后丢弃旧会话的提交。系统剪贴板在主线程传输 UTF-8。
 
 GameController 读取标准扩展手柄，主线程为每次连接分配标识并在派发前核对归属。首份报告记录当前控件状态，断开取消本设备贡献，旧连接的迟到回调丢弃。首份报告中已按住或偏转的控件须先回到中性才可再次激活。合成报告已检查重连与多设备，并保留普通首次按下的对照。实体手柄、系统中文输入法和跨平台厂商记录仍待验。[第四阶段验收记录](../../docs/superpowers/plans/2026-12-23-macos-metal.md#第四阶段验收记录)
+
+## Android 触摸
+
+Android Window 在 NativeActivity 的事件队列中读取设备及接触 ID，按视图左上原点和逻辑坐标交付触点。每组触点仅首指获得主指资格，主指离开后仍在组内的手指与后来加入的手指均不会重新触发。整组离开后的下一次按下重新取得资格。系统取消撤回未交付的按下或终止已经交付的状态，取消原因由对应模拟步读出。
+
+进入后台或失去表面时暂停步进、取消当前输入贡献。恢复使用同一会话的 Context 与映射，首步重置时钟基准。Android 真机的已验证项与待验项见[第五阶段验收记录](../../docs/superpowers/plans/2026-12-24-android-window-input.md#第五阶段验收记录)。
 
 ## 资源与失败处理
 

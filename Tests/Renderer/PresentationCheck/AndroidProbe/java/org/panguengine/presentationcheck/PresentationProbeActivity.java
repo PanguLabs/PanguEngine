@@ -17,6 +17,8 @@ import java.io.IOException;
 public final class PresentationProbeActivity extends NativeActivity {
     private static final String ACTION = "org.panguengine.presentationcheck.CAPTURE";
     private static final String TAG = "PanguPresentationProbe";
+    private static final int CAPTURE_ATTEMPTS = 6;
+    private static final long CAPTURE_RETRY_MS = 64;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private SurfaceHolder activeHolder;
     private int generation;
@@ -61,9 +63,17 @@ public final class PresentationProbeActivity extends NativeActivity {
         if (nonce == null || !nonce.matches("[0-9a-f]{32}")) {
             return;
         }
+        capture(nonce, generation, CAPTURE_ATTEMPTS);
+    }
+
+    private void capture(String nonce, int requestedGeneration, int attempts) {
+        if (generation != requestedGeneration || isDestroyed() || isFinishing()) {
+            report(nonce, "retired", 0, 0);
+            return;
+        }
         SurfaceHolder holder = activeHolder;
         if (holder == null || width <= 0 || height <= 0 || !holder.getSurface().isValid()) {
-            report(nonce, "no-surface", 0, 0);
+            retryCapture(nonce, requestedGeneration, attempts, "no-surface");
             return;
         }
         int version = surfaceVersion;
@@ -71,8 +81,14 @@ public final class PresentationProbeActivity extends NativeActivity {
         try {
             PixelCopy.request(holder.getSurface(), image, result -> {
                 try {
-                    if (version != surfaceVersion || holder != activeHolder) {
+                    if (generation != requestedGeneration || isDestroyed() || isFinishing()) {
                         report(nonce, "retired", 0, 0);
+                    } else if (version != surfaceVersion || holder != activeHolder ||
+                            !holder.getSurface().isValid()) {
+                        // 同代尺寸回调可使在途图像过期。重取当前 Surface，不保留过期图像。
+                        retryCapture(nonce, requestedGeneration, attempts, "retired");
+                    } else if (result == PixelCopy.ERROR_SOURCE_NO_DATA) {
+                        retryCapture(nonce, requestedGeneration, attempts, "copy-" + result);
                     } else if (result != PixelCopy.SUCCESS) {
                         report(nonce, "copy-" + result, 0, 0);
                     } else {
@@ -84,7 +100,15 @@ public final class PresentationProbeActivity extends NativeActivity {
             }, mainHandler);
         } catch (IllegalArgumentException failure) {
             image.recycle();
-            report(nonce, "invalid-surface", 0, 0);
+            retryCapture(nonce, requestedGeneration, attempts, "invalid-surface");
+        }
+    }
+
+    private void retryCapture(String nonce, int requestedGeneration, int attempts, String status) {
+        if (attempts > 1 && generation == requestedGeneration && !isDestroyed() && !isFinishing()) {
+            mainHandler.postDelayed(() -> capture(nonce, requestedGeneration, attempts - 1), CAPTURE_RETRY_MS);
+        } else {
+            report(nonce, status, 0, 0);
         }
     }
 

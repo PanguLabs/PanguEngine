@@ -166,7 +166,7 @@ android {
                 arguments += listOf("-DBUILD_TESTING=OFF", "-DPANGU_TARGET_KIND=Game",
                     "-DPANGU_PROJECT_MANIFEST=${selectedProject.resolve("Project.toml").invariantSeparatorsPath}",
                     "-DPANGU_ENGINE_SOURCE_DIR=${engine.asFile.canonicalFile.invariantSeparatorsPath}",
-                    "-DPANGU_ANDROID_PROJECT=${selectedProject.invariantSeparatorsPath}",
+                    "-DPANGU_ANDROID_PROJECT=${selectedProject.invariantSeparatorsPath}", "-DPANGU_ANDROID_PRESENTATION_PROBE=$presentationProbe",
                     "-DPANGU_ANDROID_GRADLE_LAUNCHER=$launcher", "-DCMAKE_MAKE_PROGRAM=$launcher")
             }
             targets += if (selectedProject == null) "PanguAndroidPresentationCheck" else nativeEntry

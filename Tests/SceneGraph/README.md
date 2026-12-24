@@ -28,6 +28,17 @@ ctest --preset windows-full -R '^SceneGraph[.]InteractiveEditorProcessOwnership$
 
 `SceneGraph.InteractiveEditorProcessOwnership` 覆盖窗口出现前已退出的子进程和证据写盘失败。观察器在恢复产品线程前绑定私有 Win32 Job，关闭 Job 后才保存证据。该专项使用受控的无窗口进程。
 
+## 无窗口门轨迹对照
+
+`DoorParity.*` 在 Linux 和 macOS 的 Editor 测试图中验证 OriginGame 的正式场景与门逻辑。固定向量对照独立 World（Cook Recipe 和 Cook 输入映射）与 PIE（作者场景及源映射），覆盖键盘、手柄、主触点分组、同一步双击、系统取消与暂停清理。先构建 `PanguSceneEditorFrontendTests`，再按平台选择 CTest preset。
+
+```sh
+ctest --preset linux --no-tests=error --output-on-failure -R 'DoorParity[.]'
+PANGU_DOOR_REPLAY=/absolute/path/to/door.tsv ctest --preset linux -V --no-tests=error -R 'DoorParity[.]TouchMatchesKeyboard'
+```
+
+回放从闭门状态按记录的步长运行。TSV 无表头，每行依次为从 1 开始的连续步号、正且有限的秒数、非负按下次数、是否按住（0 或 1）、有限世界 X。测试用次数和按住状态构造 E 键事件，每步比较提交后的世界 X，误差限为 `1e-6`。若路径无法读取或内容无效，回放失败。
+
 ## Ubuntu Wayland
 
 真机最终验收时，在 GNOME 登录桌面直接启动 `PanguEditor`，重点复核输入法候选窗、跨应用剪贴板及 PIE 失焦后的指针释放。见 [Ubuntu Wayland 验收方法](../README.md#ubuntu-wayland-验收方法)。

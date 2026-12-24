@@ -1,4 +1,4 @@
-# 桌面窗口与输入验收
+# 窗口与输入验收
 
 ## Windows
 
@@ -49,3 +49,33 @@ ctest --preset macos -j 1 --no-tests=error --output-on-failure -R 'Mac(Metrics|C
 ```
 
 `Window.GameAcceptance` 准备 Modular 与 Monolithic 项目包，并记录 PID、窗口号、焦点、真实尺寸、普通失焦和最小化恢复。在具备图形登录、Metal 工具与设备、辅助功能以及屏幕录制权限的会话中执行。缺前置条件时 CTest 会报告跳过。观察器限定本轮窗口，程序驱动与合成输入应分别记载。用实体键鼠和手柄取得的证据单独登记。[第四阶段验收记录](../../docs/superpowers/plans/2026-12-23-macos-metal.md#第四阶段验收记录)
+
+## Android 真机触摸与 Vulkan 恢复
+
+从 Windows 使用 SDK 37、NDK `30.0.16248370`、`arm64-v8a` 和 `agdkDebug`。先按[真机指南](../../docs/misc/unlock-android-screen.md)确认设备已解锁，再逐模式运行普通包和观察包。每次安装后立即核对包成员并启动采集，独立输出目录保留当轮 APK、SHA-256、设备信息、截图与日志。
+
+```powershell
+python -B -m unittest discover -s Tests/Window/Android -p test_door_trace.py
+adb devices -l
+$env:ANDROID_SERIAL = '<唯一授权设备序列号>'
+$project = (Resolve-Path Projects/OriginGame).Path
+foreach ($mode in 'Monolithic', 'Modular') {
+    foreach ($observe in $false, $true) {
+        $out = "Build/Android/Tests/Window/$mode/Observe-$observe"
+        $probe = $observe.ToString().ToLowerInvariant()
+        .\Templates\Android\gradlew.bat -p Templates/Android :app:installAgdkDebug "-PpanguProject=$project" "-PpanguLinkMode=$mode" "-PpanguPresentationProbe=$probe"
+        if ($LASTEXITCODE) { throw "APK installation failed $mode" }
+        .\Tests\Window\Android\CheckPackage.ps1 -Mode $mode
+        if ($LASTEXITCODE) { throw "APK member verification failed $mode" }
+        .\Tests\Window\Android\ObserveDoor.ps1 -Mode $mode -Serial $env:ANDROID_SERIAL -Output $out -Observe:$observe
+        if ($observe) {
+            python Tests/Window/Android/CheckDoorTrace.py --log "$out/device.log" --out "$out/door.tsv"
+            if ($LASTEXITCODE) { throw "Door trace verification failed $mode" }
+        }
+    }
+}
+```
+
+脚本启动 `Scenes/origin.scene.json`，由操作者实体按住、拖动、增加手指、执行系统手势与切换前后台。普通包用前台实屏截图。观察包还核对 PixelCopy 来源和 SurfaceFlinger 两代窗口的时间戳。测试 Activity 仅在同一 Activity 和同代窗口内有界重取当前 Surface。原生 `ACTION_CANCEL`、步序和上下文只从观察包证据判断。`-Automatic` 可单独验证 ADB 前后台与两代画面，实体触摸覆盖须由交互轮次补齐。使用 `-AdbLifecycle` 时，操作者确认实体步骤完成后才由 ADB 切换前后台，确认恢复后才结束采集。
+
+将校验成功的每模式 TSV 交给 Ubuntu 的 `DoorParity.TouchMatchesKeyboard`，通过 `PANGU_DOOR_REPLAY` 指向 SMB 共享上的当轮路径。CTest 应实际打印文件与步数。严格覆盖未通过时，`--partial` 可将同轮已经逐步校验的样本导出到文件名以 `partial-door.tsv` 结尾的独立回放产物。记录严格失败原因与部分回放结果。图形回归沿用 [Android Vulkan 真机验收](../Renderer/PresentationCheck/AndroidStudio/README.md)。各项结果与待验范围见[第五阶段验收记录](../../docs/superpowers/plans/2026-12-24-android-window-input.md#第五阶段验收记录)。

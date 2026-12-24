@@ -1,6 +1,7 @@
 #include "GameSceneRecipe.h"
 #include "GraphicsApplication.h"
 #include "MobileGameConfig.h"
+#include "MobileInput.h"
 #include "Platform/AndroidActivity.h"
 #include "Platform/AndroidJniThread.h"
 #include "ProjectHost.h"
@@ -9,10 +10,13 @@
 #include <EngineHost.h>
 #include <GameEntry.h>
 #include <InputModule.h>
+#include <ModuleError.h>
 #include <ModuleManager.h>
 #include <RendererModule.h>
 #include <SceneContentTypes.h>
+#include <WindowModule.h>
 #include <android/asset_manager.h>
+#include <android/log.h>
 #include <android/native_activity.h>
 #include <android_native_app_glue.h>
 #include <array>
@@ -20,7 +24,9 @@
 #include <expected>
 #include <jni.h>
 #include <memory>
+#include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 #ifdef PG_PROJECT_STATIC_CATALOG
@@ -121,6 +127,38 @@ Result<std::string> ReadScene(const ANativeActivity& activity)
     return bytes;
 }
 
+[[nodiscard]] Result<std::vector<std::byte>> ReadActivityInputFile(AAssetManager* manager, std::string_view member)
+{
+    const auto invalid = std::unexpected(module::MakeModuleError(module::ModuleError::kInvalidState));
+    if (manager == nullptr)
+    {
+        return invalid;
+    }
+    // LoadRecipes 在调用读取器前核对成员名，Recipe 名必须由映射 ID 派生。
+    const auto path = "CompiledAssets/" + std::string{member};
+    const std::unique_ptr<AAsset, decltype(&AAsset_close)> asset{
+        AAssetManager_open(manager, path.c_str(), AASSET_MODE_STREAMING), AAsset_close};
+    if (!asset)
+    {
+        return invalid;
+    }
+    const auto length = AAsset_getLength64(asset.get());
+    std::vector<std::byte> bytes;
+    if (length <= 0 || std::cmp_greater(length, bytes.max_size()))
+    {
+        return invalid;
+    }
+    bytes.resize(static_cast<std::size_t>(length));
+    if (const auto status =
+            project::ReadMobileInputBytes(bytes, [&](std::span<std::byte> remaining)
+                                          { return AAsset_read(asset.get(), remaining.data(), remaining.size()); });
+        !status)
+    {
+        return std::unexpected(status.error());
+    }
+    return bytes;
+}
+
 Status RunAndroidProject(const ANativeActivity& activity, GraphicsApplicationPlatform& platform) noexcept
 {
     const auto scene = ReadScene(activity);
@@ -134,6 +172,15 @@ Status RunAndroidProject(const ANativeActivity& activity, GraphicsApplicationPla
     if (!recipe)
     {
         return std::unexpected(recipe.error());
+    }
+    std::string diagnostic;
+    const auto mappings = project::ReadMobileInput(
+        GameInputSettings(),
+        [&](std::string_view member) { return ReadActivityInputFile(activity.assetManager, member); }, diagnostic);
+    if (!mappings)
+    {
+        __android_log_write(ANDROID_LOG_ERROR, "PanguApplication", diagnostic.c_str());
+        return std::unexpected(mappings.error());
     }
     std::vector<module::ModuleLoadCandidate> modules;
 #ifdef PG_PROJECT_STATIC_CATALOG
@@ -153,10 +200,8 @@ Status RunAndroidProject(const ANativeActivity& activity, GraphicsApplicationPla
     AppendSharedGameModules(modules, [&](const char* name) { return directory / name; });
 #endif
     constexpr std::array kQueries{
-        renderer::QueryRendererModule,
-        input::QueryInputModule,
-        QueryApplicationModule,
-        ecs::QueryEcsModule,
+        renderer::QueryRendererModule, window::QueryWindowModule, input::QueryInputModule,
+        QueryApplicationModule,        ecs::QueryEcsModule,
     };
     const auto run = [&](engine::EngineHost& host)
     {
@@ -167,7 +212,7 @@ Status RunAndroidProject(const ANativeActivity& activity, GraphicsApplicationPla
                                     .AssetRoot = "CompiledAssets",
                                     .AssetFiles = std::move(assets),
                                 },
-                                *recipe ? &recipe->value() : nullptr);
+                                *recipe ? &recipe->value() : nullptr, *mappings);
     };
     return project::RunProjectHost(modules, kQueries, run).Outcome;
 }

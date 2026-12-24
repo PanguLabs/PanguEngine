@@ -170,6 +170,12 @@ Status InputSystem::LoseWindowFocus()
     {
         return status;
     }
+    // 逻辑焦点可能已切换，原生触点仍归先前的上下文。
+    for (auto& [id, context] : State->Contexts)
+    {
+        context.Primary.reset();
+        context.Contacts.clear();
+    }
     // 键鼠由窗口消息驱动，下一次非重复按下是新的边沿。持续轮询的手柄仍须回中。
     std::erase_if(State->Physical,
                   [](const auto& entry)

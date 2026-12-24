@@ -43,7 +43,8 @@ public:
                                                   std::span<const MappingActivation> initial);
     [[nodiscard]] Status DestroyContext(ContextId id);
     [[nodiscard]] Status SetFocus(std::optional<ContextId> owner);
-    // 原生窗口失焦后可能收不到键鼠释放。宿主内部切换上下文仍用 SetFocus。
+    // 原生窗口失焦后可能收不到键鼠释放，并清除所有上下文的原生触点归属。
+    // 宿主内部切换上下文仍用 SetFocus。
     [[nodiscard]] Status LoseWindowFocus();
     [[nodiscard]] Status SetSuspended(ContextId id, bool suspended);
     [[nodiscard]] Status LoseCapture(ContextId id);

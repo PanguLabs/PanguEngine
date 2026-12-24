@@ -147,7 +147,7 @@ if(TARGET PanguSceneEditorFrontend)
             VERBATIM
         )
         target_sources(PanguSceneEditorFrontendTests PRIVATE
-            DoorParityTests.cpp "${doorSource}/Door.cpp" "${doorScene}" "${doorInput}" "${doorIndex}")
+            DoorParityTests.cpp DoorReplay.h "${doorSource}/Door.cpp" "${doorScene}" "${doorInput}" "${doorIndex}")
         target_compile_definitions(PanguSceneEditorFrontendTests PRIVATE
             "PG_DOOR_ASSETS=\"${doorProject}/Assets\"" "PG_DOOR_RECIPES=\"${doorRecipes}\"")
         target_include_directories(PanguSceneEditorFrontendTests PRIVATE "${doorSource}")

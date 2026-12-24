@@ -95,6 +95,14 @@ Status DesktopSurface::Retire(std::uint64_t nativeGeneration) noexcept
     }
     NativeGeneration = nativeGeneration;
     Released = true;
+    if (Current && !Paused)
+    {
+        if (const auto paused = Session->SetPaused(true); !paused)
+        {
+            return paused;
+        }
+        Paused = true;
+    }
     return Retire();
 }
 

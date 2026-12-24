@@ -15,6 +15,7 @@ add_library(
     Private/DocumentSceneFrame.cpp
     Private/GameEntry.cpp
     Private/GraphicsApplication.cpp
+    Private/MobileInputSession.cpp
     Private/SceneResourceBinding.cpp
     Private/WorldInput.cpp
     Private/WorldRenderScene.cpp

@@ -318,6 +318,7 @@ class RendererSessionTestAccess final
 {
 public:
     [[nodiscard]] static RenderSceneStore& Scenes(RendererSession& session) noexcept { return *session.Scenes; }
+    [[nodiscard]] static bool IsPaused(const RendererSession& session) noexcept { return session.Paused; }
 
     [[nodiscard]] static const BackendObservations& ObserveFakeBackend(const RendererSession& session) noexcept
     {

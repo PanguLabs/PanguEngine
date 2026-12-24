@@ -257,6 +257,7 @@ function(_pangu_attach_graphics_platform targetName projectHost indexedMesh)
     elseif(ANDROID)
         set(platformEntry Android.cpp)
         set(platformLink
+            Pangu::Window
             android
             log
         )

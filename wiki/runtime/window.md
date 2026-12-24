@@ -1,6 +1,6 @@
 # 桌面窗口与宿主
 
-**状态**　Partially Frozen。Windows 已接入独立 Game 和单窗口 SceneEditor。下面描述当前实现，实测边界见[窗口测试](../../Tests/Window/README.md)与[阶段记录](../../docs/superpowers/plans/2026-12-19-windows-window-input-d3d12.md)。Ubuntu 已接入原生 Wayland 独立 Game 和单窗口 SceneEditor。原生 GNOME 已确认可用 Vulkan 呈现设备，并运行临时 Modular 探针。正式实窗 CTest 在嵌套 Sway 中验证了尺寸调整、全屏恢复、焦点和指针约束。[原生 GNOME 专项](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#原生-gnome-桌面与生命周期专项)已验证窗口切换、编辑和试玩。双模式 Game 的最小化与恢复已通过[呈现阻塞修复复验](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#wayland-呈现阻塞修复复验)。[实体键鼠与人工拼音](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#ubuntu-实体键鼠与人工输入法验收)已在原生 GNOME 桌面通过定向验收，手柄实测见[输入记录](input.md#ubuntu-wayland-采样)。macOS 已接入 AppKit 独立 Game 和 Modular SceneEditor，登录桌面的设备与交互验收待补。移动端原生输入交付在后续阶段。[Ubuntu 第三阶段补验续记](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#真机补验续记)
+**状态**　Partially Frozen。Windows 已接入独立 Game 和单窗口 SceneEditor。下面描述当前实现，实测边界见[窗口测试](../../Tests/Window/README.md)与[阶段记录](../../docs/superpowers/plans/2026-12-19-windows-window-input-d3d12.md)。Ubuntu 已接入原生 Wayland 独立 Game 和单窗口 SceneEditor。原生 GNOME 已确认可用 Vulkan 呈现设备，并运行临时 Modular 探针。正式实窗 CTest 在嵌套 Sway 中验证了尺寸调整、全屏恢复、焦点和指针约束。[原生 GNOME 专项](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#原生-gnome-桌面与生命周期专项)已验证窗口切换、编辑和试玩。双模式 Game 的最小化与恢复已通过[呈现阻塞修复复验](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#wayland-呈现阻塞修复复验)。[实体键鼠与人工拼音](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#ubuntu-实体键鼠与人工输入法验收)已在原生 GNOME 桌面通过定向验收，手柄实测见[输入记录](input.md#ubuntu-wayland-采样)。macOS 已接入 AppKit 独立 Game 和 Modular SceneEditor，登录桌面的设备与交互验收待补。Android NativeActivity 已接入原生窗口生命周期与触摸。ARM64 双模式包的现场覆盖见[第五阶段验收记录](../../docs/superpowers/plans/2026-12-24-android-window-input.md#第五阶段验收记录)。[Ubuntu 第三阶段补验续记](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#真机补验续记)
 
 ## 启动与依赖
 
@@ -29,3 +29,9 @@ Wayland 主表面在内容提交时申请一次 `wl_surface.frame`。回调尚�
 Window 在主线程管理 NSApplication 事件泵、NSWindow、内容 View 和 CAMetalLayer。Desktop Game 与 Editor 从事件队列按序处理样本，Renderer 在内部借用 layer 和实际 backing 像素。最小化时暂停模拟和呈现并撤销指针授权，普通失焦保留模拟推进。恢复按实际画面尺寸同步，并从新时钟基准计算首步。
 
 AppKit 全屏回调确认显示模式，退出全屏恢复窗口化内容矩形。模式切换期间拒绝尺寸修改，关闭协商期间合并关闭请求并暂停推进。获得关闭许可后先回收渲染绑定，再销毁窗口。独立游戏使用 Modular 包的 `PanguGame` 或 Monolithic 项目同名程序。图形编辑器使用 Modular `PanguEditor --project <Project.toml> --edit-scene [场景键]`。[窗口测试](../../Tests/Window/README.md)
+
+## Android NativeActivity
+
+NDK Glue 持有窗口和事件队列，Application 在同一线程处理生命周期并采样 Window 提供的窗口度量。输入使用逻辑坐标，Renderer 使用物理像素。每次新窗口到达分配原生代次，每次 Vulkan 挂接尝试再分配表面代次。旧代次的触摸、尺寸和绘制不能影响新表面。
+
+`APP_CMD_TERM_WINDOW` 回调返回前，宿主同步解除 Renderer 对原生窗口的借用。Activity 进入后台或表面失效时停止模拟与呈现。原 Activity 恢复时重置首步时钟，继续已有 EngineHost、World 与输入上下文。真机分别记录同进程的 Activity 延续、两代窗口的真实呈现及用户交互。[Android 窗口与触摸验收](../../Tests/Window/README.md#android-真机触摸与-vulkan-恢复)

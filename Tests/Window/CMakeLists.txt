@@ -10,7 +10,7 @@ add_executable(PanguWindowTests WindowModuleTests.cpp)
 get_property(windowTool GLOBAL PROPERTY PANGU_BUILD_TOOL_EXECUTABLE)
 if(WIN32)
     set(windowNativeHeaders "${PROJECT_SOURCE_DIR}/Source/Runtime/Window/Private/Win32")
-    target_sources(PanguWindowTests PRIVATE WindowMetricsTests.cpp)
+    target_sources(PanguWindowTests PRIVATE WindowMetricsTests.cpp AndroidTouchTests.cpp)
     target_include_directories(PanguWindowTests PRIVATE "${windowNativeHeaders}")
     add_executable(PanguWindowNativeTests NativeWindowTests.cpp TextInputTests.cpp NativeControlTests.cpp)
     target_compile_definitions(PanguWindowNativeTests PRIVATE PG_WINDOW_NATIVE_TEXT_TEST)
@@ -162,6 +162,37 @@ namespace pg::project::macHostFixture { inline constexpr module::ModuleId kModul
         "-framework Metal" "-framework ScreenCaptureKit")
     set_target_properties(PanguWindowAcceptanceObserver PROPERTIES
         OBJCXX_STANDARD 23 OBJCXX_STANDARD_REQUIRED ON OBJCXX_EXTENSIONS OFF)
+endif()
+if(TARGET PanguDesktopHostTests)
+    set(mobileProject "${PROJECT_SOURCE_DIR}/Projects/OriginGame")
+    if(EXISTS "${mobileProject}/Project.toml")
+        include("${PROJECT_SOURCE_DIR}/cmake/PanguProjectRun.cmake")
+        set(mobileRecipes "${CMAKE_CURRENT_BINARY_DIR}/MobileRecipes")
+        set(mobileRecipe "${mobileRecipes}/Input/00000000000000000000000000003000.input.recipe")
+        set(mobileIndex "${mobileRecipes}/Input/index.json")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${mobileProject}/Project.toml")
+        execute_process(COMMAND "${windowTool}" projects --engine-root "${mobileProject}" --project "${mobileProject}/Project.toml"
+            OUTPUT_VARIABLE projects COMMAND_ERROR_IS_FATAL ANY ENCODING UTF-8)
+        string(JSON description GET "${projects}" 0)
+        pangu_project_desktop_settings(mobileSettings "${description}")
+        file(CONFIGURE OUTPUT "${mobileRecipes}/OriginGame.json" CONTENT "@mobileSettings@" @ONLY)
+        add_custom_command(OUTPUT "${mobileRecipe}" "${mobileIndex}"
+            COMMAND "${windowTool}" input-cook --project "${mobileProject}/Project.toml"
+                --id 00000000000000000000000000003000 --output "${mobileRecipe}" --depfile "${mobileRecipe}.d"
+            COMMAND "${windowTool}" input-index --project "${mobileProject}/Project.toml"
+                --root "${mobileRecipes}" --output "${mobileIndex}"
+            DEPENDS "${windowTool}" "${mobileProject}/Project.toml" "${mobileProject}/Assets/Input/Gameplay.input.json"
+            VERBATIM)
+        add_custom_target(PanguMobileInputRecipes DEPENDS "${mobileRecipe}" "${mobileIndex}")
+        add_dependencies(PanguDesktopHostTests PanguMobileInputRecipes)
+        target_compile_definitions(PanguDesktopHostTests PRIVATE "PG_MOBILE_RECIPES=\"${mobileRecipes}\"")
+    endif()
+    set(mobileParity "${CMAKE_CURRENT_BINARY_DIR}/../Input/Parity")
+    add_dependencies(PanguDesktopHostTests PanguInputParityAssets)
+    target_sources(PanguDesktopHostTests PRIVATE MobileInputTests.cpp MobileSessionTests.cpp)
+    target_include_directories(PanguDesktopHostTests PRIVATE "${PROJECT_SOURCE_DIR}/Source/Runtime/Application/Private")
+    target_compile_definitions(PanguDesktopHostTests PRIVATE "PG_MOBILE_PARITY_ASSETS=\"${mobileParity}/CompiledAssets\"")
+    target_link_libraries(PanguDesktopHostTests PRIVATE Pangu::Input)
 endif()
 pangu_register_test(NAME Window.Settings
     COMMAND "${CMAKE_COMMAND}" "-DPANGU_TOOL_EXE=${windowTool}" "-DPANGU_ENGINE_ROOT=${PROJECT_SOURCE_DIR}"

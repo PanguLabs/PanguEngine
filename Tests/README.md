@@ -158,7 +158,11 @@ Module 基准的三桌面构建入口与采样命令见 [Benchmark 说明](../Be
 
 桌面 `<platform>-tests` preset 在 `<平台 BuildRoot>/Tests/Engine/` 配置 Engine 测试图。需要构建内置项目的专项显式选择清单，并对项目配置根调用正式目标。ProjectIntegration 的 BuildReuse 验证共享 Editor 的清单枚举和构建复用。[构建系统集成测试](BuildSystem/README.md)
 
-### Ubuntu Wayland 验收方法
+### Android 窗口与触摸验收
+
+[OriginGame Android 真机专项](Window/README.md#android-真机触摸与-vulkan-恢复)在 Windows 分别构建 Monolithic 和 Modular 的 ARM64 普通包、观察包，验证包成员、实体触摸与同一 Activity 的 Vulkan 窗口恢复。观察包轨迹通过独立校验后在 Ubuntu 回放。ADB 前后台用例、触屏实体操作、宿主单测、APK 最终链接和像素证据分别记录。
+
+## Ubuntu Wayland 验收方法
 
 按[桌面验收规范](../wiki/foundation/testing.md#ubuntu-wayland-桌面验收)选择环境。一次验收可以复用同一份部署包，分别记录两层结果。
 

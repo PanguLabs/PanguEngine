@@ -5,6 +5,13 @@
 #include <GameEntry.h>
 #include <PanguPlatform.h>
 
+#if PG_PLATFORM_ANDROID
+#include "MobileInputSession.h"
+#include "MobileObservation.h"
+#include <InputAssets.h>
+#include <format>
+#endif
+
 #include <EngineHost.h>
 #include <HostError.h>
 #include <HostOperation.h>
@@ -23,10 +30,11 @@
 #include <WorldAccess.h>
 #include <WorldInput.h>
 
-#include <cstdio>
+#include <cstdio> // IWYU pragma: keep
 #include <expected>
 #include <functional>
 #include <print>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <utility>
@@ -34,6 +42,21 @@
 
 namespace pg::app
 {
+#if PG_PLATFORM_ANDROID
+namespace
+{
+detail::MobileObservation*& MobileObservationSlot() noexcept
+{
+    thread_local detail::MobileObservation* observer{};
+    return observer;
+}
+} // namespace
+
+void detail::BindMobileObservation(MobileObservation* observer) noexcept { MobileObservationSlot() = observer; }
+
+detail::MobileObservation* detail::GetMobileObservation() noexcept { return MobileObservationSlot(); }
+#endif
+
 GameEntry::~GameEntry() = default;
 
 Status GameEntry::Start(std::string_view project, std::string_view scene) noexcept
@@ -118,6 +141,12 @@ Status GameEntry::StartWorld(engine::EngineHost& host, module::ModuleId owner,
     else
     {
         SimulationWorld = *access;
+#if PG_PLATFORM_ANDROID
+        if (auto* const observer = detail::GetMobileObservation())
+        {
+            observer->Loaded(**borrowed, published);
+        }
+#endif
     }
     return loaded;
 }
@@ -128,6 +157,15 @@ Status GameEntry::FinishWorld() noexcept
     {
         return {};
     }
+#if PG_PLATFORM_ANDROID
+    if (SimulationWorld)
+    {
+        if (auto* const observer = detail::GetMobileObservation())
+        {
+            observer->Stopping();
+        }
+    }
+#endif
     SimulationWorld.reset();
     engine::HostOperationReport report;
     const auto begun = WorldHost->BeginCloseScope(Context, report);
@@ -161,7 +199,23 @@ Result<bool> GameEntry::AdvanceInput(double deltaSeconds, input::InputSystem& sy
     {
         return std::unexpected(world.error());
     }
-    return app::AdvanceInputSimulation(**world, deltaSeconds, system, id, std::move(requests));
+#if PG_PLATFORM_ANDROID
+    if (auto* const observer = detail::GetMobileObservation())
+    {
+        observer->Context(&system, id);
+    }
+#endif
+    const auto advanced = app::AdvanceInputSimulation(**world, deltaSeconds, system, id, std::move(requests));
+#if PG_PLATFORM_ANDROID
+    if (advanced)
+    {
+        if (auto* const observer = detail::GetMobileObservation())
+        {
+            observer->Advanced(**world, deltaSeconds);
+        }
+    }
+#endif
+    return advanced;
 }
 
 Result<LoopControl> GameEntry::Frame(GraphicsContext& graphics) noexcept { return Implementation->Frame(graphics); }
@@ -236,15 +290,53 @@ Status detail::RunActivityEntry(engine::EngineHost& host, module::ModuleId owner
                                 std::string_view scene, GraphicsApplicationPlatform& platform,
                                 renderer::RendererOpenDesc desc) noexcept
 {
-    return RunActivityEntry(host, owner, project, scene, platform, std::move(desc), nullptr);
+    return WithGameEntry(host, owner, project, scene, nullptr,
+                         [&](GameEntry& entry) { return RunGameGraphics(host, platform, entry, std::move(desc)); });
 }
 
 Status detail::RunActivityEntry(engine::EngineHost& host, module::ModuleId owner, std::string_view project,
                                 std::string_view scene, GraphicsApplicationPlatform& platform,
                                 renderer::RendererOpenDesc desc, const scene::SceneRecipe* recipe) noexcept
 {
-    return WithGameEntry(host, owner, project, scene, recipe,
-                         [&](GameEntry& entry) { return RunGameGraphics(host, platform, entry, std::move(desc)); });
+    return RunActivityEntry(host, owner, project, scene, platform, std::move(desc), recipe, {});
+}
+
+Status detail::RunActivityEntry(engine::EngineHost& host, module::ModuleId owner, std::string_view project,
+                                std::string_view scene, GraphicsApplicationPlatform& platform,
+                                renderer::RendererOpenDesc desc, const scene::SceneRecipe* recipe,
+                                const input::MappingBundle& mappings) noexcept
+{
+    MobileInputSession input;
+    if (const auto started = input.Start(host, mappings); !started)
+    {
+        return started;
+    }
+    if (auto* const observer = GetMobileObservation())
+    {
+        for (const auto& mapping : mappings.InitialMappings)
+        {
+            std::string id;
+            for (const auto byte : mapping.Id.Bytes)
+            {
+                id += std::format("{:02x}", byte);
+            }
+            observer->Record(std::format("mapping context={} inputs={} id={} priority={}", input.Game().Context(),
+                                         static_cast<const void*>(&input.System()), id, mapping.Priority));
+        }
+    }
+    const auto result = WithGameEntry(
+        host, owner, project, scene, recipe,
+        [&](GameEntry& entry)
+        {
+            platform.BindMobileInput(&input);
+            const auto frames = RunGameGraphics(host, platform, entry, std::move(desc));
+            platform.BindMobileInput(nullptr);
+            input.BeginStop();
+            return frames;
+        },
+        true);
+    input.FinishStop();
+    return result;
 }
 #endif
 } // namespace pg::app

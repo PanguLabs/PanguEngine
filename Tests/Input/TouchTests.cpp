@@ -187,6 +187,37 @@ TEST_F(InputTouch, UnroutedCancelAfterRefocusPreservesFocusLoss)
     EXPECT_EQ(next->PressCount(kInteract), 1U);
 }
 
+TEST_F(InputTouch, WindowFocusLossClearsTouchOwnerAfterContextSwitch)
+{
+    OpenTouch();
+    const auto previous = Id;
+    Touch(1, TouchPhase::kStart);
+    const auto held = System.BeginStep(previous);
+    ASSERT_TRUE(held);
+    EXPECT_TRUE(held->Held(kInteract));
+    ASSERT_TRUE(System.EndStep(previous));
+
+    OpenTouch();
+    ASSERT_NE(Id, previous);
+    ASSERT_TRUE(System.LoseWindowFocus());
+    ASSERT_TRUE(System.SetFocus(Id));
+    Touch(1, TouchPhase::kStart);
+
+    const auto resumed = System.BeginStep(Id);
+    ASSERT_TRUE(resumed);
+    EXPECT_EQ(resumed->PressCount(kInteract), 1U);
+    EXPECT_TRUE(resumed->Held(kInteract));
+    ASSERT_EQ(resumed->RawEvents().size(), 1U);
+    EXPECT_EQ(std::get<TouchEvent>(resumed->RawEvents().front().Payload).Phase, TouchPhase::kStart);
+    ASSERT_TRUE(System.EndStep(Id));
+
+    const auto canceled = System.BeginStep(previous);
+    ASSERT_TRUE(canceled);
+    ASSERT_EQ(canceled->Changes().size(), 1U);
+    EXPECT_EQ(canceled->Changes().front().Reason, CancelReason::kFocusLost);
+    ASSERT_TRUE(System.EndStep(previous));
+}
+
 TEST_F(InputTouch, CancelPendingPreservesOriginalMappingAndReason)
 {
     constexpr MappingId kTouchLayer{.Bytes = {1}};

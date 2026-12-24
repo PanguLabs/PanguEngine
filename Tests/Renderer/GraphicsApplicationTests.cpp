@@ -29,6 +29,7 @@
 #include <string>
 #include <thread>
 #include <utility>
+#include <vector>
 
 namespace pg::app
 {
@@ -552,6 +553,193 @@ TEST(Application, DrawableRestorationResumesSameGame)
     EXPECT_EQ(backend->Observations().SuccessfulSubmissions, 2U);
     const auto& events = backend->Observations().Events;
     EXPECT_EQ(std::ranges::count(events, BackendCall::kRetireSurface, &BackendEvent::Call), 2);
+}
+
+class MobileSurfaceBackend final : public FakeFrameBackend
+{
+public:
+    [[nodiscard]] Status Attach(NativeSurface surface, PixelSize size) noexcept override
+    {
+        LastSize = size;
+        return FakeFrameBackend::Attach(surface, size);
+    }
+
+    [[nodiscard]] Status RetireSurface() noexcept override
+    {
+        if (ObservedSession != nullptr && Order.empty() && RendererSessionTestAccess::IsPaused(*ObservedSession))
+        {
+            Order.emplace_back("pause");
+        }
+        const auto retired = FakeFrameBackend::RetireSurface();
+        Order.emplace_back(retired ? "detach-ok" : "detach-busy");
+        return retired;
+    }
+
+    static RendererSession Create(MobileSurfaceBackend*& observer)
+    {
+        auto backend = std::make_unique<MobileSurfaceBackend>();
+        observer = backend.get();
+        return RendererSessionTestAccess::Make(std::move(backend));
+    }
+
+    PixelSize LastSize{};
+    const RendererSession* ObservedSession{};
+    std::vector<std::string> Order;
+};
+
+class MobileSurface : public testing::Test
+{
+protected:
+    struct Rig
+    {
+        MobileSurfaceBackend* Backend{};
+        RendererSession Session = MobileSurfaceBackend::Create(Backend);
+        app::detail::GraphicsApplication Application{Session, {}};
+        unsigned WorldStarts{};
+        app::GameEntry Entry{std::make_unique<RestoredGame>(WorldStarts)};
+        int WindowHandle{};
+        app::detail::Drawable First{
+            .Surface = NativeSurface{MetalSurface{.View = &WindowHandle, .Layer = &WindowHandle}},
+            .Size = {.Width = 800, .Height = 600},
+        };
+    };
+
+    void SetUp() override
+    {
+        ASSERT_TRUE(State.Entry.Start("TestGame", {}));
+        ASSERT_TRUE(State.Application.Open());
+    }
+
+    void TearDown() override
+    {
+        if (!State.Session.DeviceLostError())
+        {
+            EXPECT_TRUE(State.Application.Close());
+        }
+    }
+
+    [[nodiscard]] Rig& Data() noexcept { return State; }
+
+    [[nodiscard]] auto Detaches() const
+    {
+        return std::ranges::count(State.Backend->Observations().Events, BackendCall::kRetireSurface,
+                                  &BackendEvent::Call);
+    }
+
+private:
+    Rig State;
+};
+
+TEST_F(MobileSurface, RetiresBeforeCallbackReturns)
+{
+    auto& rig = Data();
+    ASSERT_TRUE(rig.Application.Frame(rig.Entry, rig.First, 1));
+    rig.Backend->ObservedSession = &rig.Session;
+    rig.Backend->Controls().NextRetireError = MakeRendererError(RendererStage::kDrain, RendererError::kBusy);
+    ASSERT_TRUE(rig.Application.RetireDrawable(1));
+    auto& order = rig.Backend->Order;
+    order.emplace_back("return");
+    EXPECT_EQ(order, (std::vector<std::string>{"pause", "detach-busy", "detach-ok", "return"}));
+    EXPECT_EQ(Detaches(), 2);
+    EXPECT_FALSE(rig.Application.GetSurface().Attached().IsValid());
+    EXPECT_EQ(rig.Session.Present({}), FrameResult::kSkipped);
+}
+
+TEST_F(MobileSurface, IgnoresStaleWork)
+{
+    auto& rig = Data();
+    ASSERT_TRUE(rig.Application.Frame(rig.Entry, rig.First, 1));
+    const auto firstAttachment = rig.Application.GetSurface().Attached();
+    ASSERT_TRUE(rig.Application.RetireDrawable(1));
+    auto second = rig.First;
+    second.Size = {.Width = 1200, .Height = 900};
+    ASSERT_TRUE(rig.Application.Frame(rig.Entry, second, 2));
+    const auto secondAttachment = rig.Application.GetSurface().Attached();
+    EXPECT_NE(firstAttachment, secondAttachment);
+
+    const auto drawsBefore = rig.Backend->Observations().SuccessfulSubmissions;
+    const auto detachesBefore = Detaches();
+    ASSERT_TRUE(rig.Application.Sync(rig.First, 1));
+    EXPECT_EQ(rig.Backend->LastSize.Width, second.Size.Width);
+    EXPECT_EQ(rig.Backend->LastSize.Height, second.Size.Height);
+    EXPECT_EQ(rig.Application.GetSurface().Attached(), secondAttachment);
+    EXPECT_EQ(rig.Application.Frame(rig.Entry, rig.First, 1), app::LoopControl::kContinue);
+    EXPECT_EQ(rig.Backend->Observations().SuccessfulSubmissions, drawsBefore);
+    ASSERT_TRUE(rig.Application.RetireDrawable(1));
+    EXPECT_EQ(Detaches(), detachesBefore);
+    EXPECT_EQ(rig.WorldStarts, 1U);
+}
+
+TEST_F(MobileSurface, PauseWithoutTerm)
+{
+    auto& rig = Data();
+    ASSERT_TRUE(rig.Application.Frame(rig.Entry, rig.First, 1));
+    const auto firstAttachment = rig.Application.GetSurface().Attached();
+    auto paused = rig.First;
+    paused.Size = {};
+    ASSERT_TRUE(rig.Application.Sync(paused, 1));
+    EXPECT_FALSE(rig.Application.GetSurface().Attached().IsValid());
+    ASSERT_TRUE(rig.Application.Frame(rig.Entry, rig.First, 1));
+    EXPECT_GT(rig.Application.GetSurface().Attached(), firstAttachment);
+    EXPECT_EQ(rig.WorldStarts, 1U);
+}
+
+TEST_F(MobileSurface, RetiresBeforeAnyAttachment)
+{
+    auto& rig = Data();
+    ASSERT_TRUE(rig.Application.RetireDrawable(1));
+    EXPECT_EQ(rig.Application.Frame(rig.Entry, rig.First, 1), app::LoopControl::kContinue);
+    EXPECT_EQ(rig.Backend->Observations().SuccessfulSubmissions, 0U);
+    EXPECT_EQ(Detaches(), 0);
+    ASSERT_TRUE(rig.Application.RetireDrawable(1));
+    ASSERT_TRUE(rig.Application.Frame(rig.Entry, rig.First, 2));
+    EXPECT_EQ(rig.Backend->Observations().SuccessfulSubmissions, 1U);
+}
+
+TEST_F(MobileSurface, DeviceLossClosesBeforeReturning)
+{
+    auto& rig = Data();
+    ASSERT_TRUE(rig.Application.Frame(rig.Entry, rig.First, 1));
+    rig.Backend->Controls().LostDuringRetire = kNativeDeviceLost;
+    const auto retired = rig.Application.RetireDrawable(1);
+    ASSERT_FALSE(retired);
+    EXPECT_EQ(retired.error(), MakeRendererError(RendererStage::kDrain, RendererError::kDeviceLost, kNativeDeviceLost));
+    EXPECT_FALSE(rig.Application.GetSurface().Attached().IsValid());
+    EXPECT_EQ(std::ranges::count(rig.Backend->Observations().Events, BackendCall::kClose, &BackendEvent::Call), 1);
+    ASSERT_TRUE(rig.Application.RetireDrawable(1));
+    EXPECT_EQ(Detaches(), 1);
+}
+
+class DestroyWhileWaitingWindow final : public app::detail::DesktopWindow
+{
+public:
+    [[nodiscard]] Result<std::optional<app::detail::Drawable>> Poll() noexcept override
+    {
+        if (Destroyed)
+        {
+            return std::nullopt;
+        }
+        return app::detail::Drawable{.Surface = NativeSurface{AndroidSurface{}}, .Size = {}};
+    }
+
+    [[nodiscard]] Status WaitForEvent() noexcept override
+    {
+        Destroyed = true;
+        return RetireDrawable(NativeGeneration());
+    }
+
+    bool Destroyed{};
+};
+
+TEST_F(MobileSurface, DestroyWhileWaiting)
+{
+    auto& rig = Data();
+    ASSERT_TRUE(rig.Application.Close());
+    DestroyWhileWaitingWindow window;
+    ASSERT_TRUE(app::detail::RunGraphicsSession(rig.Session, window, rig.Entry));
+    EXPECT_TRUE(window.Destroyed);
+    EXPECT_EQ(rig.Backend->Observations().SuccessfulSubmissions, 0U);
+    EXPECT_EQ(Detaches(), 0);
 }
 
 class NoDeviceGame final

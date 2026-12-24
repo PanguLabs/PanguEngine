@@ -1,5 +1,11 @@
 #include "GraphicsApplication.h"
 #include "Desktop/RendererShutdown.h"
+#include "MobileInputSession.h"
+#include <PanguPlatform.h>
+
+#if PG_PLATFORM_ANDROID
+#include "MobileObservation.h"
+#endif
 #include <string_view>
 
 #include <ApplicationModule.h>
@@ -8,8 +14,10 @@
 #include <GameEntry.h>
 #include <HostOperation.h>
 #include <HostStartupConfig.h>
+#include <InputContext.h>
 #include <InputModule.h>
 #include <InputSystem.h>
+#include <LogConfig.h>
 #include <LogTypes.h>
 #include <ModuleDescriptor.h>
 #include <PanguApplication.h>
@@ -23,6 +31,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <expected>
@@ -42,6 +51,40 @@ Status GraphicsApplication::Close() noexcept { return CloseRendererWithSurface(S
 
 Result<LoopControl> GraphicsApplication::Frame(GameEntry& entry, const Drawable& drawable) noexcept
 {
+    return Frame(entry, drawable, std::max(NativeGeneration, std::uint64_t{1}));
+}
+
+bool GraphicsApplication::IsStale(std::uint64_t generation) const noexcept
+{
+    return generation < NativeGeneration || (GenerationRetired && generation == NativeGeneration);
+}
+
+Status GraphicsApplication::Sync(const Drawable& drawable, std::uint64_t generation) noexcept
+{
+    if (IsStale(generation))
+    {
+        return {};
+    }
+    const bool forgetDrawable = generation != NativeGeneration || drawable.Size.Width == 0 || drawable.Size.Height == 0;
+    NativeGeneration = generation;
+    GenerationRetired = false;
+    const auto synced = Surface.Sync(drawable, generation);
+    if (forgetDrawable)
+    {
+        CurrentDrawable.reset();
+    }
+    return synced;
+}
+
+Result<LoopControl> GraphicsApplication::Frame(GameEntry& entry, const Drawable& drawable,
+                                               std::uint64_t generation) noexcept
+{
+    if (IsStale(generation))
+    {
+        return LoopControl::kContinue;
+    }
+    NativeGeneration = generation;
+    GenerationRetired = false;
     CurrentDrawable = drawable;
     FrameRetirementFailure.reset();
     GraphicsContext context(*this);
@@ -86,6 +129,35 @@ Status GraphicsApplication::RetireDrawable() noexcept
     return Surface.Retire();
 }
 
+Status GraphicsApplication::RetireDrawable(std::uint64_t generation) noexcept
+{
+    if (IsStale(generation))
+    {
+        return {};
+    }
+    NativeGeneration = generation;
+    GenerationRetired = true;
+    CurrentDrawable.reset();
+
+    const auto deadline = std::chrono::steady_clock::now() + log::LogConfig{}.DefaultWait;
+    for (;;)
+    {
+        const auto retired = Surface.Retire(generation);
+        if (retired)
+        {
+            return {};
+        }
+        if (!renderer::IsSurfaceRetirementPending(retired.error()) || std::chrono::steady_clock::now() >= deadline)
+        {
+            // Glue 仍保活窗口，关闭必须在归还原生借用前完成。
+            [[maybe_unused]] const auto closed = CloseRendererWithSurface(Session);
+            Surface.OnFrame(FrameResult::kReattach);
+            return retired;
+        }
+        std::this_thread::sleep_for(kSurfaceRetirementRetryDelay);
+    }
+}
+
 Result<FrameResult> GraphicsApplication::Present(auto draw) noexcept
 {
     if (FrameFailure)
@@ -104,7 +176,7 @@ Result<FrameResult> GraphicsApplication::Present(auto draw) noexcept
     {
         return FrameResult::kSkipped;
     }
-    if (const auto ready = Surface.Sync(*CurrentDrawable, NativeGeneration); !ready)
+    if (const auto ready = Sync(*CurrentDrawable, NativeGeneration); !ready)
     {
         if (renderer::IsSurfaceRetirementPending(ready.error()))
         {
@@ -134,6 +206,15 @@ Result<FrameResult> GraphicsApplication::Present(auto draw) noexcept
     }
     else
     {
+#if PG_PLATFORM_ANDROID
+        if (*frame == FrameResult::kPresentRequested)
+        {
+            if (auto* const observer = GetMobileObservation())
+            {
+                observer->Presented(NativeGeneration, Surface.Attached());
+            }
+        }
+#endif
         Surface.OnFrame(*frame);
     }
     return frame;
@@ -141,11 +222,18 @@ Result<FrameResult> GraphicsApplication::Present(auto draw) noexcept
 
 Status GraphicsApplication::RunFrames(DesktopWindow& window, GameEntry& entry) noexcept
 {
-    input::InputSystem inputs;
-    const auto context = inputs.CreateContext({}, {});
-    if (!context)
+    auto* const mobile = window.MobileInput();
+    std::optional<input::InputSystem> inputs;
+    input::ContextId context{};
+    if (mobile == nullptr)
     {
-        return std::unexpected(context.error());
+        inputs.emplace();
+        const auto created = inputs->CreateContext({}, {});
+        if (!created)
+        {
+            return std::unexpected(created.error());
+        }
+        context = *created;
     }
 
     using Clock = std::chrono::steady_clock;
@@ -161,10 +249,11 @@ Status GraphicsApplication::RunFrames(DesktopWindow& window, GameEntry& entry) n
         {
             return {};
         }
+        const auto generation = window.NativeGeneration();
         const auto size = (**drawable).Size;
-        if (size.Width == 0 || size.Height == 0)
+        if (IsStale(generation) || size.Width == 0 || size.Height == 0)
         {
-            if (const auto paused = Surface.Sync(**drawable, 1); !paused)
+            if (const auto paused = Sync(**drawable, generation); !paused)
             {
                 if (!renderer::IsSurfaceRetirementPending(paused.error()))
                 {
@@ -183,9 +272,21 @@ Status GraphicsApplication::RunFrames(DesktopWindow& window, GameEntry& entry) n
         }
 
         const auto now = Clock::now();
+        const bool reset = mobile != nullptr && mobile->TakeClockReset();
+        if (reset)
+        {
+            previous = now;
+        }
+#if PG_PLATFORM_ANDROID
+        if (auto* const observer = GetMobileObservation())
+        {
+            observer->Tick(std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count(), reset);
+        }
+#endif
         const auto elapsed = std::max(now - previous, Clock::duration{1});
         previous = now;
-        const auto running = entry.AdvanceInput(std::chrono::duration<double>(elapsed).count(), inputs, *context, {});
+        const auto delta = std::chrono::duration<double>(elapsed).count();
+        const auto running = inputs ? entry.AdvanceInput(delta, *inputs, context, {}) : mobile->Advance(entry, delta);
         if (!running)
         {
             return std::unexpected(running.error());
@@ -194,7 +295,7 @@ Status GraphicsApplication::RunFrames(DesktopWindow& window, GameEntry& entry) n
         {
             return {};
         }
-        const auto frame = Frame(entry, **drawable);
+        const auto frame = Frame(entry, **drawable, generation);
         if (!frame)
         {
             if (!renderer::IsSurfaceRetirementPending(frame.error()))
@@ -214,8 +315,18 @@ Status GraphicsApplication::RunFrames(DesktopWindow& window, GameEntry& entry) n
 
 Status GraphicsApplication::Run(DesktopWindow& window, GameEntry& entry) noexcept
 {
+    if (auto* const mobile = window.MobileInput())
+    {
+        Surface.BindRequests(&mobile->Game().Queue());
+    }
     const auto opened = Open();
     const auto frames = opened ? RunFrames(window, entry) : opened;
+    if (auto* const mobile = window.MobileInput())
+    {
+        Surface.BindRequests(nullptr);
+        window.BindMobileInput(nullptr);
+        mobile->BeginStop();
+    }
     const auto retired = entry.FinishWorld();
     const auto closed = Close();
     if (!frames)
@@ -245,6 +356,11 @@ Status DesktopWindow::Run(renderer::RendererSession& session, GameEntry& entry,
 Status DesktopWindow::RetireDrawable() noexcept
 {
     return ActiveApplication != nullptr ? ActiveApplication->RetireDrawable() : Status{};
+}
+
+Status DesktopWindow::RetireDrawable(std::uint64_t generation) noexcept
+{
+    return ActiveApplication != nullptr ? ActiveApplication->RetireDrawable(generation) : Status{};
 }
 
 Status RunGameGraphics(const engine::EngineHost& host, GraphicsApplicationPlatform& platform, GameEntry& entry,
