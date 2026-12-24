@@ -1,4 +1,5 @@
 #include "EditorInput.h"
+#include <PanguPlatform.h>
 #include <WindowTypes.h>
 #include <algorithm>
 #include <imgui.h>
@@ -6,6 +7,17 @@
 #include <optional>
 namespace pg::editor
 {
+bool SaveShortcut()
+{
+#if PG_PLATFORM_MACOS
+    // ImGui 的 macOS 模式在接收按键时把物理 Command 映射到 ImGuiMod_Ctrl。
+    // NOLINTNEXTLINE(bugprone-signed-bitwise)
+    return ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S, ImGuiInputFlags_RouteGlobal);
+#else
+    return false;
+#endif
+}
+
 UiHit HitTest(unsigned dockspace, window::Point client)
 {
     const auto* center = ImGui::DockBuilderGetCentralNode(dockspace);

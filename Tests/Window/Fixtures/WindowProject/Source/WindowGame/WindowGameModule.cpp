@@ -12,6 +12,7 @@
 #include <ModuleDeclaration.h>
 #include <ModuleDescriptor.h>
 #include <PanguApplication.h>
+#include <PanguPlatform.h>
 #include <RegistrationContext.h>
 #include <RenderScene.h>
 #include <Result.h>
@@ -25,6 +26,7 @@
 #include <WorldInput.h>
 #include <WorldRenderScene.h>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdio>
 #include <expected>
@@ -122,11 +124,19 @@ public:
             .system("WindowGame.Step")
             .kind(EcsOnUpdate)
             .run(
-                [this, simulation = &**world](auto&)
+                [this, simulation = &**world](auto& step)
                 {
                     if (ObserveScene)
                     {
+#if PG_PLATFORM_MACOS
+                        const auto time = std::chrono::steady_clock::now().time_since_epoch();
+                        std::println("window-stepped t-us={} dt-s={}",
+                                     std::chrono::duration_cast<std::chrono::microseconds>(time).count(),
+                                     step.delta_time());
+#else
+                        static_cast<void>(step);
                         std::puts("window-stepped");
+#endif
                         std::fflush(stdout);
                     }
                     const auto view = app::ReadSimulationInput(*simulation);
@@ -144,6 +154,18 @@ public:
         {
             return std::unexpected(*SubmitFailure);
         }
+#if PG_PLATFORM_MACOS
+        if (HoldingResumedFrame)
+        {
+            // 只保留首个恢复呈现供截取。观察器验证图像后才允许提交下一帧。
+            std::error_code error;
+            if (!std::filesystem::exists("resume-frame-sampled", error))
+            {
+                return app::LoopControl::kContinue;
+            }
+            HoldingResumedFrame = false;
+        }
+#endif
         app::LinearColor color{.A = 1};
         if (Observed)
         {
@@ -159,6 +181,16 @@ public:
         if (*frame == app::FrameResult::kPresentRequested)
         {
             std::puts("window-presented");
+#if PG_PLATFORM_MACOS
+            if (RestoredFrame && !ResumedFramePresented)
+            {
+                const auto time = std::chrono::steady_clock::now().time_since_epoch();
+                std::println("window-first-resume-present t-us={} material=Textures/tile.png",
+                             std::chrono::duration_cast<std::chrono::microseconds>(time).count());
+                HoldingResumedFrame = true;
+                ResumedFramePresented = true;
+            }
+#endif
         }
         std::fflush(stdout);
         return app::LoopControl::kContinue;
@@ -303,6 +335,10 @@ private:
     bool Observed{};
     bool ObserveScene{};
     bool RestoredFrame{};
+#if PG_PLATFORM_MACOS
+    bool HoldingResumedFrame{};
+    bool ResumedFramePresented{};
+#endif
 };
 } // namespace
 

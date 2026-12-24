@@ -85,3 +85,9 @@ dbus-run-session -- cmake -Drounds=1 -P Tests/SceneGraph/WaylandRecovery.cmake
 `-Drounds` 指定 PIE 连续重建次数（1–100），默认 50 次。旧环境变量 `PANGU_WAYLAND_GPU_RECOVERY` 不再生效。编辑态另重建一次。观察器检查同一进程和主窗口、世界标识、图集重传、中文字形、未保存编辑、撤销重做、试玩门位和输入、保存及退出。随后核对主动撤销附件后的重挂、尺寸与全屏切换，以及同一设备上两个临时原生窗口的呈现请求和退役。独立 Game 由 `Renderer.ScenePresentation` 验证主动 Reopen。
 
 Linux 测试根的 `SceneGraph.WaylandRecovery/Gpu/Recovery/` 保存编辑器日志和画面，`SceneGraph.WaylandRecovery/Gpu/api.log.txt` 记录 Vulkan 调用。逐项核对设备、表面与交换链创建和销毁计数，单独统计驱动返回值。受控重启和重挂不能证明驱动丢失设备或原生表面后的自动恢复。本测试不复位 GPU。
+
+## macOS AppKit 与 Metal
+
+在 `macos-tests` 的 Editor Modular 图中构建 `PanguSceneEditorFrontendTests`、`PanguEditorAcceptanceObserver` 及编辑器。用 `ctest --preset macos --no-tests=error -R 'MacEditor[.]|DoorParity[.]|^SceneGraph[.]InteractiveEditorProcessOwnership$'` 核对关闭、保存、焦点、固定步门轨迹和观察器所有权。DoorParity 对照生产项目门逻辑、作者输入映射与 Cook Recipe。
+
+在登录的 AppKit 会话单独运行 `cmake -P Tests/SceneGraph/InteractiveEditor.cmake`，记录用时及部署版本。预检要求 Metal 编译器、可呈现设备、辅助功能和屏幕录制权限。保留两档缩放、真实中文候选与提交、跨应用粘贴、拖拽、保存重开、PIE、关闭取消及实体手柄记录。预检失败保留证据，并登记缺失条件。[第四阶段验收记录](../../docs/superpowers/plans/2026-12-23-macos-metal.md#第四阶段验收记录)

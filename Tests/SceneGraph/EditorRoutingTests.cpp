@@ -9,6 +9,7 @@
 #include <InputContext.h>
 #include <InputEvent.h>
 #include <ModuleError.h>
+#include <PanguPlatform.h>
 #include <Result.h>
 #include <SceneBuiltinSchema.h>
 #include <SceneDocumentSession.h>
@@ -53,6 +54,12 @@ void RenderInputFrame(editor::EditorPlatform& platform)
 {
     platform.NewFrame({.Content = {.Width = 600, .Height = 400}, .Framebuffer = {.Width = 600, .Height = 400}}, 0.016F);
     ImGui::Render();
+}
+bool PhysicalControlDown()
+{
+    // ImGui 在 macOS 模式下交换物理 Control 与 Command 的内部标记。
+    const auto& io = ImGui::GetIO();
+    return PG_PLATFORM_MACOS ? io.KeySuper : io.KeyCtrl;
 }
 TEST_F(EditorRouting, FocusClickAndDrag)
 {
@@ -127,7 +134,7 @@ TEST_F(EditorRouting, EditorStep)
                           0.016F);
     };
     frame();
-    EXPECT_TRUE(ImGui::GetIO().KeyCtrl);
+    EXPECT_TRUE(PhysicalControlDown());
     EXPECT_TRUE(ImGui::IsKeyDown(ImGuiKey_E));
     auto count = ImGui::GetIO().InputQueueCharacters.Size;
     ImGui::Render();
@@ -250,14 +257,14 @@ TEST_F(EditorRouting, DisconnectPreservesOtherDeviceControls)
     RenderInputFrame(platform);
     ASSERT_TRUE(ImGui::IsMouseDown(ImGuiMouseButton_Left));
     ASSERT_TRUE(ImGui::IsMouseDown(ImGuiMouseButton_Right));
-    ASSERT_TRUE(ImGui::GetIO().KeyCtrl);
+    ASSERT_TRUE(PhysicalControlDown());
     ASSERT_TRUE(ImGui::GetIO().KeyShift);
 
     ASSERT_TRUE(router.Dispatch(Sample(DeviceDisconnectedEvent{}), UiHit::kEditor));
     RenderInputFrame(platform);
     EXPECT_TRUE(ImGui::IsMouseDown(ImGuiMouseButton_Left));
     EXPECT_FALSE(ImGui::IsMouseDown(ImGuiMouseButton_Right));
-    EXPECT_FALSE(ImGui::GetIO().KeyCtrl);
+    EXPECT_FALSE(PhysicalControlDown());
     EXPECT_TRUE(ImGui::GetIO().KeyShift);
 
     ASSERT_TRUE(router.Dispatch(Sample(DeviceDisconnectedEvent{}, 2), UiHit::kEditor));
@@ -275,13 +282,13 @@ TEST_F(EditorRouting, PlayClearsEditorModifiers)
     ASSERT_TRUE(router.Dispatch(Sample(KeyEvent{.Physical = PhysicalKey::kLeftControl, .Logical = {}, .Down = true}),
                                 UiHit::kEditor));
     RenderInputFrame(platform);
-    ASSERT_TRUE(ImGui::GetIO().KeyCtrl);
+    ASSERT_TRUE(PhysicalControlDown());
 
     Write("door.input.json", "E", "game.unknown");
     EXPECT_FALSE(router.StartPlay(Session, Report, Now));
     EXPECT_EQ(router.Focus(), InputFocus::kEditor);
     RenderInputFrame(platform);
-    EXPECT_TRUE(ImGui::GetIO().KeyCtrl);
+    EXPECT_TRUE(PhysicalControlDown());
     Write("door.input.json", "E");
     ASSERT_TRUE(router.StartPlay(Session, Report, Now));
     EXPECT_EQ(router.Focus(), InputFocus::kGame);
@@ -290,8 +297,8 @@ TEST_F(EditorRouting, PlayClearsEditorModifiers)
                                 UiHit::kScene));
     EXPECT_EQ(router.Focus(), InputFocus::kEditor);
     RenderInputFrame(platform);
-    EXPECT_FALSE(ImGui::IsKeyDown(ImGuiKey_LeftCtrl));
-    EXPECT_FALSE(ImGui::GetIO().KeyCtrl);
+    EXPECT_FALSE(ImGui::IsKeyDown(PG_PLATFORM_MACOS ? ImGuiKey_LeftSuper : ImGuiKey_LeftCtrl));
+    EXPECT_FALSE(PhysicalControlDown());
 }
 TEST_F(EditorRouting, DisconnectCancelsDrag)
 {

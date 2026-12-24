@@ -39,6 +39,10 @@ include(cmake/PanguRuntimeDeployment.cmake)
 include(cmake/PanguApplication.cmake)
 include(cmake/Platform/Common/Module.cmake)
 
+if(APPLE)
+    _pangu_enable_apple_graphics_languages()
+endif()
+
 option(PANGU_BUILD_BENCHMARKS "Build native performance benchmarks" OFF)
 option(PANGU_BUILD_META_BENCHMARKS "Build generated metadata access benchmarks" OFF)
 set(flecsAssertBenchmarks OFF)
@@ -105,7 +109,7 @@ endif()
 # Engine 核心和 Engine 根下 Plugin 共用此策略。
 pangu_test_context(OWNER engine ENABLED "${PANGU_BUILD_ENGINE_TESTS}")
 
-if(WIN32 OR (LINUX AND (PANGU_TARGET_KIND STREQUAL "Game"
+if(WIN32 OR ((LINUX OR (APPLE AND NOT IOS)) AND (PANGU_TARGET_KIND STREQUAL "Game"
     OR (PANGU_TARGET_KIND STREQUAL "Editor" AND PANGU_LINK_MODE STREQUAL "Modular")
     OR (BUILD_TESTING AND PANGU_BUILD_ENGINE_TESTS))))
     pangu_add_owned_subdirectory(SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Source/Runtime/Window"
@@ -134,9 +138,6 @@ endif()
 pangu_add_enabled_plugins(ENGINE_ROOT "${PANGU_ENGINE_SOURCE_DIR}" ENABLED ${enginePlugins})
 unset(panguCapturePluginSdks)
 include(cmake/PanguProjects.cmake)
-if(APPLE)
-    _pangu_enable_apple_graphics_languages()
-endif()
 if((WIN32 OR LINUX OR (APPLE AND NOT IOS)) AND NOT ANDROID
     AND (PANGU_TARGET_KIND STREQUAL "Editor" OR (BUILD_TESTING AND PANGU_BUILD_ENGINE_TESTS)))
     pangu_add_owned_subdirectory(
@@ -155,12 +156,17 @@ else()
     endif()
     add_custom_target("Pangu${PANGU_TARGET_KIND}" ALL DEPENDS PanguApplication PanguECS)
 endif()
-if((WIN32 OR LINUX) AND PANGU_ENGINE_PRODUCER AND PANGU_TARGET_KIND STREQUAL "Game")
+if((WIN32 OR LINUX OR (APPLE AND NOT IOS)) AND PANGU_ENGINE_PRODUCER AND PANGU_TARGET_KIND STREQUAL "Game")
     # 独立消费者按需请求图形入口；纯输入工程的默认生产图无需构建该入口。
     if(PANGU_LINK_MODE STREQUAL "Modular")
-        set_target_properties(PanguGame PanguProjectHost PanguProjectHostEngineEntry PROPERTIES EXCLUDE_FROM_ALL ON)
+        set(graphicsHost PanguProjectHost)
+        set_target_properties(PanguGame PROPERTIES EXCLUDE_FROM_ALL ON)
     else()
-        set_target_properties(PanguGameHostSupport PanguGameHostSupportEngineEntry PROPERTIES EXCLUDE_FROM_ALL ON)
+        set(graphicsHost PanguGameHostSupport)
+    endif()
+    set_target_properties("${graphicsHost}" PROPERTIES EXCLUDE_FROM_ALL ON)
+    if(TARGET "${graphicsHost}EngineEntry")
+        set_target_properties("${graphicsHost}EngineEntry" PROPERTIES EXCLUDE_FROM_ALL ON)
     endif()
 endif()
 if(NOT (ANDROID OR IOS) OR PANGU_ENGINE_PRODUCER)

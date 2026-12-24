@@ -29,6 +29,7 @@ enum class PresentResult : std::uint8_t
 {
     kRequested,
     kReattach,
+    kOverlayReadyToPublish,
 };
 
 struct FrameDraw
@@ -100,6 +101,8 @@ protected:
 
 private:
     friend class pg::renderer::RendererSession;
+    // 会话锁内只提交 CPU 图集状态。驱动调用与 GPU 等待在 PresentImage 完成。
+    virtual void PublishOverlay() noexcept {}
     [[nodiscard]] virtual Status WaitForCommandFence(RendererStage stage) noexcept = 0;
     [[nodiscard]] virtual Status PrepareGeometry(FrameDraw draw) noexcept = 0;
     RendererSession* Session{};

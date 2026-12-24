@@ -37,7 +37,7 @@
 #include <iterator>
 #endif
 
-#if PG_PLATFORM_WINDOWS || PG_PLATFORM_LINUX
+#if PG_PLATFORM_WINDOWS || PG_PLATFORM_LINUX || PG_PLATFORM_MACOS
 #include "ForgeOverlay.h"
 #endif
 
@@ -392,6 +392,9 @@ private:
     [[nodiscard]] Status OpenRuntime(RendererOpenDesc desc) noexcept;
     [[nodiscard]] Status WaitForCommandFence(RendererStage stage) noexcept override;
     [[nodiscard]] Status PrepareGeometry(FrameDraw draw) noexcept override;
+#if PG_PLATFORM_MACOS
+    void PublishOverlay() noexcept override { Overlay.Publish(); }
+#endif
     [[nodiscard]] Status OpenCommands() noexcept;
 #if PG_PLATFORM_LINUX
     [[nodiscard]] Result<PresentResult> PresentWayland(const QueuePresentDesc& present) noexcept;
@@ -412,9 +415,13 @@ private:
     bool SceneShadersReady{};
     bool SceneDirectoryAvailable{};
     ForgeSceneResources SceneResources;
-#if defined(DIRECT3D12) || PG_PLATFORM_LINUX
+#if defined(DIRECT3D12) || PG_PLATFORM_LINUX || PG_PLATFORM_MACOS
     ForgeOverlay Overlay;
+#endif
+#if defined(DIRECT3D12) || PG_PLATFORM_LINUX
     bool OverlaySubmitted{};
+#elif PG_PLATFORM_MACOS
+    id<MTLCommandBuffer> MetalAtlasCommand{};
 #endif
     std::string AssetRoot;
     RuntimeState Runtime = RuntimeState::kClosed;
@@ -743,7 +750,7 @@ Status ForgeBackend::CheckDevice(RendererStage stage) noexcept
         }
     }
 #else
-    // Forge 未暴露 Metal 命令缓冲区的完成错误。
+    // Forge 的设备与 Fence 查询不含 Metal 命令缓冲区的错误。
     static_cast<void>(stage);
 #endif
     return {};
@@ -822,7 +829,13 @@ Result<AcquireResult> ForgeBackend::Acquire() noexcept
     {
         return Failure(RendererStage::kAcquire);
     }
-#ifdef METAL
+#if PG_PLATFORM_MACOS
+    // Forge 即使没有 drawable 也会推进交换链索引。
+    if (!ForgeOverlay::HasMetalDrawable(*Chain))
+    {
+        return AcquireResult::kSkipped;
+    }
+#elifdef METAL
     // Metal 公布的索引仍可能关联一次未取得 drawable 的调用。
     if (Chain->mMTKDrawable == nil)
     {
@@ -1126,7 +1139,7 @@ Status ForgeBackend::PrepareGeometry(FrameDraw draw) noexcept
 #endif
     if (draw.Overlay != nullptr)
     {
-#if defined(DIRECT3D12) || PG_PLATFORM_LINUX
+#if defined(DIRECT3D12) || PG_PLATFORM_LINUX || PG_PLATFORM_MACOS
         // 交换链的所有图像格式及尺寸相同，资源准备可在取图之前完成。
         const auto* target = *Chain->ppRenderTargets;
         if (target == nullptr)
@@ -1369,10 +1382,31 @@ Status ForgeBackend::Submit(LinearColor color, FrameDraw draw) noexcept
     }
     resetCmdPool(Device, CommandPool);
     beginCmd(Command);
-#if defined(DIRECT3D12) || PG_PLATFORM_LINUX
+#if PG_PLATFORM_MACOS
+    if (Command->pCommandBuffer == nil)
+    {
+        ForgeOverlay::ReleaseMetalDrawable(*Chain);
+        return Failure(RendererStage::kSubmit);
+    }
+    const auto abandon = [this, barriers = GraphicsQueue->mBarrierFlags] noexcept
+    {
+        endCmd(Command);
+        Command->pCommandBuffer = nil;
+        // 放弃的命令不会更新 Forge 的队列 fence。
+        GraphicsQueue->mBarrierFlags = barriers;
+        ForgeOverlay::ReleaseMetalDrawable(*Chain);
+    };
+#endif
+#if defined(DIRECT3D12) || PG_PLATFORM_LINUX || PG_PLATFORM_MACOS
     if (draw.Overlay != nullptr)
     {
-        Overlay.RecordUploads(*Command);
+        if (const auto uploaded = Overlay.RecordUploads(*Command); !uploaded)
+        {
+#if PG_PLATFORM_MACOS
+            abandon();
+#endif
+            return uploaded;
+        }
     }
 #endif
     // 时间戳包住两道交换链屏障及绘制，查询读回命令与 Present 位于区间之后。
@@ -1409,10 +1443,17 @@ Status ForgeBackend::Submit(LinearColor color, FrameDraw draw) noexcept
         }
         cmdBindRenderTargets(Command, nullptr);
     }
-#if defined(DIRECT3D12) || PG_PLATFORM_LINUX
+#if defined(DIRECT3D12) || PG_PLATFORM_LINUX || PG_PLATFORM_MACOS
     if (draw.Overlay != nullptr)
     {
         Overlay.RecordDraw(*Command, *target, *draw.Overlay);
+#if PG_PLATFORM_MACOS
+        if (Command->pRenderEncoder == nil)
+        {
+            abandon();
+            return Failure(RendererStage::kSubmit);
+        }
+#endif
     }
 #endif
 
@@ -1433,6 +1474,13 @@ Status ForgeBackend::Submit(LinearColor color, FrameDraw draw) noexcept
         .mSignalSemaphoreCount = 1,
         .mSubmitDone = false,
     };
+#if PG_PLATFORM_MACOS
+    if (draw.Overlay != nullptr && Overlay.HasPendingAtlasChanges())
+    {
+        // Forge 提交后置空 Cmd 的强引用，保留本次图集所在的命令供呈现时检查。
+        MetalAtlasCommand = Command->pCommandBuffer;
+    }
+#endif
     queueSubmit(GraphicsQueue, &submit);
 #if defined(DIRECT3D12) || PG_PLATFORM_LINUX
     OverlaySubmitted = draw.Overlay != nullptr;
@@ -1467,6 +1515,18 @@ Result<PresentResult> ForgeBackend::PresentImage() noexcept
             DeviceLost = true;
         }
         return completed.transform([] { return PresentResult::kRequested; });
+    }
+#elif PG_PLATFORM_MACOS
+    if (id<MTLCommandBuffer> const rendered = std::exchange(MetalAtlasCommand, nil); rendered != nil)
+    {
+        const auto result =
+            ForgeOverlay::PresentMetal(*GraphicsQueue, *Chain, rendered, this, [](const void* context) noexcept
+                                       { return static_cast<const ForgeBackend*>(context)->IsDetachRequested(); });
+        if (!result && GetRendererCause(result.error()) == RendererError::kDeviceLost)
+        {
+            DeviceLost = true;
+        }
+        return result;
     }
 #endif
     const QueuePresentDesc present{
@@ -1546,6 +1606,11 @@ Status ForgeBackend::RetireSurface() noexcept
                                [this] noexcept { ReleaseSurfaceResources(); });
 #else
     Status health;
+#if PG_PLATFORM_MACOS
+    // 撤销可能在场景提交后、呈现之前到达。等待图集命令完成后才能销毁资源。
+    health = ForgeOverlay::RetireMetalCommand(MetalAtlasCommand);
+    DeviceLost = DeviceLost || !health;
+#endif
     if (!DeviceLost)
     {
         waitQueueIdle(GraphicsQueue);
@@ -1564,8 +1629,10 @@ void ForgeBackend::ReleaseSurfaceResources() noexcept
 #endif
     ScenePipeline.Close(*Device);
     SceneShadersReady = false;
-#if defined(DIRECT3D12) || PG_PLATFORM_LINUX
+#if defined(DIRECT3D12) || PG_PLATFORM_LINUX || PG_PLATFORM_MACOS
     Overlay.RetireSurface(*Device);
+#endif
+#if defined(DIRECT3D12) || PG_PLATFORM_LINUX
     OverlaySubmitted = false;
 #endif
     if (TransformPipeline != nullptr)
@@ -1630,7 +1697,7 @@ Status ForgeBackend::Close() noexcept
 {
     SceneResources.Clear(DeviceLost ? nullptr : GraphicsQueue);
     auto health = DeviceLost ? Status{} : CheckDevice(RendererStage::kDrain);
-#if defined(DIRECT3D12) || PG_PLATFORM_LINUX
+#if defined(DIRECT3D12) || PG_PLATFORM_LINUX || PG_PLATFORM_MACOS
     if (Device != nullptr)
     {
         Overlay.Close(*Device);

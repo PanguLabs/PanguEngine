@@ -13,7 +13,7 @@ function(pangu_check_headless_headers graph target)
         "/(d3d[0-9a-z_]*|dxgi[0-9a-z_]*|dxcore|dxcapi)[.]h"
         "/(directx|vulkan|vk_video|gl|egl|gles[0-9]*|glfw|moltenvk|x11|xcb)/"
         "/(wayland-(client|cursor|egl|util|protocol)[a-z0-9_-]*|libdecor[a-z0-9_-]*)[.]h"
-        "/(metal|metalkit|opengl|opengles|quartzcore|appkit|uikit|coregraphics)([.]framework)?/"
+        "/(metal|metalkit|opengl|opengles|quartzcore|appkit|uikit|coregraphics|coretext|gamecontroller)([.]framework)?/"
     )
     list(JOIN headerPatterns "|" forbidden)
     foreach(object IN LISTS objects)

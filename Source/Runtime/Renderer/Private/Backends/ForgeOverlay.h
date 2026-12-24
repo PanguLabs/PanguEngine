@@ -3,6 +3,7 @@
 #include "ForgeOverlayUpload.h"
 
 #include <OverlayDraw.h>
+#include <PanguPlatform.h>
 #include <RendererTypes.h>
 #include <Result.h>
 
@@ -14,14 +15,24 @@ struct Buffer;
 struct Cmd;
 struct DescriptorSet;
 struct Pipeline;
+struct Queue;
 struct Renderer;
 struct RenderTarget;
 struct Shader;
+struct SwapChain;
 struct Texture;
 struct TextureDesc;
 
+#if PG_PLATFORM_MACOS
+@protocol MTLCommandBuffer;
+#endif
+
 namespace pg::renderer::detail
 {
+#if PG_PLATFORM_MACOS
+enum class PresentResult : std::uint8_t;
+#endif
+
 class ForgeOverlay final
 {
 public:
@@ -29,11 +40,20 @@ public:
     [[nodiscard]] Status OpenPipeline(Renderer& device, const RenderTarget& target) noexcept;
     // 等待上一帧命令完成后，更新映射缓冲并准备本次图集事务。
     [[nodiscard]] Status Prepare(Renderer& device, const RenderTarget& target, const OverlayDraw& draw) noexcept;
-    void RecordUploads(Cmd& command) const noexcept;
+    [[nodiscard]] Status RecordUploads(Cmd& command) const noexcept;
     void RecordDraw(Cmd& command, RenderTarget& target, const OverlayDraw& draw) const noexcept;
     void Publish() noexcept;
     void RetireSurface(Renderer& device) noexcept;
     void Close(Renderer& device) noexcept;
+#if PG_PLATFORM_MACOS
+    [[nodiscard]] static bool HasMetalDrawable(const SwapChain& chain) noexcept;
+    static void ReleaseMetalDrawable(SwapChain& chain) noexcept;
+    [[nodiscard]] bool HasPendingAtlasChanges() const noexcept { return !Pending.empty(); }
+    [[nodiscard]] static Result<PresentResult> PresentMetal(Queue& queue, SwapChain& chain,
+                                                            id<MTLCommandBuffer> rendered, const void* context,
+                                                            bool (*isRetiring)(const void*) noexcept) noexcept;
+    [[nodiscard]] static Status RetireMetalCommand(id<MTLCommandBuffer> __strong& rendered) noexcept;
+#endif
 
 private:
     friend class ForgeOverlayTestAccess;

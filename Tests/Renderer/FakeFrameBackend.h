@@ -92,6 +92,7 @@ struct BackendObservations
     const NativeSurface* LastOpenSurface{};
 #endif
     std::size_t SubmitHealthChecks{};
+    std::size_t OverlayPublications{};
     std::uint64_t IndexedSubmissions{};
     std::uint64_t QuadOpens{};
     std::uint64_t SuccessfulSubmissions{};
@@ -272,6 +273,8 @@ public:
     }
 
 private:
+    void PublishOverlay() noexcept override { ++History.OverlayPublications; }
+
     [[nodiscard]] Status PrepareGeometry(FrameDraw /*draw*/) noexcept override
     {
         Record(BackendCall::kPrepareTriangle);

@@ -8,8 +8,13 @@
 #include "PlatformKeyboardState.h"
 #endif
 #include <InputEvent.h>
+#include <PanguPlatform.h>
 #include <Result.h>
 #include <Window.h>
+#if PG_PLATFORM_MACOS
+#include <bitset>
+#include <cstdint>
+#endif
 #ifdef __linux__
 #include <cstddef>
 #endif
@@ -59,8 +64,23 @@ private:
     std::vector<DesktopEvent> Pending;
 #ifdef __linux__
     std::optional<std::size_t> PendingScroll;
+#endif
+#if defined(__linux__) || PG_PLATFORM_MACOS
     std::shared_ptr<const TextInputSession> TextSession;
     void AppendText(input::EventPayload payload, const window::Metrics& metrics);
+#endif
+#if PG_PLATFORM_MACOS
+    void OnSample(const window::detail::KeySample& sample, const window::Metrics& metrics);
+    void OnSample(const window::detail::PointerMotion& motion, const window::Metrics& metrics);
+    void OnSample(const window::detail::PointerButton& button, const window::Metrics& metrics);
+    void OnSample(const window::detail::PointerScroll& scroll, const window::Metrics& metrics);
+    void OnSample(const window::detail::TextSample& sample, const window::Metrics& metrics);
+    std::bitset<5> MouseButtons;
+    std::bitset<256> ImeKeys;
+    std::uint64_t InputGeneration{};
+    std::uint64_t TextGeneration{};
+    bool InputFocused{};
+    bool Composing{};
 #endif
     PlatformKeyboardState State;
 };

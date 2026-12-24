@@ -26,6 +26,7 @@ enum class InputRoute : std::uint8_t
 void ClearEditorDrag(bool focusLost);
 void CancelEditorMouseButton(int button);
 [[nodiscard]] std::string EditorLayoutPath();
+[[nodiscard]] bool SaveShortcut();
 [[nodiscard]] UiHit HitTest(unsigned dockspace, window::Point client);
 
 } // namespace pg::editor

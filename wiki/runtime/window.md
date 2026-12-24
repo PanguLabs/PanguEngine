@@ -1,12 +1,12 @@
 # 桌面窗口与宿主
 
-**状态**　Partially Frozen。Windows 已接入独立 Game 和单窗口 SceneEditor。下面描述当前实现，实测边界见[窗口测试](../../Tests/Window/README.md)与[阶段记录](../../docs/superpowers/plans/2026-12-19-windows-window-input-d3d12.md)。Ubuntu 已接入原生 Wayland 独立 Game 和单窗口 SceneEditor。原生 GNOME 已确认可用 Vulkan 呈现设备，并运行临时 Modular 探针。正式实窗 CTest 在嵌套 Sway 中验证了尺寸调整、全屏恢复、焦点和指针约束。[原生 GNOME 专项](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#原生-gnome-桌面与生命周期专项)已验证窗口切换、编辑和试玩。双模式 Game 的最小化与恢复已通过[呈现阻塞修复复验](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#wayland-呈现阻塞修复复验)。[实体键鼠与人工拼音](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#ubuntu-实体键鼠与人工输入法验收)已在原生 GNOME 桌面通过定向验收，手柄实测见[输入记录](input.md#ubuntu-wayland-采样)。macOS 和移动端的原生输入交付在后续阶段。[Ubuntu 第三阶段补验续记](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#真机补验续记)
+**状态**　Partially Frozen。Windows 已接入独立 Game 和单窗口 SceneEditor。下面描述当前实现，实测边界见[窗口测试](../../Tests/Window/README.md)与[阶段记录](../../docs/superpowers/plans/2026-12-19-windows-window-input-d3d12.md)。Ubuntu 已接入原生 Wayland 独立 Game 和单窗口 SceneEditor。原生 GNOME 已确认可用 Vulkan 呈现设备，并运行临时 Modular 探针。正式实窗 CTest 在嵌套 Sway 中验证了尺寸调整、全屏恢复、焦点和指针约束。[原生 GNOME 专项](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#原生-gnome-桌面与生命周期专项)已验证窗口切换、编辑和试玩。双模式 Game 的最小化与恢复已通过[呈现阻塞修复复验](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#wayland-呈现阻塞修复复验)。[实体键鼠与人工拼音](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#ubuntu-实体键鼠与人工输入法验收)已在原生 GNOME 桌面通过定向验收，手柄实测见[输入记录](input.md#ubuntu-wayland-采样)。macOS 已接入 AppKit 独立 Game 和 Modular SceneEditor，登录桌面的设备与交互验收待补。移动端原生输入交付在后续阶段。[Ubuntu 第三阶段补验续记](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#真机补验续记)
 
 ## 启动与依赖
 
 Windows Modular 运行部署目录的 `PanguGame.exe`，Monolithic 运行项目同名程序。独立 Game 可传 `--scene Scenes/origin.scene.json`。项目清单可选的 `[window]` 段提供 `title`、`width`、`height`、`mode`、`resizable`，缺省为 Pangu Application、720 × 480、Windowed、可调整。命令行逐项覆盖项目值，`--fullscreen` 使用当前显示器无边框模式，`--windowed` 返回窗口化。编辑器使用 `PanguEditor.exe --project <Project.toml> --edit-scene [场景键]`，不借用项目窗口配置。
 
-一个图形宿主在主线程持有一个 Window 消息泵。Window 管理 HWND 或 Wayland 表面，桌面适配层把样本翻译成 [Input](input.md) 事件，在内部借用原生句柄以连接 Renderer。Window 和 Input 互不依赖，Renderer 不持有 Window，ECS 不持有输入设备。应用层通过 `ReadSimulationInput` 暴露步内借用和可复制的请求端点。后台任务只持有端点或票据，不保留步视图。
+一个图形宿主在主线程持有一个 Window 消息泵。Window 管理 HWND、Wayland 表面或 AppKit 窗口，桌面适配层把样本翻译成 [Input](input.md) 事件，在内部借用原生句柄以连接 Renderer。Window 和 Input 互不依赖，Renderer 不持有 Window，ECS 不持有输入设备。应用层通过 `ReadSimulationInput` 暴露步内借用和可复制的请求端点。后台任务只持有端点或票据，不保留步视图。
 
 ## 请求与恢复
 
@@ -23,3 +23,9 @@ Game 支持 Modular 包中的 `PanguGame` 与 Monolithic 项目同名程序。Ed
 逻辑客户区和物理帧缓冲分别报告。窗口接入 viewporter 与 fractional-scale 以协商分数缩放，并在实际 buffer 提交时更新。支持 `xdg_toplevel.suspended` 的会话可暂停绘制和模拟，普通失焦保留模拟推进。无窗口入口、Cook、Input 与 ECS 继续使用各自的依赖边界。[窗口测试](../../Tests/Window/README.md)
 
 Wayland 主表面在内容提交时申请一次 `wl_surface.frame`。回调尚未到达时，Game 和 Editor 继续由主线程泵送事件，每次等待最多请求 16 毫秒，不为每次唤醒额外推进模拟或提交画面。普通失焦不触发暂停。短暂隐藏可能只有 `wl_surface.leave` 和 `enter`，窗口离开最后一个输出且仍在等帧时，宿主丢弃这段等待时间，避免恢复首步跳变。输出变化不代替 `xdg_toplevel.suspended`，不改变窗口模式或输入取消原因。
+
+## macOS AppKit
+
+Window 在主线程管理 NSApplication 事件泵、NSWindow、内容 View 和 CAMetalLayer。Desktop Game 与 Editor 从事件队列按序处理样本，Renderer 在内部借用 layer 和实际 backing 像素。最小化时暂停模拟和呈现并撤销指针授权，普通失焦保留模拟推进。恢复按实际画面尺寸同步，并从新时钟基准计算首步。
+
+AppKit 全屏回调确认显示模式，退出全屏恢复窗口化内容矩形。模式切换期间拒绝尺寸修改，关闭协商期间合并关闭请求并暂停推进。获得关闭许可后先回收渲染绑定，再销毁窗口。独立游戏使用 Modular 包的 `PanguGame` 或 Monolithic 项目同名程序。图形编辑器使用 Modular `PanguEditor --project <Project.toml> --edit-scene [场景键]`。[窗口测试](../../Tests/Window/README.md)

@@ -3,6 +3,7 @@
 #include "../GraphicsApplication.h"
 #include "DesktopDrawable.h"
 #include "DesktopEvents.h"
+#include "DesktopInput.h"
 #include "DesktopSurface.h"
 #include "Error.h"
 #include "GameEntry.h"
@@ -22,6 +23,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio> // IWYU pragma: keep
+#include <cstdlib>
 #include <expected>
 #include <memory>
 #if PG_PLATFORM_LINUX
@@ -58,12 +60,23 @@ public:
 private:
     window::Window Window;
 };
-#if PG_PLATFORM_LINUX
+#if PG_PLATFORM_LINUX || PG_PLATFORM_MACOS
+bool TraceWindowEvents()
+{
+#if PG_PLATFORM_MACOS
+    // 观测开关在进程启动时设置，桌面入口从主线程读取，运行期间不修改环境。
+    // NOLINTNEXTLINE(concurrency-mt-unsafe)
+    static const bool kEnabled = std::getenv("PANGU_TRACE_WINDOW_EVENTS") != nullptr;
+#else
+    static const bool kEnabled = secure_getenv("PANGU_TRACE_WINDOW_EVENTS") != nullptr;
+#endif
+    return kEnabled;
+}
+
 void TraceWindowEvent(window::EventKind kind)
 {
     // 与验收 Game 的计数写入同一日志，保留真实事件与模拟、呈现的先后顺序。
-    static const bool kEnabled = secure_getenv("PANGU_TRACE_WINDOW_EVENTS") != nullptr;
-    if (!kEnabled)
+    if (!TraceWindowEvents())
     {
         return;
     }
@@ -76,7 +89,13 @@ void TraceWindowEvent(window::EventKind kind)
         std::puts("window-suspended");
         break;
     case window::EventKind::kRestored:
+#if PG_PLATFORM_MACOS
+        std::println("window-restored t-us={}", std::chrono::duration_cast<std::chrono::microseconds>(
+                                                    std::chrono::steady_clock::now().time_since_epoch())
+                                                    .count());
+#else
         std::puts("window-restored");
+#endif
         break;
     default:
         return;
@@ -144,84 +163,100 @@ Status DesktopGame::RunFixture(const engine::EngineHost& host, GameEntry& entry)
 }
 Status DesktopGame::Run(renderer::RendererSession& session, GameEntry& entry, renderer::RendererOpenDesc desc) noexcept
 {
-    if (auto opened = Driver->Open(Settings, Events); !opened)
+#if PG_PLATFORM_MACOS
+    // 覆盖窗口与渲染会话的初始化及退休，并在 Frames 内逐轮排空临时对象。
+    @autoreleasepool
     {
-        return opened;
-    }
-    desc.Quad = entry.GetQuad();
-    Status result;
+#endif
+        if (auto opened = Driver->Open(Settings, Events); !opened)
+        {
+            return opened;
+        }
+        desc.Quad = entry.GetQuad();
+        Status result;
 #if PG_PLATFORM_LINUX
-    std::optional<Drawable> presentation;
-    if (Injected == nullptr)
-    {
-        auto borrowed = Driver->Borrow();
-        if (borrowed)
+        std::optional<Drawable> presentation;
+        if (Injected == nullptr)
         {
-            // 设备选择和后续 Reopen 使用同一个由宿主保活的 Wayland 表面。
-            presentation = *borrowed;
-            desc.PresentationSurface = &presentation->Surface;
+            auto borrowed = Driver->Borrow();
+            if (borrowed)
+            {
+                // 设备选择和后续 Reopen 使用同一个由宿主保活的 Wayland 表面。
+                presentation = *borrowed;
+                desc.PresentationSurface = &presentation->Surface;
+            }
+            else
+            {
+                result = std::unexpected(borrowed.error());
+            }
         }
-        else
+#endif
+        GraphicsApplication graphics((Injected != nullptr) ? *Injected : session, std::move(desc));
+        auto& surface = graphics.GetSurface();
+#if PG_PLATFORM_MACOS
+        // Open 安装事件接收器时，初始窗口状态已经确定。
+        if (Driver->Current().Minimized)
         {
-            result = std::unexpected(borrowed.error());
+            result = Desktop.Suspend(PauseReason::kMinimized, true);
         }
+#endif
+        if (result)
+        {
+            result = Desktop.Attach(Game, *Driver);
+        }
+        if (result)
+        {
+            surface.BindRequests(&Game.Queue());
+            if (Driver->Current().Focused)
+            {
+                result = Desktop.Focus(Game.Context());
+            }
+        }
+        if (result)
+        {
+            result = graphics.Open();
+        }
+        if (result)
+        {
+            result = Frames(graphics, entry);
+        }
+        surface.BindRequests(nullptr);
+        // Stop 在原生窗口仍有效时撤销捕获和相对模式。
+        Game.BeginStop();
+        const auto retired = Retry([&] { return entry.FinishWorld(); });
+        bool closeAttempted{};
+        const auto tryClose = [&]
+        {
+            return surface.TryClose(true,
+                                    [&]
+                                    {
+                                        closeAttempted = true;
+                                        return Driver->Close();
+                                    });
+        };
+        const auto detached = Retry(tryClose);
+        const auto closed = graphics.Close();
+        if (!closeAttempted)
+        {
+            // 会话线程的 Close 即使报告设备丢失也会释放绑定。再由 Detach 确认，再次遇忙仍保活窗口。
+            const auto fallback = Retry(tryClose);
+            if (!fallback && result && retired)
+            {
+                return fallback;
+            }
+        }
+        if (!result)
+        {
+            return result;
+        }
+        if (!retired)
+        {
+            return retired;
+        }
+        return detached || renderer::IsSurfaceRetirementPending(detached.error()) ? closed : detached;
+#if PG_PLATFORM_MACOS
     }
 #endif
-    GraphicsApplication graphics((Injected != nullptr) ? *Injected : session, std::move(desc));
-    auto& surface = graphics.GetSurface();
-    if (result)
-    {
-        result = Desktop.Attach(Game, *Driver);
-    }
-    if (result)
-    {
-        surface.BindRequests(&Game.Queue());
-        if (Driver->Current().Focused)
-        {
-            result = Desktop.Focus(Game.Context());
-        }
-    }
-    if (result)
-    {
-        result = graphics.Open();
-    }
-    if (result)
-    {
-        result = Frames(graphics, entry);
-    }
-    surface.BindRequests(nullptr);
-    Game.BeginStop();
-    const auto retired = Retry([&] { return entry.FinishWorld(); });
-    bool closeAttempted{};
-    const auto tryClose = [&]
-    {
-        return surface.TryClose(true,
-                                [&]
-                                {
-                                    closeAttempted = true;
-                                    return Driver->Close();
-                                });
-    };
-    const auto detached = Retry(tryClose);
-    const auto closed = graphics.Close();
-    if (!closeAttempted)
-    {
-        // 会话线程的 Close 即使报告设备丢失也会释放绑定。再由 Detach 确认，再次遇忙仍保活窗口。
-        const auto fallback = Retry(tryClose);
-        if (!fallback && result && retired)
-        {
-            return fallback;
-        }
-    }
-    if (!result)
-    {
-        return result;
-    }
-    if (!retired)
-    {
-        return retired;
-    }
-    return detached || renderer::IsSurfaceRetirementPending(detached.error()) ? closed : detached;
 }
 Status DesktopGame::Dispatch()
 {
@@ -235,7 +270,7 @@ Status DesktopGame::Dispatch()
             (message != nullptr) &&
             (message->NativeGeneration == 0 || message->NativeGeneration == Driver->Current().Id))
         {
-#if PG_PLATFORM_LINUX
+#if PG_PLATFORM_LINUX || PG_PLATFORM_MACOS
             TraceWindowEvent(message->Kind);
 #endif
             if (message->Kind == window::EventKind::kCloseRequested ||
@@ -254,155 +289,171 @@ Status DesktopGame::Frames(GraphicsApplication& graphics, GameEntry& entry)
     auto& controller = *Desktop.Controller();
     while (!Closing)
     {
-        if (auto status = Driver->Pump(Events); !status)
+#if PG_PLATFORM_MACOS
+        @autoreleasepool
         {
-            return status;
-        }
-        if (auto status = Dispatch(); !status)
-        {
-            return status;
-        }
-        if (auto status = Events.PollGamepads(*Pads); !status)
-        {
-            return status;
-        }
-        if (auto status = Dispatch(); !status)
-        {
-            return status;
-        }
-        if (Closing)
-        {
-            break;
-        }
-        if (auto status = controller.Drain(); !status)
-        {
-            return status;
-        }
-        if (controller.TakeExit())
-        {
-            break;
-        }
-        // Apply 可能同步产生尺寸、焦点和确认消息，先按顺序派发再重建表面。
-        if (auto status = Dispatch(); !status)
-        {
-            return status;
-        }
-        if (Closing)
-        {
-            break;
-        }
-        const auto before = Driver->Current();
-        auto drawable = Driver->Borrow();
-        if (!drawable)
-        {
-            return std::unexpected(drawable.error());
-        }
-        const auto ready = graphics.Sync(*drawable, Driver->Current().Id);
-        if (!ready && !Busy(ready.error()) && !renderer::IsSurfaceRetirementPending(ready.error()))
-        {
-            return ready;
-        }
-        if (!ready || !Desktop.CanAdvance() || drawable->Size.Width == 0 || drawable->Size.Height == 0)
-        {
-            if (auto status = Driver->Wait(); !status)
+#endif
+            if (auto status = Driver->Pump(Events); !status)
             {
                 return status;
             }
-            previous = Clock::now();
-            continue;
-        }
-        // 合成器尚未请求新帧时只泵送事件，不能把每次唤醒都算作一次模拟步。
-        // 帧节流不改变焦点或暂停状态，挂起、恢复及其时钟重置仍由窗口事件驱动。
-        if (drawable->Surface.WaitingForFrame())
-        {
-            if (auto waited = Driver->Wait(); !waited)
+            if (auto status = Dispatch(); !status)
             {
-                return waited;
+                return status;
             }
-            // 短暂最小化可能只有 surface.leave/enter，不能把隐藏等待计入下一步。
-            if (drawable->OutsideOutputs)
+            if (auto status = Events.PollGamepads(*Pads); !status)
             {
-                previous = Clock::now();
+                return status;
             }
-            continue;
-        }
-        const auto now = Clock::now();
-        if (Desktop.TakeClockReset())
-        {
-            previous = now;
-        }
-        const auto elapsed = std::max(now - previous, Clock::duration{1});
-        previous = now;
-        const auto running = entry.AdvanceInput(std::chrono::duration<double>(elapsed).count(), Desktop.System(),
-                                                Game.Context(), Game.Requests());
-        if (!running)
-        {
-            return std::unexpected(running.error());
-        }
-        if (auto status = controller.Drain(); !status)
-        {
-            return status;
-        }
-        if (controller.TakeExit() || !*running)
-        {
-            break;
-        }
-        if (auto status = Dispatch(); !status)
-        {
-            return status;
-        }
-        if (Closing)
-        {
-            break;
-        }
-        const auto after = Driver->Current();
-        if (after.Id != before.Id || after.Framebuffer != before.Framebuffer || after.Minimized != before.Minimized)
-        {
-            drawable = Driver->Borrow();
+            if (auto status = Dispatch(); !status)
+            {
+                return status;
+            }
+            if (Closing)
+            {
+                break;
+            }
+            if (auto status = controller.Drain(); !status)
+            {
+                return status;
+            }
+            if (controller.TakeExit())
+            {
+                break;
+            }
+            // Apply 可能同步产生尺寸、焦点和确认消息，先按顺序派发再重建表面。
+            if (auto status = Dispatch(); !status)
+            {
+                return status;
+            }
+            if (Closing)
+            {
+                break;
+            }
+            const auto before = Driver->Current();
+            auto drawable = Driver->Borrow();
             if (!drawable)
             {
                 return std::unexpected(drawable.error());
             }
-            if (const auto sync = graphics.Sync(*drawable, after.Id); !sync)
+            const auto ready = graphics.Sync(*drawable, Driver->Current().Id);
+            if (!ready && !Busy(ready.error()) && !renderer::IsSurfaceRetirementPending(ready.error()))
             {
-                if (renderer::IsSurfaceRetirementPending(sync.error()))
+                return ready;
+            }
+            if (!ready || !Desktop.CanAdvance() || drawable->Size.Width == 0 || drawable->Size.Height == 0)
+            {
+                if (auto status = Driver->Wait(); !status)
                 {
-                    if (const auto waited = Driver->Wait(); !waited)
-                    {
-                        return waited;
-                    }
+                    return status;
+                }
+                previous = Clock::now();
+                continue;
+            }
+            // 合成器尚未请求新帧时只泵送事件，不能把每次唤醒都算作一次模拟步。
+            // 帧节流不改变焦点或暂停状态，挂起、恢复及其时钟重置仍由窗口事件驱动。
+            if (drawable->Surface.WaitingForFrame())
+            {
+                if (auto waited = Driver->Wait(); !waited)
+                {
+                    return waited;
+                }
+                // 短暂最小化可能只有 surface.leave/enter，不能把隐藏等待计入下一步。
+                if (drawable->OutsideOutputs)
+                {
                     previous = Clock::now();
-                    continue;
                 }
-                if (Busy(sync.error()))
+                continue;
+            }
+            const auto now = Clock::now();
+            const bool reset = Desktop.TakeClockReset();
+            if (reset)
+            {
+                previous = now;
+            }
+            const auto elapsed = std::max(now - previous, Clock::duration{1});
+            previous = now;
+#if PG_PLATFORM_MACOS
+            if (reset && TraceWindowEvents())
+            {
+                std::println("window-resume-elapsed-us={}",
+                             std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count());
+                std::fflush(stdout);
+            }
+#endif
+            const auto running = entry.AdvanceInput(std::chrono::duration<double>(elapsed).count(), Desktop.System(),
+                                                    Game.Context(), Game.Requests());
+            if (!running)
+            {
+                return std::unexpected(running.error());
+            }
+            if (auto status = controller.Drain(); !status)
+            {
+                return status;
+            }
+            if (controller.TakeExit() || !*running)
+            {
+                break;
+            }
+            if (auto status = Dispatch(); !status)
+            {
+                return status;
+            }
+            if (Closing)
+            {
+                break;
+            }
+            const auto after = Driver->Current();
+            if (after.Id != before.Id || after.Framebuffer != before.Framebuffer || after.Minimized != before.Minimized)
+            {
+                drawable = Driver->Borrow();
+                if (!drawable)
                 {
-                    continue;
+                    return std::unexpected(drawable.error());
                 }
-                return sync;
+                if (const auto sync = graphics.Sync(*drawable, after.Id); !sync)
+                {
+                    if (renderer::IsSurfaceRetirementPending(sync.error()))
+                    {
+                        if (const auto waited = Driver->Wait(); !waited)
+                        {
+                            return waited;
+                        }
+                        previous = Clock::now();
+                        continue;
+                    }
+                    if (Busy(sync.error()))
+                    {
+                        continue;
+                    }
+                    return sync;
+                }
             }
-        }
-        if (!Desktop.CanAdvance() || drawable->Size.Width == 0 || drawable->Size.Height == 0)
-        {
-            continue;
-        }
-        const auto frame = graphics.Frame(entry, *drawable);
-        if (!frame)
-        {
-            if (!renderer::IsSurfaceRetirementPending(frame.error()))
+            if (!Desktop.CanAdvance() || drawable->Size.Width == 0 || drawable->Size.Height == 0)
             {
-                return std::unexpected(frame.error());
+                continue;
             }
-            if (const auto waited = Driver->Wait(); !waited)
+            const auto frame = graphics.Frame(entry, *drawable);
+            if (!frame)
             {
-                return waited;
+                if (!renderer::IsSurfaceRetirementPending(frame.error()))
+                {
+                    return std::unexpected(frame.error());
+                }
+                if (const auto waited = Driver->Wait(); !waited)
+                {
+                    return waited;
+                }
+                previous = Clock::now();
+                continue;
             }
-            previous = Clock::now();
-            continue;
+            if (*frame == LoopControl::kStop)
+            {
+                break;
+            }
+#if PG_PLATFORM_MACOS
         }
-        if (*frame == LoopControl::kStop)
-        {
-            break;
-        }
+#endif
     }
     return {};
 }

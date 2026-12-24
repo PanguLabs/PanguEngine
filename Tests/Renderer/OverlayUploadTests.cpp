@@ -1,6 +1,7 @@
 #include "Backends/ForgeOverlayUpload.h"
 
 #include <OverlayDraw.h>
+#include <PanguPlatform.h>
 #include <RendererTypes.h>
 
 #include <gtest/gtest.h>
@@ -124,5 +125,24 @@ TEST(OverlayUpload, Rectangles)
     EXPECT_FALSE(PlanOverlayCopy(kAtlas, kPartial, kMax, kD3D12));
     EXPECT_FALSE(PlanOverlayCopy(kAtlas, kPartial, std::numeric_limits<std::uint64_t>::max(), kRgba8));
 }
+
+#if PG_PLATFORM_MACOS
+TEST(OverlayUpload, MetalRgba8BlitLayout)
+{
+    // Metal 的二维 buffer-to-texture blit 以像素大小对齐行距和偏移。
+    constexpr OverlayUploadAlignment kAlignment{.RowPitch = kOverlayPixelBytes, .Offset = kOverlayPixelBytes};
+    constexpr PixelSize kExtent{.Width = 11, .Height = 9};
+    constexpr OverlayRect kRegion{.X = 2, .Y = 3, .Width = 3, .Height = 2};
+    const auto copy = PlanOverlayCopy(kExtent, kRegion, 5, kAlignment);
+    if (!copy)
+    {
+        FAIL() << "Metal blit layout must align the offset to a complete RGBA8 pixel.";
+    }
+    EXPECT_EQ(copy->Offset, 8U);
+    EXPECT_EQ(copy->RowPitch, 12U);
+    EXPECT_EQ(copy->RowBytes, 12U);
+    EXPECT_EQ(copy->End, 32U);
+}
+#endif
 } // namespace
 } // namespace pg::renderer::detail

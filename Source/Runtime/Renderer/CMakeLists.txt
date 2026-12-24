@@ -73,6 +73,20 @@ elseif(APPLE)
                 hidden
     )
 endif()
+if(APPLE AND NOT IOS)
+    target_sources(
+        PanguRenderer
+        PRIVATE
+            Private/Backends/ForgeOverlay.cpp
+            Private/Backends/ForgeOverlayMetal.mm
+    )
+    set_source_files_properties(
+        Private/Backends/ForgeOverlay.cpp
+        PROPERTIES
+            LANGUAGE
+                OBJCXX
+    )
+endif()
 pangu_export_module_query(
     TARGET PanguRenderer
     ID pg::renderer::kRendererModuleId

@@ -21,6 +21,8 @@
 
 #ifdef VULKAN
 #include <Common_3/Graphics/FSL/vulkan_srt.h>
+#elifdef METAL
+#include <Common_3/Graphics/FSL/metal_srt.h>
 #else
 #include <Common_3/Graphics/FSL/d3d12_srt.h>
 #endif
@@ -31,6 +33,11 @@
 #undef Status
 #endif
 
+#ifdef METAL
+// 与 Metal 的 addTexture 配对，避免图集销毁依赖 ResourceLoader 的状态。
+// NOLINTNEXTLINE(readability-identifier-naming)
+extern "C" void removeTexture(Renderer* renderer, Texture* texture);
+#else
 // 与当前 Forge ResourceLoader 的私有拷贝入口保持相同布局。
 // NOLINTBEGIN(readability-identifier-naming)
 // NOLINTNEXTLINE(misc-use-internal-linkage)
@@ -47,6 +54,7 @@ struct SubresourceDataDesc
 
 extern "C" void cmdUpdateSubresource(Cmd* command, Texture* image, Buffer* upload, const SubresourceDataDesc* desc);
 // NOLINTEND(readability-identifier-naming)
+#endif
 
 namespace pg::renderer::detail
 {
@@ -82,6 +90,9 @@ constexpr auto kAtlasFormat = TinyImageFormat_R8G8B8A8_UNORM;
     load.mDesc.mFlags = BUFFER_CREATION_FLAG_PERSISTENT_MAP_BIT;
     load.mDesc.mStartState = RESOURCE_STATE_GENERIC_READ;
     load.mDesc.mDescriptors = descriptors;
+#ifdef METAL
+    load.mDesc.mAlignment = kOverlayPixelBytes;
+#endif
     addResource(&load, nullptr);
     return buffer != nullptr && buffer->pCpuMappedAddress != nullptr;
 }
@@ -95,6 +106,7 @@ void TransitionAtlas(Cmd& command, Texture& image, ResourceState from, ResourceS
     cmdResourceBarrier(&command, 0, nullptr, 1, &barrier, 0, nullptr);
 }
 
+#ifndef METAL
 void CopyFullAtlas(Cmd& command, Texture& image, Buffer& upload, const CopyRect& copy) noexcept
 {
     const SubresourceDataDesc desc{
@@ -108,6 +120,7 @@ void CopyFullAtlas(Cmd& command, Texture& image, Buffer& upload, const CopyRect&
     };
     cmdUpdateSubresource(&command, &image, &upload, &desc);
 }
+#endif
 } // namespace
 
 Status ForgeOverlay::OpenPipeline(Renderer& device, const RenderTarget& target) noexcept
@@ -186,7 +199,17 @@ Status ForgeOverlay::OpenPipeline(Renderer& device, const RenderTarget& target) 
 #endif
     addPipeline(&device, &pipeline, &ProgramPipeline);
     // Forge 在原生创建失败时可能仍返回包装对象。
-    return ProgramPipeline != nullptr && HasNativePipeline(*ProgramPipeline) ? Status{} : Failure();
+    if (ProgramPipeline != nullptr && HasNativePipeline(*ProgramPipeline))
+    {
+        return {};
+    }
+#ifdef METAL
+    if (ProgramPipeline != nullptr)
+    {
+        removePipeline(&device, std::exchange(ProgramPipeline, nullptr));
+    }
+#endif
+    return Failure();
 }
 
 Status ForgeOverlay::PrepareGeometry(Renderer& device, const RenderTarget& target, const OverlayDraw& draw) noexcept
@@ -343,7 +366,7 @@ const ForgeOverlay::Atlas& ForgeOverlay::AtlasForDraw(OverlayTextureId id) const
     return staged != Pending.end() ? staged->second.Replacement : Textures.at(id);
 }
 
-void ForgeOverlay::RecordUploads(Cmd& command) const noexcept
+Status ForgeOverlay::RecordUploads(Cmd& command) const noexcept
 {
     for (const auto& [id, change] : Pending)
     {
@@ -353,6 +376,12 @@ void ForgeOverlay::RecordUploads(Cmd& command) const noexcept
             continue;
         }
         BeginAtlasUpload(command, *image);
+#ifdef METAL
+        if (command.pBlitEncoder == nil)
+        {
+            return Failure(RendererError::kAssetUploadFailed);
+        }
+#endif
         // 局部更新先保留旧图集的像素，已发布图集在本次上传中保持可读。
         const auto* current = FindPublishedAtlas(id);
         bool copied = current != nullptr && !change.Copies.front().Covers(change.Size);
@@ -369,11 +398,13 @@ void ForgeOverlay::RecordUploads(Cmd& command) const noexcept
             {
                 OrderAtlasCopies(command, *image);
             }
+#ifndef METAL
             if (copy.Covers(change.Size))
             {
                 CopyFullAtlas(command, *image, *Upload, copy);
             }
             else
+#endif
             {
                 CopyAtlasRect(command, *image, *Upload, copy);
             }
@@ -381,6 +412,7 @@ void ForgeOverlay::RecordUploads(Cmd& command) const noexcept
         }
         TransitionAtlas(command, *image, RESOURCE_STATE_COPY_DEST, RESOURCE_STATE_SHADER_RESOURCE);
     }
+    return {};
 }
 
 void ForgeOverlay::RecordDraw(Cmd& command, RenderTarget& target, const OverlayDraw& draw) const noexcept
@@ -436,7 +468,11 @@ void ForgeOverlay::ReleaseAtlas(Renderer& device, Atlas atlas) noexcept
     }
     if (atlas.Image != nullptr)
     {
+#ifdef METAL
+        removeTexture(&device, atlas.Image);
+#else
         removeResource(atlas.Image);
+#endif
     }
 }
 

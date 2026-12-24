@@ -17,7 +17,7 @@ pangu_require_googletest(RTTI ON)
 
 add_executable(PanguRendererTests SessionTests.cpp RenderSceneTests.cpp SceneDrawDataTests.cpp ForgeFileLoadTests.cpp)
 target_include_directories(PanguRendererTests PRIVATE "${PROJECT_SOURCE_DIR}/Source/ThirdParty/TheForge")
-if(WIN32 OR LINUX)
+if(WIN32 OR LINUX OR (APPLE AND NOT IOS))
     target_sources(PanguRendererTests PRIVATE OverlayUploadTests.cpp)
 endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -48,8 +48,39 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     )
 endif()
 if(APPLE AND NOT IOS)
-    target_sources(PanguRendererTests PRIVATE MacWindowPixelTests.cpp)
-    target_link_libraries(PanguRendererTests PRIVATE "-framework CoreGraphics")
+    set(rendererBackendSourceDir "${PROJECT_SOURCE_DIR}/Source/Runtime/Renderer/Private/Backends")
+    target_sources(
+        PanguRendererTests
+        PRIVATE
+            MacWindowPixelTests.cpp
+            MetalOverlayTests.mm
+            "${rendererBackendSourceDir}/ForgeOverlay.cpp"
+            "${rendererBackendSourceDir}/ForgeOverlayMetal.mm"
+    )
+    set_source_files_properties(
+        "${rendererBackendSourceDir}/ForgeOverlay.cpp"
+        PROPERTIES
+            LANGUAGE
+                OBJCXX
+    )
+    set_target_properties(
+        PanguRendererTests
+        PROPERTIES
+            OBJCXX_STANDARD
+                23
+            OBJCXX_STANDARD_REQUIRED
+                ON
+            OBJCXX_EXTENSIONS
+                OFF
+    )
+    target_compile_options(PanguRendererTests PRIVATE "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>")
+    target_include_directories(PanguRendererTests PRIVATE "${PROJECT_SOURCE_DIR}/Shaders/FSL")
+    target_link_libraries(
+        PanguRendererTests
+        PRIVATE
+            ThirdParty::TheForge
+            "-framework CoreGraphics"
+    )
 endif()
 set(rendererTestTargets PanguRendererTests)
 if(WIN32)
@@ -117,9 +148,33 @@ pangu_register_gtest(
         regression
 )
 
-if((WIN32 OR LINUX) AND PANGU_BUILD_TRIANGLE_SHADER_CHECK)
+if((WIN32 OR LINUX OR (APPLE AND NOT IOS)) AND PANGU_BUILD_TRIANGLE_SHADER_CHECK)
     include("${PROJECT_SOURCE_DIR}/cmake/PanguTriangleShaders.cmake")
     pangu_add_triangle_shaders(TARGET PanguOverlayShaderCheck BUILD_ROOT "${CMAKE_BINARY_DIR}" OVERLAY_SHADERS)
+endif()
+if(APPLE AND NOT IOS AND PANGU_BUILD_TRIANGLE_SHADER_CHECK)
+    _pangu_prepare_test_directory(overlayTestRoot "${PANGU_TEST_ARTIFACT_ROOT}" Renderer.OverlayShaders)
+    pangu_register_test(
+        NAME Renderer.OverlayShaders
+        COMMAND
+            "${CMAKE_COMMAND}"
+            "-DengineSource=${PROJECT_SOURCE_DIR}"
+            "-DtestRoot=${overlayTestRoot}"
+            "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}"
+            "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
+            "-DCMAKE_TOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE}"
+            "-DPANGU_ENGINE_ALLOW_LOCAL_OVERRIDE=${PANGU_ENGINE_ALLOW_LOCAL_OVERRIDE}"
+            -P
+            "${CMAKE_CURRENT_SOURCE_DIR}/Acceptance/CheckOverlayShaders.cmake"
+        BOUNDARY integration
+        AREA renderer
+        TIER full
+        TYPES contract regression
+        BUILD_TARGETS PanguOverlayShaderCheck
+        REQUIRES subprocess nested-build
+        PROCESSORS "${PANGU_TEST_BUILD_JOBS}"
+        TIMEOUT 900
+    )
 endif()
 
 if(WIN32)

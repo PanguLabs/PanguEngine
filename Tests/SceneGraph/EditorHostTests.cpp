@@ -74,6 +74,7 @@
 #include <imgui_internal.h>
 #include <initializer_list>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -800,6 +801,58 @@ public:
     pg::editor::EditorRouter Router{Desktop, Platform, Input};
 };
 
+TEST_F(EditorPlay, PositionRejectsConsecutiveSigns)
+{
+    Documents->Select(Door.Object);
+    const EditorImGuiContext context;
+    pg::editor::EditorPanels panels;
+    const auto frame = [&]
+    {
+        ImGui::NewFrame();
+        panels.Draw(Assets, Documents.get());
+        ImGui::Render();
+    };
+    frame();
+    frame();
+    const auto* inspector = ImGui::FindWindowByName("Inspector");
+    ASSERT_NE(inspector, nullptr);
+    const auto origin = inspector->DC.CursorStartPos;
+    const auto fieldY = origin.y + (2 * ImGui::GetTextLineHeightWithSpacing()) + (ImGui::GetFrameHeight() * 0.5F);
+    auto& io = ImGui::GetIO();
+    const auto submit = [&](const char* value)
+    {
+        io.AddMousePosEvent(origin.x + ImGui::GetStyle().FramePadding.x, fieldY);
+        io.AddMouseButtonEvent(0, true);
+        frame();
+        io.AddMouseButtonEvent(0, false);
+        frame();
+        io.AddInputCharactersUTF8(value);
+        frame();
+        const auto* input = ImGui::GetInputTextState(ImGui::GetActiveID());
+        ASSERT_NE(input, nullptr);
+        ASSERT_STREQ(input->TextA.Data, value);
+        io.AddKeyEvent(ImGuiKey_Enter, true);
+        frame();
+        io.AddKeyEvent(ImGuiKey_Enter, false);
+        frame();
+    };
+    for (const auto* value : {"++1", "+-1", "-+1"})
+    {
+        SCOPED_TRACE(value);
+        ASSERT_NO_FATAL_FAILURE(submit(value));
+        EXPECT_FALSE(Documents->Workspace()->IsDirty(Documents->Root()));
+    }
+    ASSERT_NO_FATAL_FAILURE(submit("+1"));
+    EXPECT_TRUE(Documents->Workspace()->IsDirty(Documents->Root()));
+    const auto position = pg::editor::SceneDocumentSession::LocalPosition(
+        Documents->AuthoringScene()->Recipe.Instances.front().Nodes.front());
+    if (!position)
+    {
+        FAIL() << "位置字段未写入场景变换";
+    }
+    EXPECT_DOUBLE_EQ(position->at(0), 1.0);
+}
+
 TEST_F(EditorPlay, DoubleClickRollbackRestoresInspector)
 {
     using pg::editor::AssetEntry;
@@ -1256,6 +1309,56 @@ TEST_F(EditorPlay, CloseCancelPreservesWorld)
     }
     EXPECT_TRUE(Documents->Workspace()->IsDirty(Documents->Root()));
     EXPECT_TRUE(Documents->Workspace()->Undo());
+}
+
+TEST_F(EditorPlay, SkippedCloseFrameUsesNativeDecision)
+{
+    using pg::editor::DirtyChoice;
+    using pg::renderer::FrameResult;
+    using pg::window::DialogChoice;
+    constexpr auto kPausedTime = std::chrono::seconds{10};
+    constexpr auto kNextStep = std::chrono::milliseconds{100};
+    ASSERT_TRUE(Documents->SetLocalPosition(Door, {2.0, 0.0, 0.0}));
+    auto& session = *Documents->Play();
+    auto& play = Input.Play();
+    pg::scene::SceneReport report;
+    const pg::editor::EditorPlay::Clock::time_point start{};
+    ASSERT_TRUE(Router.StartPlay(session, report, start));
+    const auto node = session.FindPlay(Door);
+    ASSERT_TRUE(node);
+    play.RequestClose(*Documents);
+    EXPECT_FALSE(play.NeedsNativeClose());
+    EXPECT_FALSE(play.ResolveOverlayClose(*Documents, FrameResult::kSkipped, DirtyChoice::kSave));
+    ASSERT_TRUE(play.ConfirmingClose());
+    EXPECT_TRUE(play.NeedsNativeClose());
+    EXPECT_FALSE(play.Closing());
+    EXPECT_TRUE(Documents->Workspace()->IsDirty(Documents->Root()));
+    play.RequestClose(*Documents);
+    EXPECT_FALSE(play.ResolveOverlayClose(*Documents, FrameResult::kSkipped, DirtyChoice::kDiscard));
+    EXPECT_FALSE(play.ResolveOverlayClose(*Documents, FrameResult::kPresentRequested, DirtyChoice::kCancel));
+    EXPECT_EQ(Input.Step(session, start + kPausedTime), false);
+    ASSERT_TRUE(play.ResolveNativeClose(*Documents, DialogChoice::kCancel));
+    EXPECT_FALSE(play.ConfirmingClose());
+    EXPECT_FALSE(play.NeedsNativeClose());
+    EXPECT_FALSE(play.Closing());
+    EXPECT_EQ(session.FindPlay(Door), node);
+    EXPECT_TRUE(Documents->Workspace()->IsDirty(Documents->Root()));
+    EXPECT_EQ(Input.Step(session, start + kPausedTime), false);
+    EXPECT_EQ(Input.Step(session, start + kPausedTime + kNextStep), true);
+
+    play.RequestClose(*Documents);
+    EXPECT_FALSE(play.NeedsNativeClose());
+    const auto overlay = play.ResolveOverlayClose(*Documents, FrameResult::kPresentRequested, DirtyChoice::kCancel);
+    ASSERT_TRUE(overlay && *overlay);
+    EXPECT_FALSE(play.ConfirmingClose());
+    EXPECT_TRUE(Documents->Workspace()->IsDirty(Documents->Root()));
+
+    play.RequestClose(*Documents);
+    EXPECT_FALSE(play.ResolveOverlayClose(*Documents, FrameResult::kSkipped, std::nullopt));
+    ASSERT_TRUE(play.NeedsNativeClose());
+    ASSERT_TRUE(play.ResolveNativeClose(*Documents, DialogChoice::kSave));
+    EXPECT_TRUE(play.Closing());
+    EXPECT_FALSE(Documents->Workspace()->IsDirty(Documents->Root()));
 }
 
 TEST_F(EditorPlay, BusyStopRetainsStateAndRestarts)

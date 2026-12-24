@@ -307,6 +307,92 @@ TEST(OverlayFrame, AtlasUpdateAndReopen)
     EXPECT_EQ(session.OverlayDeviceGeneration(), 0U);
 }
 
+TEST(OverlayFrame, RevocationBeforeAtlasPublicationDiscardsBatch)
+{
+    SessionRig rig;
+    auto& session = rig.Session();
+    auto& backend = rig.Backend();
+    ASSERT_TRUE(session.Open());
+    ASSERT_TRUE(session.Attach(kIdA, kWindow, kSize));
+    const OverlayTextureId atlas{.DeviceGeneration = session.OverlayDeviceGeneration(), .Value = 1};
+    const std::array updates{CreateOverlayAtlas(atlas)};
+    const std::array ranges{MakeOverlayRange(atlas)};
+    OverlayDraw draw{
+        .Vertices = kOverlayVertices, .Indices = kOverlayIndices, .Ranges = ranges, .AtlasUpdates = updates};
+    BackendGate presenting;
+    backend.Controls().PresentGate = &presenting;
+    backend.Controls().NextPresent = PresentResult::kOverlayReadyToPublish;
+    bool entered{};
+    std::jthread revoke(
+        [&]
+        {
+            entered = presenting.Entered.try_acquire_for(BackendGate::kDeadline);
+            session.RequestDetach(kIdA);
+            presenting.Resume.release();
+        });
+
+    const auto result = session.PresentOverlay(std::nullopt, {}, kColor, draw);
+    revoke.join();
+    backend.Controls().PresentGate = nullptr;
+    ASSERT_TRUE(entered);
+    EXPECT_TRUE(presenting.Resumed);
+    EXPECT_EQ(result, FrameResult::kReattach);
+    EXPECT_EQ(backend.Observations().OverlayPublications, 0U);
+    EXPECT_EQ(Calls(backend, BackendCall::kRetireSurface), 1);
+
+    ASSERT_TRUE(session.Attach(kIdB, kWindow, kSize));
+    backend.Controls().NextPresent = PresentResult::kOverlayReadyToPublish;
+    EXPECT_EQ(session.PresentOverlay(std::nullopt, {}, kColor, draw), FrameResult::kPresentRequested);
+    EXPECT_EQ(backend.Observations().OverlayPublications, 1U);
+    draw.AtlasUpdates = {};
+    EXPECT_EQ(session.PresentOverlay(std::nullopt, {}, kColor, draw), FrameResult::kPresentRequested);
+    EXPECT_EQ(backend.Observations().OverlayPublications, 1U);
+    EXPECT_TRUE(session.Close());
+}
+
+TEST(OverlayFrame, DeviceLostWhileRetiringRevokedSubmission)
+{
+    SessionRig rig;
+    auto& session = rig.Session();
+    auto& backend = rig.Backend();
+    ASSERT_TRUE(session.Open());
+    ASSERT_TRUE(session.Attach(kIdA, kWindow, kSize));
+    const OverlayTextureId atlas{.DeviceGeneration = session.OverlayDeviceGeneration(), .Value = 1};
+    const std::array updates{CreateOverlayAtlas(atlas)};
+    OverlayDraw draw{};
+    draw.AtlasUpdates = updates;
+    BackendGate submitting;
+    backend.Controls().SubmitGate = &submitting;
+    backend.Controls().LostDuringRetire = kNativeFault;
+    bool entered{};
+    std::jthread revoke(
+        [&]
+        {
+            entered = submitting.Entered.try_acquire_for(BackendGate::kDeadline);
+            session.RequestDetach(kIdA);
+            submitting.Resume.release();
+        });
+
+    const auto result = session.PresentOverlay(std::nullopt, {}, kColor, draw);
+    revoke.join();
+    backend.Controls().SubmitGate = nullptr;
+    ASSERT_TRUE(entered);
+    EXPECT_TRUE(submitting.Resumed);
+    ExpectError(result, RendererStage::kDrain, RendererError::kDeviceLost, kNativeFault);
+    EXPECT_EQ(session.DeviceLostError(),
+              MakeRendererError(RendererStage::kDrain, RendererError::kDeviceLost, kNativeFault));
+    EXPECT_EQ(Calls(backend, BackendCall::kPresent), 0);
+    EXPECT_EQ(backend.Observations().OverlayPublications, 0U);
+    EXPECT_EQ(Calls(backend, BackendCall::kRetireSurface), 1);
+    ExpectError(session.Attach(kIdB, kWindow, kSize), RendererStage::kDrain, RendererError::kDeviceLost, kNativeFault);
+    ExpectError(session.Reopen({}), RendererStage::kDrain, RendererError::kDeviceLost, kNativeFault);
+    ExpectError(session.Close(), RendererStage::kDrain, RendererError::kDeviceLost, kNativeFault);
+    ASSERT_TRUE(session.Open());
+    EXPECT_NE(session.OverlayDeviceGeneration(), atlas.DeviceGeneration);
+    EXPECT_TRUE(session.Attach(kIdB, kWindow, kSize));
+    EXPECT_TRUE(session.Close());
+}
+
 #if PG_PLATFORM_WINDOWS
 TEST(OverlayFrame, NativePresentFailureLeavesAtlasUnpublished)
 {

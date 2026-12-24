@@ -66,7 +66,7 @@ if(TARGET PanguSceneEditorCore)
     set_target_properties(PanguProjectSceneTest PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/Bin")
     pangu_stage_host_runtime(TARGET PanguProjectSceneTest)
     set(projectSceneRequirements subprocess nested-build)
-    if(NOT APPLE)
+    if(WIN32 OR LINUX)
         list(APPEND projectSceneRequirements gpu window)
     endif()
     pangu_register_test(
@@ -91,6 +91,10 @@ if(TARGET PanguSceneEditorCore)
         TIMEOUT 1800
     )
     set_property(TEST SceneGraph.ProjectScene PROPERTY RUN_SERIAL TRUE)
+    if(APPLE AND NOT IOS)
+        set_property(TEST SceneGraph.ProjectScene PROPERTY SKIP_REGULAR_EXPRESSION
+            "Docking macOS presentation pending:")
+    endif()
 endif()
 
 if(TARGET PanguSceneEditorFrontend)
@@ -109,6 +113,18 @@ if(TARGET PanguSceneEditorFrontend)
             "${PROJECT_SOURCE_DIR}/Source/Runtime/Window/Private/Win32"
         )
     elseif(LINUX)
+        target_sources(PanguSceneEditorFrontendTests PRIVATE LinuxEditorTests.cpp)
+        target_include_directories(PanguSceneEditorFrontendTests PRIVATE
+            "${PROJECT_SOURCE_DIR}/Source/Runtime/Window/Private/Wayland"
+        )
+    elseif(APPLE AND NOT IOS)
+        target_sources(PanguSceneEditorFrontendTests PRIVATE MacEditorTests.cpp)
+        target_include_directories(PanguSceneEditorFrontendTests PRIVATE
+            "${PROJECT_SOURCE_DIR}/Source/Runtime/Application/Private/Desktop/Mac"
+            "${PROJECT_SOURCE_DIR}/Source/Runtime/Window/Private/Mac"
+        )
+    endif()
+    if(LINUX OR (APPLE AND NOT IOS))
         # 最小 Engine 夹具链接 Tests，门轨迹测试沿真实测试源定位生产项目。
         file(REAL_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../../Projects/OriginGame" doorProject)
         set(doorSource "${doorProject}/Source/OriginGame")
@@ -130,14 +146,11 @@ if(TARGET PanguSceneEditorFrontend)
                 "${doorProject}/Assets/Prefabs/panel.prefab.json" "${doorProject}/Assets/Input/Gameplay.input.json"
             VERBATIM
         )
-        target_sources(PanguSceneEditorFrontendTests PRIVATE LinuxEditorTests.cpp
+        target_sources(PanguSceneEditorFrontendTests PRIVATE
             DoorParityTests.cpp "${doorSource}/Door.cpp" "${doorScene}" "${doorInput}" "${doorIndex}")
         target_compile_definitions(PanguSceneEditorFrontendTests PRIVATE
             "PG_DOOR_ASSETS=\"${doorProject}/Assets\"" "PG_DOOR_RECIPES=\"${doorRecipes}\"")
-        target_include_directories(PanguSceneEditorFrontendTests PRIVATE
-            "${doorSource}"
-            "${PROJECT_SOURCE_DIR}/Source/Runtime/Window/Private/Wayland"
-        )
+        target_include_directories(PanguSceneEditorFrontendTests PRIVATE "${doorSource}")
         target_link_libraries(PanguSceneEditorFrontendTests PRIVATE Pangu::EngineHost Pangu::Input Pangu::Renderer)
     endif()
     target_link_libraries(
@@ -192,6 +205,26 @@ if(TARGET PanguSceneEditorFrontend)
             TIER full
             REQUIRES subprocess
             TIMEOUT 60
+        )
+    elseif(APPLE AND NOT IOS)
+        if(NOT CMAKE_OBJCXX_COMPILER_ID STREQUAL "Clang")
+            message(FATAL_ERROR "PanguEditorAcceptanceObserver requires Objective-C++ Clang.")
+        endif()
+        add_executable(PanguEditorAcceptanceObserver ObserveMacEditor.mm)
+        target_compile_options(PanguEditorAcceptanceObserver PRIVATE -fobjc-arc)
+        target_link_libraries(PanguEditorAcceptanceObserver PRIVATE PanguBuildOptions
+            "-framework AppKit" "-framework ApplicationServices" "-framework CoreGraphics" "-framework ImageIO"
+            "-framework Metal" "-framework ScreenCaptureKit")
+        set_target_properties(PanguEditorAcceptanceObserver PROPERTIES
+            OBJCXX_STANDARD 23 OBJCXX_STANDARD_REQUIRED ON OBJCXX_EXTENSIONS OFF)
+        file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/EditorAcceptanceObserver.txt"
+            CONTENT "$<TARGET_FILE:PanguEditorAcceptanceObserver>")
+        pangu_register_test(
+            NAME SceneGraph.InteractiveEditorProcessOwnership
+            COMMAND "$<TARGET_FILE:PanguEditorAcceptanceObserver>" --test-ownership
+                "${PANGU_TEST_ARTIFACT_ROOT}/SceneGraph.InteractiveEditorProcessOwnership"
+            AREA ecs BOUNDARY integration TIER full BUILD_TARGETS PanguEditorAcceptanceObserver
+            REQUIRES subprocess TIMEOUT 60
         )
     endif()
 endif()

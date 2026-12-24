@@ -1,6 +1,7 @@
 #pragma once
 #include "GameInput.h"
 
+#include <RendererTypes.h>
 #include <Result.h>
 #include <SceneDocumentSession.h>
 #include <Window.h>
@@ -33,7 +34,11 @@ public:
     };
 
     [[nodiscard]] State Mode() const noexcept { return PlayState; }
-    [[nodiscard]] bool ConfirmingClose() const noexcept { return CloseState == Close::kConfirming; }
+    [[nodiscard]] bool ConfirmingClose() const noexcept
+    {
+        return CloseState == Close::kConfirming || NeedsNativeClose();
+    }
+    [[nodiscard]] bool NeedsNativeClose() const noexcept { return CloseState == Close::kNativeConfirmation; }
     [[nodiscard]] bool Closing() const noexcept { return CloseState == Close::kClosing; }
     // 事件路由结束后执行，即使本帧没有 drawable 或模拟步。
     [[nodiscard]] pg::Status ProcessRequests();
@@ -46,6 +51,9 @@ public:
     void RequestClose(SceneDocumentSession& documents);
     [[nodiscard]] std::expected<void, EditorSaveError> ResolveClose(SceneDocumentSession& documents,
                                                                     DirtyChoice choice);
+    [[nodiscard]] std::optional<std::expected<void, EditorSaveError>>
+    ResolveOverlayClose(SceneDocumentSession& documents, renderer::FrameResult frame,
+                        std::optional<DirtyChoice> choice);
     [[nodiscard]] std::expected<void, EditorSaveError> ResolveNativeClose(SceneDocumentSession& documents,
                                                                           const Result<window::DialogChoice>& answer);
 
@@ -58,6 +66,7 @@ private:
     {
         kNone,
         kConfirming,
+        kNativeConfirmation,
         kClosing,
     };
 

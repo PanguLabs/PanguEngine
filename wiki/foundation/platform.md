@@ -23,7 +23,7 @@
 | --- | --- | --- |
 | Windows | 主开发环境（homelab） | 已有针对性的 C++23 构建与 Runtime 探针测试；非完整 Engine 验收 |
 | Linux | Ubuntu 真机（`ssh moozen-ubuntu`） | 已从共享源码原生构建平台探针，并通过桌面 precommit。原生 GNOME Wayland 和嵌套 Sway 均已验证双模式 Game 与 Modular Editor。原生桌面通过最小化与恢复、实体键鼠和 IBus 中文输入验收，另已验证 Sway 1.10.1 下的 Fcitx5 候选窗和 GTK3 剪贴板往返。Vulkan 受控重建与主动重挂通过，原生异常恢复待验。手柄按住 RT 热重连出现误触发。早期 WSL 验收单独记录。见[平台接口验收](../../docs/superpowers/plans/2026-12-10-platform-macros-and-target-platform.md#验收记录)、[第三阶段验收汇总](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#验收汇总)与[遗留问题](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#遗留问题与补验条件)。 |
-| macOS | `ssh -o BatchMode=yes moozen-macos` | C++23 原生编译、链接、运行探针通过 |
+| macOS | `ssh -o BatchMode=yes moozen-macos` | C++23 原生编译链接与无桌面回归已有记录。Metal 字节码、登录桌面和实体输入待验。[第四阶段验收](../../docs/superpowers/plans/2026-12-23-macos-metal.md#第四阶段验收记录) |
 | Android | Windows 上 Android SDK/NDK 工具链 | 四种 ABI 的 C++23 动态库编译与链接通过。ARM64 已验证 NativeActivity APK 打包、安装和真机生命周期，Forge Vulkan 已在真机呈现。见 [Android 工具链验收](android-toolchain.md#arm64-renderer-验收) |
 | iOS | macOS 主机交叉编译 iPhoneOS Device | iOS ARM64 动态库编译与链接通过；签名、打包及真机/模拟器验证未完成 |
 

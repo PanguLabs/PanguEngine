@@ -2,8 +2,12 @@
 #include "../GraphicsApplication.h"
 #include "DesktopInput.h"
 #include "GameInput.h"
+#include <PanguPlatform.h>
+
 #ifdef __linux__
 #include "LinuxGamepad.h"
+#elif PG_PLATFORM_MACOS
+#include "MacGamepad.h"
 #endif
 
 namespace pg::app::detail

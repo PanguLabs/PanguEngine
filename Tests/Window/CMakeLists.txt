@@ -106,6 +106,62 @@ elseif(LINUX)
     pangu_register_test(NAME Window.WaylandObserver
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/WaylandObserverTests.py"
         AREA window BOUNDARY unit TIER fast REQUIRES subprocess)
+elseif(APPLE AND NOT IOS)
+    if(NOT CMAKE_OBJCXX_COMPILER_ID STREQUAL "Clang")
+        message(FATAL_ERROR "PanguWindowNativeTests requires Objective-C++ Clang.")
+    endif()
+    set(windowNativeHeaders "${PROJECT_SOURCE_DIR}/Source/Runtime/Window/Private/Mac")
+    include("${PROJECT_SOURCE_DIR}/cmake/PanguProjectRun.cmake")
+    set(fixture "${CMAKE_CURRENT_BINARY_DIR}/MacHost")
+    set(PANGU_PROJECT_NAME MacHostFixture)
+    set(projectGameModule macHostFixture)
+    set(shaderInitializers "{}")
+    set(desktopSettingsJson [=[
+{"window":{"title":"Mac Host","width":1280,"height":600,"mode":"Borderless","resizable":false},
+ "assets":{"inputMappings":[{"id":"01000000000000000000000000000000","path":"game.input.json"},
+                            {"id":"02000000000000000000000000000000","path":"overlay.input.json"}]},
+ "input":{"initialMappings":[{"id":"01000000000000000000000000000000","priority":0}]}}
+]=])
+    file(CONFIGURE OUTPUT "${fixture}/macHostFixtureModule.h" CONTENT [=[
+#pragma once
+#include <ModuleIdentity.h>
+#include <cstddef>
+namespace pg::project::macHostFixture { inline constexpr module::ModuleId kModuleId{.Bytes = {std::byte{1}}}; }
+]=] @ONLY)
+    pangu_configure_linked_game("${fixture}/LinkedGame.cpp")
+    file(CONFIGURE OUTPUT "${fixture}/Desktop.json" CONTENT "@desktopSettingsJson@" @ONLY)
+    set_source_files_properties(MacHostTests.cpp PROPERTIES LANGUAGE OBJCXX)
+    add_executable(PanguDesktopHostTests MacInputTests.cpp MacTextTests.cpp MacGamepadTests.cpp MacHostTests.cpp
+        "${fixture}/LinkedGame.cpp")
+    add_dependencies(PanguDesktopHostTests PanguInputParityAssets)
+    pangu_attach_desktop_adapter(PanguDesktopHostTests GAME)
+    _pangu_attach_desktop_settings(PanguDesktopHostTests)
+    target_include_directories(PanguDesktopHostTests PRIVATE "${fixture}"
+        "${PROJECT_SOURCE_DIR}/Source/Runtime/ProjectHost")
+    target_compile_definitions(PanguDesktopHostTests PRIVATE PG_WINDOW_RUN_JSON="${fixture}/Desktop.json"
+        PG_INPUT_PARITY_ROOT="${CMAKE_CURRENT_BINARY_DIR}/../Input/Parity")
+    target_link_libraries(PanguDesktopHostTests PRIVATE PanguBuildOptions Pangu::EngineHost
+        ThirdParty::NlohmannJson ThirdParty::GoogleTestMain)
+    pangu_stage_host_runtime(TARGET PanguDesktopHostTests)
+    pangu_register_gtest(TARGET PanguDesktopHostTests AREA application BOUNDARY integration TIER precommit)
+    target_sources(PanguWindowTests PRIVATE MacMetricsTests.cpp MacWindowControlTests.cpp)
+    target_include_directories(PanguWindowTests PRIVATE "${windowNativeHeaders}")
+    add_executable(PanguWindowNativeTests MacNativeTests.mm)
+    target_include_directories(PanguWindowNativeTests PRIVATE "${windowNativeHeaders}")
+    target_link_libraries(PanguWindowNativeTests PRIVATE PanguBuildOptions Pangu::Window ThirdParty::GoogleTestMain
+        "-framework AppKit" "-framework Foundation")
+    target_compile_options(PanguWindowNativeTests PRIVATE -fobjc-arc)
+    set_target_properties(PanguWindowNativeTests
+        PROPERTIES OBJCXX_STANDARD 23 OBJCXX_STANDARD_REQUIRED ON OBJCXX_EXTENSIONS OFF)
+    pangu_stage_host_runtime(TARGET PanguWindowNativeTests)
+    pangu_register_gtest(TARGET PanguWindowNativeTests AREA window BOUNDARY system TIER full REQUIRES window)
+    add_executable(PanguWindowAcceptanceObserver ObserveMacWindow.mm)
+    target_compile_options(PanguWindowAcceptanceObserver PRIVATE -fobjc-arc)
+    target_link_libraries(PanguWindowAcceptanceObserver PRIVATE PanguBuildOptions
+        "-framework AppKit" "-framework ApplicationServices" "-framework CoreGraphics" "-framework ImageIO"
+        "-framework Metal" "-framework ScreenCaptureKit")
+    set_target_properties(PanguWindowAcceptanceObserver PROPERTIES
+        OBJCXX_STANDARD 23 OBJCXX_STANDARD_REQUIRED ON OBJCXX_EXTENSIONS OFF)
 endif()
 pangu_register_test(NAME Window.Settings
     COMMAND "${CMAKE_COMMAND}" "-DPANGU_TOOL_EXE=${windowTool}" "-DPANGU_ENGINE_ROOT=${PROJECT_SOURCE_DIR}"
@@ -115,17 +171,28 @@ pangu_register_test(NAME Window.Settings
 target_link_libraries(PanguWindowTests PRIVATE PanguBuildOptions Pangu::Window ThirdParty::GoogleTestMain)
 pangu_stage_host_runtime(TARGET PanguWindowTests)
 pangu_register_gtest(TARGET PanguWindowTests AREA window BOUNDARY unit TIER fast)
-if(WIN32 OR LINUX)
+if(WIN32 OR LINUX OR (APPLE AND NOT IOS))
+    set(windowAcceptanceRequirements window gpu subprocess nested-build)
+    if(APPLE AND NOT IOS)
+        set(windowAcceptanceRequirements subprocess nested-build)
+        set(windowAcceptanceBuildTargets BUILD_TARGETS PanguWindowAcceptanceObserver)
+        set(windowAcceptanceObserver "-DmacObserver=$<TARGET_FILE:PanguWindowAcceptanceObserver>")
+    endif()
     pangu_register_test(NAME Window.GameAcceptance
         COMMAND "${CMAKE_COMMAND}" "-DengineSource=${PROJECT_SOURCE_DIR}"
             "-DtestRoot=${PANGU_TEST_ARTIFACT_ROOT}/Window.GameAcceptance" "-Dpython=${Python3_EXECUTABLE}" "-Dlinux=${LINUX}"
             "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}" "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
             "-DCMAKE_TOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE}"
+            ${windowAcceptanceObserver}
             "-DPANGU_ENGINE_ALLOW_LOCAL_OVERRIDE=${PANGU_ENGINE_ALLOW_LOCAL_OVERRIDE}"
             "-DPANGU_TEST_BUILD_JOBS=${PANGU_TEST_BUILD_JOBS}" -P "${CMAKE_CURRENT_SOURCE_DIR}/WindowAcceptance.cmake"
         AREA window BOUNDARY system TIER full
-        REQUIRES window gpu subprocess nested-build PROCESSORS "${PANGU_TEST_BUILD_JOBS}" TIMEOUT 2400)
+        ${windowAcceptanceBuildTargets} REQUIRES ${windowAcceptanceRequirements}
+        PROCESSORS "${PANGU_TEST_BUILD_JOBS}" TIMEOUT 2400)
     set_property(TEST Window.GameAcceptance PROPERTY RUN_SERIAL TRUE)
+    if(APPLE AND NOT IOS)
+        set_property(TEST Window.GameAcceptance PROPERTY SKIP_REGULAR_EXPRESSION "AppKit Game acceptance pending")
+    endif()
 endif()
 if(WIN32)
     add_library(PanguWindowLoadFixture SHARED WindowLoadFixture.cpp)
@@ -148,8 +215,12 @@ if(WIN32)
         AREA window BOUNDARY system TIER full BUILD_TARGETS PanguHeadlessObserver
         REQUIRES subprocess nested-build window gpu PROCESSORS "${PANGU_TEST_BUILD_JOBS}" TIMEOUT 2400)
     set_property(TEST Window.IndependentProject PROPERTY RUN_SERIAL TRUE)
-elseif(LINUX)
-    find_program(windowReadelf readelf REQUIRED)
+elseif(LINUX OR (APPLE AND NOT IOS))
+    if(LINUX)
+        find_program(windowReadelf readelf REQUIRED)
+        set(windowProjectPlatformArgs "-Dpython=${Python3_EXECUTABLE}" "-Dreadelf=${windowReadelf}")
+        set(windowProjectRequirements window gpu)
+    endif()
     add_library(HeadlessProbeLibrary SHARED HeadlessLoadFixture.cpp)
     target_compile_definitions(HeadlessProbeLibrary PRIVATE PG_HEADLESS_LOAD_LIBRARY)
     set_target_properties(HeadlessProbeLibrary PROPERTIES OUTPUT_NAME PanguWindow
@@ -167,10 +238,47 @@ elseif(LINUX)
     foreach(target IN ITEMS HeadlessProbeLibrary HeadlessHeaderFixture HeadlessLinkFixture HeadlessLoadFixture)
         target_link_libraries("${target}" PRIVATE PanguBuildOptions)
     endforeach()
+    set(windowProjectTargets HeadlessHeaderFixture HeadlessLinkFixture HeadlessLoadFixture)
+    if(APPLE AND NOT IOS)
+        add_library(HeadlessStaticProbeLibrary STATIC HeadlessLoadFixture.cpp)
+        target_compile_definitions(HeadlessStaticProbeLibrary PRIVATE PG_HEADLESS_LOAD_LIBRARY)
+        set_target_properties(HeadlessStaticProbeLibrary PROPERTIES OUTPUT_NAME PanguWindow
+            ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/LoadFixture")
+        target_link_libraries(HeadlessStaticProbeLibrary PRIVATE PanguBuildOptions)
+        add_executable(HeadlessStaticFixture HeadlessLoadFixture.cpp)
+        target_compile_definitions(HeadlessStaticFixture PRIVATE PG_HEADLESS_LINK_LIBRARY)
+        target_link_libraries(HeadlessStaticFixture PRIVATE PanguBuildOptions HeadlessStaticProbeLibrary)
+        find_library(headlessCoreText CoreText REQUIRED NO_CACHE)
+        add_executable(HeadlessCoreTextFixture HeadlessMacFrameworkFixture.mm)
+        target_compile_definitions(HeadlessCoreTextFixture PRIVATE PG_HEADLESS_CORE_TEXT)
+        target_link_libraries(HeadlessCoreTextFixture PRIVATE PanguBuildOptions "${headlessCoreText}")
+        add_executable(HeadlessGameControllerFixture HeadlessMacFrameworkFixture.mm)
+        target_compile_definitions(HeadlessGameControllerFixture PRIVATE PG_HEADLESS_GAME_CONTROLLER)
+        target_link_libraries(HeadlessGameControllerFixture PRIVATE PanguBuildOptions)
+        add_executable(HeadlessCoreTextLoadFixture HeadlessMacFrameworkFixture.mm)
+        target_link_libraries(HeadlessCoreTextLoadFixture PRIVATE PanguBuildOptions ${CMAKE_DL_LIBS})
+        add_library(HeadlessCoreTextDependency SHARED HeadlessMacFrameworkFixture.mm)
+        target_compile_definitions(HeadlessCoreTextDependency PRIVATE PG_HEADLESS_CORE_TEXT_DEPENDENCY)
+        target_link_libraries(HeadlessCoreTextDependency PRIVATE PanguBuildOptions "${headlessCoreText}")
+        add_executable(HeadlessCoreTextTransitiveFixture HeadlessMacFrameworkFixture.mm)
+        target_compile_definitions(HeadlessCoreTextTransitiveFixture PRIVATE
+            "PG_HEADLESS_PROBE_LIBRARY=\"$<TARGET_FILE:HeadlessCoreTextDependency>\"")
+        target_link_libraries(HeadlessCoreTextTransitiveFixture PRIVATE PanguBuildOptions ${CMAKE_DL_LIBS})
+        add_dependencies(HeadlessCoreTextTransitiveFixture HeadlessCoreTextDependency)
+        set_target_properties(HeadlessCoreTextFixture HeadlessGameControllerFixture HeadlessCoreTextLoadFixture
+            HeadlessCoreTextDependency HeadlessCoreTextTransitiveFixture
+            PROPERTIES OBJCXX_STANDARD 23 OBJCXX_STANDARD_REQUIRED ON OBJCXX_EXTENSIONS OFF)
+        list(APPEND windowProjectTargets HeadlessStaticFixture HeadlessCoreTextFixture
+            HeadlessGameControllerFixture HeadlessCoreTextLoadFixture HeadlessCoreTextTransitiveFixture)
+        list(APPEND windowProjectPlatformArgs "-DheadlessStaticFixture=$<TARGET_FILE:HeadlessStaticFixture>"
+            "-DheadlessCoreTextFixture=$<TARGET_FILE:HeadlessCoreTextFixture>"
+            "-DheadlessCoreTextLoadFixture=$<TARGET_FILE:HeadlessCoreTextLoadFixture>"
+            "-DheadlessCoreTextTransitiveFixture=$<TARGET_FILE:HeadlessCoreTextTransitiveFixture>")
+    endif()
     pangu_register_test(NAME Window.IndependentProject
         COMMAND "${CMAKE_COMMAND}" "-DengineSource=${PROJECT_SOURCE_DIR}"
             "-DtestRoot=${PANGU_TEST_ARTIFACT_ROOT}/Window.IndependentProject"
-            "-DcontrolGraph=${CMAKE_BINARY_DIR}" "-Dpython=${Python3_EXECUTABLE}" "-Dreadelf=${windowReadelf}"
+            "-DcontrolGraph=${CMAKE_BINARY_DIR}" ${windowProjectPlatformArgs}
             "-DheadlessLinkFixture=$<TARGET_FILE:HeadlessLinkFixture>"
             "-DheadlessLoadFixture=$<TARGET_FILE:HeadlessLoadFixture>"
             "-DcookTool=${windowTool}"
@@ -178,7 +286,10 @@ elseif(LINUX)
             "-DCMAKE_TOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE}"
             "-DPANGU_ENGINE_ALLOW_LOCAL_OVERRIDE=${PANGU_ENGINE_ALLOW_LOCAL_OVERRIDE}"
             "-DPANGU_TEST_BUILD_JOBS=${PANGU_TEST_BUILD_JOBS}" -P "${CMAKE_CURRENT_SOURCE_DIR}/IndependentProject.cmake"
-        AREA window BOUNDARY system TIER full BUILD_TARGETS HeadlessHeaderFixture HeadlessLinkFixture HeadlessLoadFixture
-        REQUIRES subprocess nested-build window gpu PROCESSORS "${PANGU_TEST_BUILD_JOBS}" TIMEOUT 2400)
+        AREA window BOUNDARY system TIER full BUILD_TARGETS ${windowProjectTargets}
+        REQUIRES subprocess nested-build ${windowProjectRequirements} PROCESSORS "${PANGU_TEST_BUILD_JOBS}" TIMEOUT 2400)
     set_property(TEST Window.IndependentProject PROPERTY RUN_SERIAL TRUE)
+    if(APPLE AND NOT IOS)
+        set_property(TEST Window.IndependentProject PROPERTY SKIP_REGULAR_EXPRESSION "macOS package graphics checks pending:")
+    endif()
 endif()

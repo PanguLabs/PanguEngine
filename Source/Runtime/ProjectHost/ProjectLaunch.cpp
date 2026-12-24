@@ -23,8 +23,10 @@
 #ifdef PG_PROJECT_DESKTOP_SETTINGS
 #include "DesktopGame.h"
 #include "GameInputAssets.h"
-#else
+#elif !PG_PLATFORM_MACOS
 #include "PlatformGame.h"
+#else
+#error macOS Game requires the desktop host
 #endif
 #include <GameEntry.h>
 #include <RendererTypes.h>
@@ -952,7 +954,17 @@ int LaunchProject(const fs::path& manifest, [[maybe_unused]] const fs::path& sce
 } // namespace
 
 #if defined(PG_PROJECT_DESKTOP_SETTINGS) && defined(PG_PROJECT_GRAPHICS_HOST)
-int LaunchGame(const GameArguments& args) { return LaunchProject(args.Project, args.Scene, false, &args); }
+int LaunchGame(const GameArguments& args)
+{
+#if PG_PLATFORM_MACOS
+    @autoreleasepool
+    {
+        return LaunchProject(args.Project, args.Scene, false, &args);
+    }
+#else
+    return LaunchProject(args.Project, args.Scene, false, &args);
+#endif
+}
 #endif
 
 int Launch(const std::filesystem::path& manifest, const std::filesystem::path& scene)
@@ -968,7 +980,14 @@ int LaunchEditor(const std::filesystem::path& manifest, std::optional<std::files
         std::cerr << "--edit-scene requires --project\n";
         return EXIT_FAILURE;
     }
+#if PG_PLATFORM_MACOS
+    @autoreleasepool
+    {
+        return LaunchProject(manifest, std::move(initialScene).value_or(fs::path{}), true);
+    }
+#else
     return LaunchProject(manifest, std::move(initialScene).value_or(fs::path{}), true);
+#endif
 }
 #endif
 } // namespace pg::project

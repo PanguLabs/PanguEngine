@@ -52,7 +52,7 @@ public:
 
 private:
     void RetryGraphics(const Error& error);
-    void ApplyActions();
+    void ApplyActions(renderer::FrameResult frame);
     State& Data;
 };
 

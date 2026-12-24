@@ -1,6 +1,7 @@
 #include "EditorPlay.h"
 #include "DesktopInput.h"
 
+#include <RendererTypes.h>
 #include <Result.h>
 #include <SceneDocumentSession.h>
 #include <SceneGraph.h>
@@ -10,6 +11,7 @@
 #include <WorldInput.h>
 #include <chrono>
 #include <expected>
+#include <optional>
 #include <utility>
 
 namespace pg::editor
@@ -190,6 +192,27 @@ std::expected<void, EditorSaveError> EditorPlay::ResolveClose(SceneDocumentSessi
     }
     CloseState = Close::kClosing;
     return {};
+}
+
+std::optional<std::expected<void, EditorSaveError>> EditorPlay::ResolveOverlayClose(SceneDocumentSession& documents,
+                                                                                    renderer::FrameResult frame,
+                                                                                    std::optional<DirtyChoice> choice)
+{
+    if (CloseState != Close::kConfirming)
+    {
+        return std::nullopt;
+    }
+    if (frame != renderer::FrameResult::kPresentRequested)
+    {
+        // 本帧弹窗未能呈现，丢弃其选择并交给下一轮的原生确认。
+        CloseState = Close::kNativeConfirmation;
+        return std::nullopt;
+    }
+    if (choice)
+    {
+        return ResolveClose(documents, *choice);
+    }
+    return std::nullopt;
 }
 
 std::expected<void, EditorSaveError> EditorPlay::ResolveNativeClose(SceneDocumentSession& documents,

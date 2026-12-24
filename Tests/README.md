@@ -10,7 +10,7 @@
 
 Linux Wayland 窗口取色、Android 真机画面与生命周期验收见 [Renderer 平台呈现验收](Renderer/README.md)。
 
-Windows 与 Ubuntu 桌面实窗、输入和项目双模式验收见[窗口测试](Window/README.md)。Ubuntu 的环境选择与证据要求见 [Ubuntu Wayland 验收方法](#ubuntu-wayland-验收方法)。
+Windows、Ubuntu 与 macOS 的桌面实窗、输入和项目双模式验收见[窗口测试](Window/README.md)。macOS 的原生链接、Shader 工具缺失和桌面验收状态详见[第四阶段验收记录](../docs/superpowers/plans/2026-12-23-macos-metal.md#第四阶段验收记录)。Ubuntu 的环境选择与证据要求见 [Ubuntu Wayland 验收方法](#ubuntu-wayland-验收方法)。
 
 `InputParity.*` 在输入集成目标中对照作者源与真实 Cook 产物，覆盖逐步输入、重开会话与损坏部署。`Input.IndependentProject` 在两个隔离的桌面 Project 构建图内分别验证 Modular 和 Monolithic 的编译、链接、实际加载与退出。`Renderer.Headless` 保留通用工具入口的无输入依赖回归。筛选命令为 `ctest --preset windows-full -R 'InputParity[.]|^(Input[.]IndependentProject|Renderer[.]Headless)$' --no-tests=error --output-on-failure`。[Runtime 输入契约](../wiki/runtime/input.md)
 

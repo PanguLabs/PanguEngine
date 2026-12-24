@@ -21,7 +21,7 @@ function(pangu_project_desktop_settings output description)
 endfunction()
 
 function(pangu_configure_linked_game output)
-    if(WIN32 OR LINUX)
+    if(WIN32 OR LINUX OR (APPLE AND NOT IOS))
         string(LENGTH "${desktopSettingsJson}" desktopSize)
         string(HEX "${desktopSettingsJson}" desktopHex)
         string(REGEX REPLACE "(..)" "0x\\1," desktopBytes "${desktopHex}")
@@ -41,13 +41,9 @@ function(pangu_project_run_manifest projectTarget)
         string(JSON metadata SET "${metadata}" assetFiles "${assetMap}")
     endif()
     set(shaderFiles)
-    foreach(suffix IN ITEMS Shaders OverlayShaders)
-        if(TARGET "${projectTarget}_${suffix}")
-            get_property(files TARGET "${projectTarget}_${suffix}" PROPERTY PANGU_SHADER_FILES)
-            list(APPEND shaderFiles ${files})
-        endif()
-    endforeach()
-    list(REMOVE_DUPLICATES shaderFiles)
+    if(TARGET "${projectTarget}_StageShaders")
+        get_property(shaderFiles TARGET "${projectTarget}_StageShaders" PROPERTY PANGU_SHADER_FILES)
+    endif()
     set(shaderIndex 0)
     foreach(file IN LISTS shaderFiles)
         _pangu_meta_quote(quoted "${file}")
@@ -122,6 +118,11 @@ function(pangu_project_run_manifest projectTarget)
     file(CONFIGURE OUTPUT "${desktopRecipe}" CONTENT "@desktopSettingsJson@" @ONLY)
     file(GENERATE OUTPUT "${recipe}" CONTENT "${metadata}")
     set(writer "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/WriteProjectRun.cmake")
+    set(writerOptions)
+    if(APPLE AND NOT IOS AND projectDesktopEditor)
+        list(APPEND writerOptions -DrelativeProjectModules=ON)
+        list(APPEND inputs "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/PanguJson.cmake")
+    endif()
     if(TARGET "${projectTarget}_StageAssets")
         list(APPEND inputs "${projectTarget}_StageAssets")
     endif()
@@ -132,7 +133,8 @@ function(pangu_project_run_manifest projectTarget)
         OUTPUT
             "${output}"
         COMMAND
-            "${CMAKE_COMMAND}" "-Drecipe=${recipe}" "-DdesktopRecipe=${desktopRecipe}" "-Doutput=${output}" -P "${writer}"
+            "${CMAKE_COMMAND}" "-Drecipe=${recipe}" "-DdesktopRecipe=${desktopRecipe}" "-Doutput=${output}"
+            ${writerOptions} -P "${writer}"
         DEPENDS
             "${recipe}"
             "${desktopRecipe}"

@@ -24,6 +24,8 @@
 #include <PanguPlatform.h>
 #if PG_PLATFORM_LINUX
 #include "LinuxGamepad.h" // IWYU pragma: keep
+#elif PG_PLATFORM_MACOS
+#include "MacGamepad.h" // IWYU pragma: keep
 #endif
 #include <RenderScene.h>
 #include <RendererAccess.h>
@@ -214,213 +216,235 @@ Result<std::optional<EditorFrame>> EditorRuntime::NextFrame()
 {
     while (true)
     {
-        if (auto pumped = Data.Window.Pump(); !pumped)
+#if PG_PLATFORM_MACOS
+        // 无可提交帧时本函数仍会反复泵送 AppKit，及时释放每轮的临时对象。
+        @autoreleasepool
         {
-            return std::unexpected(pumped.error());
-        }
-        if (auto polled = Data.Events.PollGamepads(Data.Pads); !polled)
-        {
-            return std::unexpected(polled.error());
-        }
-        for (const auto& event : Data.Events.Drain())
-        {
-            if (const auto* sample = std::get_if<input::Event>(&event))
+#endif
+            if (auto pumped = Data.Window.Pump(); !pumped)
             {
-                if (const auto* position = std::get_if<input::MousePositionEvent>(&sample->Payload))
+                return std::unexpected(pumped.error());
+            }
+            if (auto polled = Data.Events.PollGamepads(Data.Pads); !polled)
+            {
+                return std::unexpected(polled.error());
+            }
+            for (const auto& event : Data.Events.Drain())
+            {
+                if (const auto* sample = std::get_if<input::Event>(&event))
                 {
-                    Data.Pointer = {.X = position->Position.X, .Y = position->Position.Y};
+                    if (const auto* position = std::get_if<input::MousePositionEvent>(&sample->Payload))
+                    {
+                        Data.Pointer = {.X = position->Position.X, .Y = position->Position.Y};
+                    }
+                }
+                const auto hit = Data.Dockspace != 0 && !Data.GraphicsUnavailable
+                                     ? HitTest(Data.Dockspace, Data.Pointer)
+                                     : UiHit::kEditor;
+                const auto generation = Data.Desktop.SurfaceId();
+                if (auto status = Data.Router.Dispatch(event, hit); !status)
+                {
+                    return std::unexpected(status.error());
+                }
+                if (const auto* message = std::get_if<window::WindowEvent>(&event);
+                    message != nullptr && (message->NativeGeneration == 0 || message->NativeGeneration == generation) &&
+                    (message->Kind == window::EventKind::kCloseRequested ||
+                     message->Kind == window::EventKind::kSurfaceInvalidated))
+                {
+                    Data.Play.RequestClose(Data.Documents);
                 }
             }
-            const auto hit = Data.Dockspace != 0 && !Data.GraphicsUnavailable ? HitTest(Data.Dockspace, Data.Pointer)
-                                                                              : UiHit::kEditor;
-            if (auto status = Data.Router.Dispatch(event, hit); !status)
-            {
-                return std::unexpected(status.error());
-            }
-            if (const auto* message = std::get_if<window::WindowEvent>(&event);
-                message != nullptr && (message->Kind == window::EventKind::kCloseRequested ||
-                                       message->Kind == window::EventKind::kSurfaceInvalidated))
-            {
-                Data.Play.RequestClose(Data.Documents);
-            }
-        }
-        if (const auto processed = Data.Play.ProcessRequests(); !processed)
-        {
-            Data.Panels.ShowPlayDiagnostic(
-                PlayError("Could not process play requests for", Data.Documents.Key(), processed.error()));
-        }
-        if (Data.Play.ConfirmingClose() && (Data.GraphicsUnavailable || Data.Window.Current().Minimized))
-        {
-            const auto answer = Data.Window.ConfirmUnsaved("Graphics unavailable. Save changes before closing?");
-            const auto resolved = Data.Play.ResolveNativeClose(Data.Documents, answer);
-            Data.Panels.ShowSaveResult(Data.Documents.Key(), resolved);
-            if (!answer)
+            if (const auto processed = Data.Play.ProcessRequests(); !processed)
             {
                 Data.Panels.ShowPlayDiagnostic(
-                    PlayError("Could not confirm closing", Data.Documents.Key(), answer.error()));
+                    PlayError("Could not process play requests for", Data.Documents.Key(), processed.error()));
             }
-            if (!resolved)
+            if (Data.Play.ConfirmingClose() &&
+                (Data.Play.NeedsNativeClose() || Data.GraphicsUnavailable || Data.Window.Current().Minimized))
             {
-                if (const auto shown = Data.Window.ShowError("Saving failed. Your edits are still open."); !shown)
+                const auto answer = Data.Window.ConfirmUnsaved("Graphics unavailable. Save changes before closing?");
+                const auto resolved = Data.Play.ResolveNativeClose(Data.Documents, answer);
+                Data.Panels.ShowSaveResult(Data.Documents.Key(), resolved);
+                if (!answer)
                 {
                     Data.Panels.ShowPlayDiagnostic(
-                        PlayError("Could not open the error dialog for", Data.Documents.Key(), shown.error()));
+                        PlayError("Could not confirm closing", Data.Documents.Key(), answer.error()));
                 }
-            }
-            if (!Data.Play.Closing())
-            {
-                static_cast<void>(Data.Panels.TakeCloseChoice());
-                if (!ImGui::GetCurrentContext()->OpenPopupStack.empty())
+                if (!resolved)
                 {
-                    ImGui::ClosePopupToLevel(0, true);
+                    if (const auto shown = Data.Window.ShowError("Saving failed. Your edits are still open."); !shown)
+                    {
+                        Data.Panels.ShowPlayDiagnostic(
+                            PlayError("Could not open the error dialog for", Data.Documents.Key(), shown.error()));
+                    }
+                }
+                if (!Data.Play.Closing())
+                {
+                    static_cast<void>(Data.Panels.TakeCloseChoice());
+                    if (!ImGui::GetCurrentContext()->OpenPopupStack.empty())
+                    {
+                        ImGui::ClosePopupToLevel(0, true);
+                    }
                 }
             }
-        }
-        if (Data.Play.Closing())
-        {
-            return std::nullopt;
-        }
-        if (Data.RestartRenderer)
-        {
-            if (const auto restarted = Data.RenderDevice.Restart(Data.Session, Data.Preview, Data.Game); !restarted)
+            if (Data.Play.Closing())
             {
-                RetryGraphics(restarted.error());
+                return std::nullopt;
+            }
+            if (Data.RestartRenderer)
+            {
+                if (const auto restarted = Data.RenderDevice.Restart(Data.Session, Data.Preview, Data.Game); !restarted)
+                {
+                    RetryGraphics(restarted.error());
+                    continue;
+                }
+                Data.Surface.reset();
+                Data.RestartRenderer = false;
+                Data.PreviewScope = {};
+                if (Data.Play.Mode() == EditorPlay::State::kPlaying)
+                {
+                    [[maybe_unused]] const auto bound = Data.Game.Bind(Data.Host, Data.Session, Data.GameScope);
+                }
+            }
+            if (Data.Play.Mode() == EditorPlay::State::kStopping)
+            {
+                if (const auto stopped = Data.Stop(); !stopped && !IsBusy(stopped.error()))
+                {
+                    if (Data.Session.DeviceLostError())
+                    {
+                        RetryGraphics(stopped.error());
+                        continue;
+                    }
+                    return std::unexpected(stopped.error());
+                }
+            }
+            const auto metrics = Data.Window.Current();
+            const auto target = app::detail::BorrowDrawable(Data.Window);
+            if (!target)
+            {
+                return std::unexpected(target.error());
+            }
+            if (const auto sync = Surface().Sync(*target, metrics.Id); !sync)
+            {
+                if (!IsBusy(sync.error()))
+                {
+                    RetryGraphics(sync.error());
+                }
                 continue;
             }
-            Data.Surface.reset();
-            Data.RestartRenderer = false;
-            Data.PreviewScope = {};
-            if (Data.Play.Mode() == EditorPlay::State::kPlaying)
+            const auto size = target->Size;
+            const bool paused = size.Width == 0 || size.Height == 0;
+            if (paused || target->Surface.WaitingForFrame())
             {
-                [[maybe_unused]] const auto bound = Data.Game.Bind(Data.Host, Data.Session, Data.GameScope);
+                // 离开全部输出后可能在收到 suspended 之前就恢复。仅丢弃这段等帧时间。
+                if (paused || target->OutsideOutputs)
+                {
+                    Data.Play.ResetClock();
+                    Data.LastFrame = EditorPlay::Clock::now();
+                }
+                if (auto waited = Data.Window.Wait(std::chrono::milliseconds{16}); !waited)
+                {
+                    return std::unexpected(waited.error());
+                }
+                continue;
             }
-        }
-        if (Data.Play.Mode() == EditorPlay::State::kStopping)
-        {
-            if (const auto stopped = Data.Stop(); !stopped && !IsBusy(stopped.error()))
+            auto* scene = Data.Documents.Play();
+            const auto scope = scene != nullptr ? scene->PreviewReport().World : module::ScopeHandle{};
+            const auto retired = [&] -> pg::Status
+            {
+                if (Data.PreviewScope != scope)
+                {
+                    if (const auto detached = Data.Preview.Detach(Data.Session); !detached)
+                    {
+                        return detached;
+                    }
+                    Data.PreviewScope = scope;
+                    if (scope.IsValid())
+                    {
+                        [[maybe_unused]] const auto bound = Data.Preview.Bind(Data.Host, Data.Session, scope);
+                        Data.SyncedRevision = 0;
+                    }
+                }
+                return Data.Documents.RetirePrevious();
+            }();
+            if (!retired && !IsBusy(retired.error()))
             {
                 if (Data.Session.DeviceLostError())
                 {
-                    RetryGraphics(stopped.error());
+                    RetryGraphics(retired.error());
                     continue;
                 }
-                return std::unexpected(stopped.error());
+                return std::unexpected(retired.error());
             }
-        }
-        const auto metrics = Data.Window.Current();
-        const auto target = app::detail::BorrowDrawable(Data.Window);
-        if (!target)
-        {
-            return std::unexpected(target.error());
-        }
-        if (const auto sync = Surface().Sync(*target, metrics.Id); !sync)
-        {
-            if (!IsBusy(sync.error()))
+            const auto device = Data.Session.OverlayDeviceGeneration();
+            std::string viewDiagnostic;
+            std::optional<SceneId> drawable;
+            if (scene != nullptr && Data.Play.Mode() == EditorPlay::State::kPlaying)
             {
-                RetryGraphics(sync.error());
-            }
-            continue;
-        }
-        const auto size = target->Size;
-        const bool paused = size.Width == 0 || size.Height == 0;
-        if (paused || target->Surface.WaitingForFrame())
-        {
-            // 离开全部输出后可能在收到 suspended 之前就恢复。仅丢弃这段等帧时间。
-            if (paused || target->OutsideOutputs)
-            {
-                Data.Play.ResetClock();
-                Data.LastFrame = EditorPlay::Clock::now();
-            }
-            if (auto waited = Data.Window.Wait(std::chrono::milliseconds{16}); !waited)
-            {
-                return std::unexpected(waited.error());
-            }
-            continue;
-        }
-        auto* scene = Data.Documents.Play();
-        const auto scope = scene != nullptr ? scene->PreviewReport().World : module::ScopeHandle{};
-        const auto retired = [&] -> pg::Status
-        {
-            if (Data.PreviewScope != scope)
-            {
-                if (const auto detached = Data.Preview.Detach(Data.Session); !detached)
+                const auto stepped = Data.Input.Step(*scene, EditorPlay::Clock::now());
+                if (!stepped)
                 {
-                    return detached;
+                    Data.Panels.ShowPlayDiagnostic(
+                        PlayError("Could not advance play for", Data.Documents.Key(), stepped.error()));
                 }
-                Data.PreviewScope = scope;
-                if (scope.IsValid())
+
+                if (Data.Play.Mode() == EditorPlay::State::kPlaying)
                 {
-                    [[maybe_unused]] const auto bound = Data.Preview.Bind(Data.Host, Data.Session, scope);
-                    Data.SyncedRevision = 0;
+                    [[maybe_unused]] const auto synced = Data.Game.Sync(Data.Session, scene->PlayWorld());
+                    drawable = Data.Game.Drawable();
+                    viewDiagnostic = Data.Game.Diagnostic();
                 }
             }
-            return Data.Documents.RetirePrevious();
-        }();
-        if (!retired && !IsBusy(retired.error()))
-        {
-            if (Data.Session.DeviceLostError())
+            else if (scene != nullptr && Data.Play.Mode() == EditorPlay::State::kEditing)
             {
-                RetryGraphics(retired.error());
+                viewDiagnostic = SceneDiagnostic(Data.Assets, scene->PreviewReport(), Data.Preview.Diagnostic());
+            }
+#if PG_PLATFORM_MACOS
+            if (const auto& platformDiagnostic = Data.Platform.Diagnostic(); !platformDiagnostic.empty())
+            {
+                if (!viewDiagnostic.empty())
+                {
+                    viewDiagnostic += '\n';
+                }
+                viewDiagnostic += platformDiagnostic;
+            }
+#endif
+
+            const auto now = EditorPlay::Clock::now();
+            Data.Platform.NewFrame(metrics, std::chrono::duration<float>(now - Data.LastFrame).count());
+            Data.LastFrame = now;
+            Data.Dockspace = Data.Panels.Draw(Data.Assets, &Data.Documents, viewDiagnostic, Data.Play.Mode(),
+                                              Data.Play.ConfirmingClose());
+            ImGui::Render();
+
+            if (scene != nullptr && Data.Play.Mode() == EditorPlay::State::kEditing)
+            {
+                if (Data.SyncedRevision != scene->PreviewRevision() || Data.SyncedDevice != device)
+                {
+                    [[maybe_unused]] const auto synced = Data.Preview.Sync(Data.Session, scene->PreviewWorld());
+                    Data.SyncedRevision = scene->PreviewRevision();
+                    Data.SyncedDevice = device;
+                }
+                drawable = Data.Preview.Drawable();
+            }
+
+            const auto& drawData = *ImGui::GetDrawData();
+            const auto draw = Data.Overlay.Prepare(drawData, size, device);
+            if (!draw)
+            {
+                RetryGraphics(Data.Session.DeviceLostError().value_or(draw.error()));
                 continue;
             }
-            return std::unexpected(retired.error());
-        }
-        const auto device = Data.Session.OverlayDeviceGeneration();
-        std::string viewDiagnostic;
-        std::optional<SceneId> drawable;
-        if (scene != nullptr && Data.Play.Mode() == EditorPlay::State::kPlaying)
-        {
-            const auto stepped = Data.Input.Step(*scene, EditorPlay::Clock::now());
-            if (!stepped)
-            {
-                Data.Panels.ShowPlayDiagnostic(
-                    PlayError("Could not advance play for", Data.Documents.Key(), stepped.error()));
-            }
 
-            if (Data.Play.Mode() == EditorPlay::State::kPlaying)
-            {
-                [[maybe_unused]] const auto synced = Data.Game.Sync(Data.Session, scene->PlayWorld());
-                drawable = Data.Game.Drawable();
-                viewDiagnostic = Data.Game.Diagnostic();
-            }
+            return EditorFrame{
+                .World = Data.Play.Mode() == EditorPlay::State::kPlaying ? Data.GameScope : Data.PreviewScope,
+                .Drawable = drawable,
+                .View = ViewForScene(Data.Dockspace, drawData, size),
+                .Draw = *draw,
+            };
+#if PG_PLATFORM_MACOS
         }
-        else if (scene != nullptr && Data.Play.Mode() == EditorPlay::State::kEditing)
-        {
-            viewDiagnostic = SceneDiagnostic(Data.Assets, scene->PreviewReport(), Data.Preview.Diagnostic());
-        }
-
-        const auto now = EditorPlay::Clock::now();
-        Data.Platform.NewFrame(metrics, std::chrono::duration<float>(now - Data.LastFrame).count());
-        Data.LastFrame = now;
-        Data.Dockspace = Data.Panels.Draw(Data.Assets, &Data.Documents, viewDiagnostic, Data.Play.Mode(),
-                                          Data.Play.ConfirmingClose());
-        ImGui::Render();
-
-        if (scene != nullptr && Data.Play.Mode() == EditorPlay::State::kEditing)
-        {
-            if (Data.SyncedRevision != scene->PreviewRevision() || Data.SyncedDevice != device)
-            {
-                [[maybe_unused]] const auto synced = Data.Preview.Sync(Data.Session, scene->PreviewWorld());
-                Data.SyncedRevision = scene->PreviewRevision();
-                Data.SyncedDevice = device;
-            }
-            drawable = Data.Preview.Drawable();
-        }
-
-        const auto& drawData = *ImGui::GetDrawData();
-        const auto draw = Data.Overlay.Prepare(drawData, size, device);
-        if (!draw)
-        {
-            RetryGraphics(Data.Session.DeviceLostError().value_or(draw.error()));
-            continue;
-        }
-
-        return EditorFrame{
-            .World = Data.Play.Mode() == EditorPlay::State::kPlaying ? Data.GameScope : Data.PreviewScope,
-            .Drawable = drawable,
-            .View = ViewForScene(Data.Dockspace, drawData, size),
-            .Draw = *draw,
-        };
+#endif
     }
 }
 
@@ -443,23 +467,23 @@ std::optional<FrameResult> EditorRuntime::Present(const EditorFrame& prepared)
     }
     Surface().OnFrame(*frame);
 
-    ApplyActions();
+    ApplyActions(*frame);
     return *frame;
 }
 
-void EditorRuntime::ApplyActions()
+void EditorRuntime::ApplyActions(FrameResult frame)
 {
     auto* scene = Data.Documents.Play();
     const auto action = Data.Panels.TakePlayAction();
     const auto refresh = Data.Panels.TakeRefreshRequest();
     const auto open = Data.Panels.TakeOpenRequest();
-    if (const auto choice = Data.Panels.TakeCloseChoice())
-    {
-        Data.Panels.ShowSaveResult(Data.Documents.Key(), Data.Play.ResolveClose(Data.Documents, *choice));
-        return;
-    }
+    const auto closeChoice = Data.Panels.TakeCloseChoice();
     if (Data.Play.ConfirmingClose())
     {
+        if (const auto resolved = Data.Play.ResolveOverlayClose(Data.Documents, frame, closeChoice))
+        {
+            Data.Panels.ShowSaveResult(Data.Documents.Key(), *resolved);
+        }
         return;
     }
     if (refresh)

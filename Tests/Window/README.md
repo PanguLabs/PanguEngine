@@ -37,3 +37,15 @@ dbus-run-session -- ctest --preset linux-full -j 1 --no-tests=error --output-on-
 [原生 GNOME 专项](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#原生-gnome-桌面与生命周期专项)中，双模式 Game 通过窗口、全屏、指针及恢复后新帧检查。修复前，最小化时主线程在 NVIDIA Vulkan 呈现调用内等待，已读入的挂起事件延至恢复后才分派。复验应对照 Wayland 收包、主线程调用栈与应用事件，不能只检查静止画面或计数。
 
 [修复复验](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#wayland-呈现阻塞修复复验)覆盖两种 Game 包。原生 GNOME 下分别验证可见失焦、短暂最小化和持续最小化。短时隐藏未收到 `suspended` 时核对恢复首步的实际时间差。持续隐藏时在恢复前确认 `window-suspended`，再对照模拟与呈现计数、`window-restored` 和恢复后的新材质。`WaylandGameHost.FrameWaitPumpsUntilReadyOrClosed` 检查等待期间的关闭与唤醒，`WaylandMetrics.LastOutputLeaveDoesNotSynthesizeSuspension` 检查多输出边界。
+
+## macOS AppKit
+
+使用 `macos-tests` 的 Editor Modular 图构建原生窗口及观察器。以下选择分别核对尺寸与关闭状态、键鼠与文本路由、标准手柄、图形启动及独立包。窗口相关用例的真实 AppKit 验证需要已登录的桌面。
+
+```sh
+cmake --preset macos-tests -DPANGU_TARGET_KIND=Editor -DPANGU_LINK_MODE=Modular
+cmake --build --preset macos-full
+ctest --preset macos -j 1 --no-tests=error --output-on-failure -R 'Mac(Metrics|Control|Native|Host|Input|Text|Gamepad)[.]|^Window[.](GameAcceptance|IndependentProject)$'
+```
+
+`Window.GameAcceptance` 准备 Modular 与 Monolithic 项目包，并记录 PID、窗口号、焦点、真实尺寸、普通失焦和最小化恢复。在具备图形登录、Metal 工具与设备、辅助功能以及屏幕录制权限的会话中执行。缺前置条件时 CTest 会报告跳过。观察器限定本轮窗口，程序驱动与合成输入应分别记载。用实体键鼠和手柄取得的证据单独登记。[第四阶段验收记录](../../docs/superpowers/plans/2026-12-23-macos-metal.md#第四阶段验收记录)

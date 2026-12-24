@@ -114,6 +114,10 @@ Linux 的 FIFO 呈现可能在驱动私有 Wayland 队列中等待上一帧。�
 
 暂存、提交与退役已使用故障注入验证。Ubuntu 真机嵌套 Sway 已验证编辑器的受控设备重建、主动撤销和重挂、真实次优呈现后的交换链重建，以及独立 Game 的主动 Reopen。Linux 后端保留 NVIDIA ICD 已载入的 TLS 辅助库，避免重复创建实例时耗尽静态 TLS 空间。GTX 1050 Ti 上 52 次设备创建与销毁配对，Khronos Validation 零错误。驱动实际丢失设备或表面后的自动恢复待验。[真机恢复记录](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#ubuntu-vulkan-设备重建与表面重挂)
 
+## macOS Metal Overlay
+
+macOS Modular Editor 链接 ForgeOverlay 的 Metal 后端。它在场景的同一目标上绘制 UI，按脏矩形更新字体图集。在上传完成并确认 Metal 提交成功后发布图集。遇到无 drawable、提交失败或中途退役时撤销待发布的更新，设备丢失时传播退役错误。单体和 Modular Game 的部署保持项目场景 Shader 集。合成生命周期与原生链接已有记录，真实 Metal 字节码、图集读回、呈现和资源退役待实机验收。[第四阶段验收记录](../../docs/superpowers/plans/2026-12-23-macos-metal.md#第四阶段验收记录)
+
 ## 项目场景和着色器
 
 桌面 Game 宿主通过 `--project <Project.toml>` 选择 Modular 项目，通过 `--scene clear|triangle|indexed-mesh|mesh-transform|retained-scene` 选择 OriginGame 场景。省略场景名时，OriginGame 使用逐帧移动的索引四边形。场景共享同一业务模块、游戏入口及部署包。OriginGame 作为引擎功能的增量式演示项目，新增可运行场景继续累积于此，验收观察器与独立契约测试留在 Tests。桌面和 Android 的取色方式见 [Renderer 平台呈现验收](../../Tests/Renderer/README.md)。

@@ -58,6 +58,10 @@ foreach(module IN LISTS modules)
             OUTPUT_NAME
                 "${output}"
     )
+    if(APPLE AND NOT IOS AND PANGU_TARGET_KIND STREQUAL Editor AND moduleType STREQUAL SHARED)
+        # Editor 的项目模块经 dlopen 加载，随宿主移动时可从相邻目录解析引擎库。
+        _pangu_set_local_runtime_path("${target}")
+    endif()
     pangu_export_module_query(
         TARGET "${target}"
         ID "pg::project::${module}::kModuleId"
@@ -81,7 +85,8 @@ foreach(target IN LISTS selected)
 endforeach()
 set(projectShaderRoot "${PANGU_PROJECT_OWNER_BUILD}/CompiledShaders")
 file(GLOB projectShaderInputs CONFIGURE_DEPENDS "${PANGU_PROJECT_OWNER_SOURCE}/Shaders/FSL/*")
-if((WIN32 OR LINUX) AND PANGU_TARGET_KIND STREQUAL Editor AND PANGU_LINK_MODE STREQUAL Modular)
+set(projectDesktopEditor OFF)
+if((WIN32 OR LINUX OR (APPLE AND NOT IOS)) AND PANGU_TARGET_KIND STREQUAL Editor AND PANGU_LINK_MODE STREQUAL Modular)
     set(projectDesktopEditor ON)
 endif()
 if(PANGU_TARGET_KIND STREQUAL Game OR projectDesktopEditor)

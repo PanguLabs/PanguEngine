@@ -1,7 +1,9 @@
 #include "EditorPanels.h"
+#include "EditorInput.h"
 #include "EditorPlatform.h"
 #include "EditorPlay.h"
 #include <EditorAssetIndex.h>
+#include <PanguPlatform.h>
 #include <SceneContent.h>
 #include <SceneContentTypes.h>
 #include <SceneDocumentSession.h>
@@ -9,7 +11,6 @@
 #include <SceneWorkspace.h>
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
@@ -17,12 +18,19 @@
 #include <format>
 #include <imgui.h>
 #include <imgui_internal.h>
+#if PG_PLATFORM_MACOS
+#include <ios>
+#include <locale>
+#include <sstream>
+#else
+#include <charconv>
+#include <system_error>
+#endif
 #include <optional>
 #include <print>
 #include <set>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -224,18 +232,25 @@ void DrawMutedText(const char* text)
     if (text.starts_with('+'))
     {
         text.remove_prefix(1);
-        if (text.starts_with('-'))
+        if (text.starts_with('-') || text.starts_with('+'))
         {
             return std::nullopt;
         }
     }
     double value{};
+#if PG_PLATFORM_MACOS
+    // 当前 macOS 部署目标尚未提供浮点 std::from_chars，固定 C locale 并拒绝空白。
+    std::istringstream field(std::string{text});
+    field.imbue(std::locale::classic());
+    if (!(field >> std::noskipws >> value) || !field.eof() || !std::isfinite(value))
+#else
     const auto* begin = text.data();
     // 输入缓冲区的尾指针用于检查整个字段是否都是有效数字。
     // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic)
     const auto* end = begin + text.size();
     const auto parsed = std::from_chars(begin, end, value);
     if (parsed.ec != std::errc{} || parsed.ptr != end || !std::isfinite(value))
+#endif
     {
         return std::nullopt;
     }
@@ -371,12 +386,16 @@ void EditorPanels::DrawToolbar(SceneDocumentSession* documents, EditorPlay::Stat
     auto* workspace = documents != nullptr ? documents->Workspace() : nullptr;
     const bool dirty = workspace != nullptr && workspace->IsDirty(documents->Root());
     const bool editing = play == EditorPlay::State::kEditing;
-    ImGui::BeginDisabled(!dirty || !editing || confirmClose || EditorPlatform::HasPreedit());
-    if (ImGui::Button("Save") && documents != nullptr)
+    const bool canSave = dirty && editing && !confirmClose && !EditorPlatform::HasPreedit();
+    // ImGui 在下一帧应用快捷键路由，文档干净时也要注册。
+    const bool saveShortcut = SaveShortcut();
+    ImGui::BeginDisabled(!canSave);
+    const bool saveButton = ImGui::Button("Save");
+    ImGui::EndDisabled();
+    if (canSave && (saveShortcut || saveButton))
     {
         ShowSaveResult(documents->Key(), documents->Save());
     }
-    ImGui::EndDisabled();
     ImGui::SameLine();
     ImGui::BeginDisabled(workspace == nullptr || !workspace->CanUndo() || !editing || confirmClose);
     if (ImGui::Button("Undo") && workspace != nullptr && documents != nullptr)

@@ -8,8 +8,13 @@
 
 namespace pg::test
 {
-[[nodiscard]] inline std::optional<std::array<std::uint8_t, 4>> ReadSrgbCenter(CGImageRef image) noexcept
+[[nodiscard]] inline std::optional<std::array<std::uint8_t, 4>> ReadSrgbPixel(CGImageRef image, std::size_t x,
+                                                                              std::size_t y) noexcept
 {
+    if (image == nullptr || x >= CGImageGetWidth(image) || y >= CGImageGetHeight(image))
+    {
+        return std::nullopt;
+    }
     std::array<std::uint8_t, 4> rgba{};
     CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     if (space == nullptr)
@@ -24,8 +29,6 @@ namespace pg::test
     {
         return std::nullopt;
     }
-    const auto x = CGImageGetWidth(image) / 2;
-    const auto y = CGImageGetHeight(image) / 2;
     const CGRect center = CGRectMake(static_cast<CGFloat>(x), static_cast<CGFloat>(y), 1, 1);
     CGImageRef pixel = CGImageCreateWithImageInRect(image, center);
     if (pixel == nullptr)
@@ -38,5 +41,11 @@ namespace pg::test
     CGImageRelease(pixel);
     CGContextRelease(context);
     return rgba;
+}
+
+[[nodiscard]] inline std::optional<std::array<std::uint8_t, 4>> ReadSrgbCenter(CGImageRef image) noexcept
+{
+    return image == nullptr ? std::nullopt
+                            : ReadSrgbPixel(image, CGImageGetWidth(image) / 2, CGImageGetHeight(image) / 2);
 }
 } // namespace pg::test

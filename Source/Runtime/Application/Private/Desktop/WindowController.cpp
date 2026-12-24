@@ -4,6 +4,7 @@
 #include "Window.h"
 #include "WindowRequests.h"
 #include "WindowTypes.h"
+#include <PanguPlatform.h>
 #ifdef __linux__
 #include "NativeView.h"
 #endif
@@ -249,7 +250,9 @@ Status WindowController::RevokePointer()
     const auto actual = Driver.Current();
     // 即使约束已由系统解除，也须使旧持有者隐藏的光标重新可见。
     Status visible;
-    if (!hostOwnsCapture && actual.Id != 0 && !actual.Relative && Driver.Supported().Relative)
+    // macOS 的应用内捕获不持有相对模式设置，分别恢复试玩会话持有的显隐。
+    const bool canRestoreVisibility = !hostOwnsCapture || (PG_PLATFORM_MACOS && relative);
+    if (canRestoreVisibility && actual.Id != 0 && !actual.Relative && Driver.Supported().Relative)
     {
         visible = Driver.Apply(0, window::RelativeMouse{false});
     }

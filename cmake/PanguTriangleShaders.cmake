@@ -119,14 +119,21 @@ function(pangu_add_triangle_shaders)
             "${forgeCommon}/Renderer/VisibilityBuffer2/Shaders/FSL/VisibilityBufferStructs.h.fsl")
     endif()
     if(arg_OVERLAY_SHADERS)
-        if((NOT WIN32 AND NOT LINUX) OR arg_PROJECT_SOURCE OR arg_MESH_TRANSFORM_SHADERS OR arg_RETAINED_SCENE_SHADERS)
-            message(FATAL_ERROR "OVERLAY_SHADERS requires a standalone Windows or Linux shader target")
+        if(
+            NOT (WIN32 OR LINUX OR (APPLE AND NOT IOS))
+            OR arg_PROJECT_SOURCE
+            OR arg_MESH_TRANSFORM_SHADERS
+            OR arg_RETAINED_SCENE_SHADERS
+        )
+            message(FATAL_ERROR "OVERLAY_SHADERS requires a separate shader target on Windows, Linux or macOS")
         endif()
         set(editorSource "${shaderSource}/Editor")
         set(shaderList "${editorSource}/shaders.list")
         set(shaderNames Overlay.vert Overlay.frag)
         if(WIN32)
             list(APPEND shaderNames default.rootsig)
+        elseif(APPLE AND NOT IOS)
+            list(TRANSFORM shaderNames APPEND ".metal")
         endif()
         list(APPEND extraInputs "${editorSource}/Overlay.vert.fsl" "${editorSource}/Overlay.frag.fsl"
             "${editorSource}/Overlay.srt.h")
@@ -145,7 +152,7 @@ function(pangu_add_triangle_shaders)
         endif()
         if(NOT xcrun OR NOT metalResult STREQUAL "0" OR NOT EXISTS "${compilerExecutable}")
             set(diagnostic "Forge FSL ${shaderPlatform} requires the host compiler: xcrun --sdk ${metalSdk} metal")
-            if(arg_PROJECT_SOURCE)
+            if(arg_PROJECT_SOURCE OR (APPLE AND NOT IOS))
                 # 原生链接可独立验收；显式请求字节码时仍报告缺失的 SDK 工具。
                 add_custom_target(
                     "${arg_TARGET}"
@@ -219,7 +226,24 @@ function(pangu_add_triangle_shaders)
 
     # 正式构建仅支持单配置 Ninja，FSL 自行在生成目录内区分目标平台。
     set(workDirectory "${arg_BUILD_ROOT}/Generated/TriangleShaders/${arg_TARGET}/${CMAKE_BUILD_TYPE}")
-    if(arg_PROJECT_SOURCE)
+    if(arg_OVERLAY_SHADERS AND APPLE AND NOT IOS)
+        # 独立保存每个构建图的 Overlay 输入，允许增量验收只修改本图的 SRT。
+        set(effectiveSource "${workDirectory}/Inputs")
+        foreach(input IN ITEMS Overlay.vert.fsl Overlay.frag.fsl Overlay.srt.h)
+            configure_file("${editorSource}/${input}" "${effectiveSource}/${input}" COPYONLY)
+            list(APPEND extraInputs "${effectiveSource}/${input}")
+        endforeach()
+        configure_file("${shaderList}" "${effectiveSource}/upstream.list" COPYONLY)
+        file(READ "${effectiveSource}/upstream.list" listContent)
+        string(
+            REPLACE "../../../Source/ThirdParty/TheForge/Repo/Common_3/"
+            "${forgeCommon}/"
+            listContent
+            "${listContent}"
+        )
+        set(shaderList "${effectiveSource}/shaders.list")
+        file(CONFIGURE OUTPUT "${shaderList}" CONTENT "${listContent}" @ONLY)
+    elseif(arg_PROJECT_SOURCE)
         set(effectiveSource "${workDirectory}/Inputs")
         file(MAKE_DIRECTORY "${effectiveSource}")
         set(shaderInputs
@@ -520,5 +544,17 @@ function(pangu_stage_project_shaders projectTarget root)
         VERBATIM
     )
     add_custom_target("${projectTarget}_StageShaders" DEPENDS "${stamp}")
+    set(shaderFiles)
+    foreach(file IN LISTS files)
+        cmake_path(GET file FILENAME name)
+        list(APPEND shaderFiles "${backend}/${name}")
+    endforeach()
+    set_property(
+        TARGET
+            "${projectTarget}_StageShaders"
+        PROPERTY
+            PANGU_SHADER_FILES
+                "${shaderFiles}"
+    )
     add_dependencies("${projectTarget}" "${projectTarget}_StageShaders")
 endfunction()

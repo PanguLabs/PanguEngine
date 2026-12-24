@@ -19,6 +19,10 @@ macOS 下已完成 C++23 原生 Clang23 + libc++ 编译、链接和运行。须�
 
 正式 CMake 配置从环境变量 `LLVM_ROOT` 派生 `bin/clang++`、`bin/clang-scan-deps` 等路径，不写死 MacPorts 安装位置。本机对应 `LLVM_ROOT=/opt/local/libexec/llvm-23`，可用 `llvm-config-mp-23 --prefix` 查询；表中 `/opt/local/bin/*-mp-23` 是版本化命令入口。切换安装目录后需重新配置构建树。
 
+### macOS Metal 编译器与图形会话
+
+第四阶段复验仍使用 macOS 14.8.9 x86_64 及 Clang 23.1.2。活动 Developer Directory 为 Command Line Tools，`xcrun --sdk macosx --find metal` 和 `xcrun --sdk macosx --find metallib` 均失败。原生编译和最终链接可用 Shader 检查 OFF 复验。实际字节码验收需要两项工具，画面与输入验收另需登录桌面、Metal 设备及相应权限。[第四阶段验收记录](../../docs/superpowers/plans/2026-12-23-macos-metal.md#第四阶段验收记录)
+
 ## iOS：独立安装的 iPhoneOS 18.2 SDK
 
 **已确认 SDK 路径存在：**
@@ -70,3 +74,5 @@ CXX=/opt/local/bin/clang++-mp-23
 iOS 原生 Game 图构建公共目标及各项目的独立 App。项目 App 使用 UIKit 入口与 CAMetalLayer，Monolithic 使用链接的静态 Catalog，Modular 按已链接业务 dylib 的实际位置加载模块。交叉链接可用 `nm -u` 检查 `_UIApplicationMain`，用 `otool -L` 检查 UIKit、QuartzCore、Metal 和 Modular 业务库，用 `otool -l` 检查设备平台与最低版本。签名、安装、着色器字节码与设备呈现分别验收。
 
 42b2eeb 的 ios-arm64 正式验收覆盖 Monolithic 与 Modular 的 PanguGame 和三个内部项目，设备 Mach-O 均报告平台 2、最低 iOS 18.0 和 SDK 18.2。两种模式均通过 CrossCompileTests 最终链接检查。[项目交付验收](../../docs/superpowers/plans/2026-11-29-pangu-project.md#正式矩阵)
+
+第四阶段在 `c2c320d` 使用 `ios-arm64` 构建 Release Monolithic Game 并最终链接项目 `OriginGame`。原生 Mach-O 为设备 ARM64、平台 2、minos 18.0、SDK 18.2，导入 UIKit、QuartzCore 与 Metal，引用 `_UIApplicationMain`。导入表、链接图和符号检查确认 macOS AppKit 与桌面 Overlay 未进入 iOS 游戏。实际设备运行和签名仍待相应专项验收。[第四阶段验收记录](../../docs/superpowers/plans/2026-12-23-macos-metal.md#第四阶段验收记录)

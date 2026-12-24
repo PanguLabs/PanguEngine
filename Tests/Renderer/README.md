@@ -85,3 +85,9 @@ ctest --preset linux --no-tests=error -R '^Renderer[.]DesktopFrame$' --output-on
 在 Ubuntu 真机的 Editor Modular 测试图运行 `cmake --workflow --preset linux-full`。再串行将同一图配置为 Game Modular 和 Game Monolithic，保持 `PANGU_BUILD_TRIANGLE_SHADER_CHECK=ON`，每次重新构建并以 `-R '^Renderer[.](DesktopFrame|DesktopTriangle|ProjectShaders|ScenePresentation)$'` 筛选。最后恢复原测试图缓存。[第三阶段验收命令与逐轮结果](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#第三阶段验收结果)
 
 Vulkan 结果需区分交换链像素、注入和验证层。`VulkanOverlayPresent` 相关定向用例检查图集上传和发布时序，以及呈现结果、退役和设备丢失的处理。`Renderer.DesktopFrame` 等实窗用例要求 Pangu 产品实际呈现。早先的 Mutter 虚拟输出轮次记录了 NVIDIA 队列不支持该 Wayland 表面、Intel DRM 渲染节点拒绝访问及 llvmpipe 上的 SDK 样例呈现。2026-12-22 在接有显示器的 GNOME Wayland 会话中检测到 Intel HD 630 与 GTX 1050 Ti 支持呈现。基于该会话的私有 Sway 中，`c0b8e39` 的 Editor Modular、Game Modular、Game Monolithic 测试图分别通过四项 Renderer 实窗检查。启用 Khronos Validation 的 GTX 1050 Ti 空场景 Overlay 通过可见画面、resize 与正常退出检查，日志零 `Validation Error`。[第三阶段定向补验](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#真机定向补验)
+
+## macOS Metal 第四阶段复验
+
+在 Metal 工具齐备的 Mac 上，依次配置 Release 的 Editor Modular、Game Modular、Game Monolithic，保持 `PANGU_BUILD_TRIANGLE_SHADER_CHECK=ON` 和正式版本锁。Editor 运行 `macos-full` workflow，检查 `Renderer.OverlayShaders` 是否实际执行。Game 图先构建，再列出和执行 `Renderer.TriangleLink`、`Renderer.IndexedMeshLink`、`Renderer.MeshTransformLink`、`Renderer.RetainedSceneLink`、`Renderer.DesktopFrame`，Modular 图加测 `Renderer.MetalAdapterSymbols`。macOS 项目 Shader 交付由 Overlay 和独立包用例覆盖。操作完成后恢复原图配置。[完整命令与结果](../../docs/superpowers/plans/2026-12-23-macos-metal.md#第四阶段验收记录)
+
+缺少 Metal 工具时可用 Shader 检查 OFF 构建原生目标和执行链接测试。合成图集用例检查空 drawable、提交失败和重开。GPU 回读与 `Renderer.DesktopFrame` 需实际设备，跳过原因分别记录。

@@ -730,6 +730,22 @@ Result<FrameResult> RendererSession::PresentFrame(LinearColor color, detail::Fra
     {
         return RetireForReattach();
     }
+    if (*presented == detail::PresentResult::kOverlayReadyToPublish)
+    {
+        {
+            const std::scoped_lock lock(PublicationMutex);
+            if (Submission == SubmissionState::kIdle)
+            {
+                Backend->PublishOverlay();
+                if (nextAtlas)
+                {
+                    OverlayAtlasSizes.swap(*nextAtlas);
+                }
+                return FrameResult::kPresentRequested;
+            }
+        }
+        return RetireForReattach();
+    }
     if (nextAtlas)
     {
         OverlayAtlasSizes = std::move(*nextAtlas);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <InputEvent.h>
+#include <PanguPlatform.h>
 #include <Result.h>
 #include <array>
 #include <cstdint>
@@ -65,6 +66,9 @@ public:
 #ifdef __linux__
 class LinuxGamepadSource;
 using PlatformGamepadSource = LinuxGamepadSource;
+#elif PG_PLATFORM_MACOS
+class MacGamepadSource;
+using PlatformGamepadSource = MacGamepadSource;
 #else
 using PlatformGamepadSource = Win32GamepadSource;
 #endif
