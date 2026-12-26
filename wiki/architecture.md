@@ -28,6 +28,8 @@ Foundation (C++23, Clang, CMake, Platform, ABI)
 
 以上是**文档和职责分层**；各目录/职责层不与库一一对应。但**单个 Pangu Module 已冻结为一个 CMake STATIC/SHARED Library Target 和一个主要库产物**，详见 [Plugin / Module](core/plugin-module.md)。
 
+开发期共享能力归 [Source/Developer](../Source/Developer/)，由 BuildTools 与桌面 Editor 按需消费。Runtime 不依赖这些开发库。此目录是源码归属约定，无新增运行时生命周期或统一注册层。见 [ADR-0046](decisions/0046-developer-libraries.md)。
+
 ## 已确定的技术选择
 
 | 主题 | 决策 | 权威文档 |

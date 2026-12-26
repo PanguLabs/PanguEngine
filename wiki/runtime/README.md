@@ -4,6 +4,10 @@
 > 更新：2026-11-21
 > 说明：**Runtime 不是统一 Subsystem 基类或额外生命周期层级**；遵循 [ADR-0003](../decisions/0003-no-subsystem-service-context.md) 和 [Service 架构](../core/service.md)。
 
+[资产系统](assets.md)（Partially Frozen）已确定源资产身份存储、自动发现、多产品身份、混合寻址和 EngineHost 内共享资产管理的规则，统一目录尚未实现。
+
+配套规范包括[任务调度](../core/task-system.md)、[派生数据缓存](../foundation/derived-data-cache.md)、[块读取](io-system.md)、[资产编辑器](asset-editor.md)和[正式发行](../foundation/shipping.md)。
+
 ## 已确定的选型
 
 | 功能领域 | 已确定 | 尚未冻结 |

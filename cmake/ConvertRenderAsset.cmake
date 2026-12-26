@@ -54,6 +54,10 @@ if(size LESS_EQUAL minimumBytes OR NOT header STREQUAL magic)
     message(FATAL_ERROR "Invalid Forge ${kind} container for ${key} (header ${header}, ${size} bytes)")
 endif()
 
+if(kind STREQUAL "mesh")
+    execute_process(COMMAND "${assetTool}" validate-mesh "${candidate}" COMMAND_ERROR_IS_FATAL ANY)
+endif()
+
 # 并发转换只在检查产物归属和原子发布时共享锁。
 file(LOCK "${state}/Publish.lock" GUARD PROCESS TIMEOUT 300)
 set(output "${root}/${relative}")

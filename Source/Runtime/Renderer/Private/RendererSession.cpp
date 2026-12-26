@@ -200,7 +200,10 @@ Status RendererSession::OpenDevice(RendererOpenDesc desc) noexcept
     {
         return Reject(RendererStage::kOpen, RendererError::kInvalidVertex);
     }
-    Scenes->SetAssetFiles(std::move(desc.AssetFiles), desc.AssetRoot, desc.ProjectName);
+    if (const auto files = Scenes->SetAssetFiles(std::move(desc.AssetFiles), desc.AssetRoot, desc.ProjectName); !files)
+    {
+        return files;
+    }
     const auto opened = Backend->Open(std::move(desc));
     if (opened)
     {

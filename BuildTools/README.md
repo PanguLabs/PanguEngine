@@ -1,5 +1,7 @@
 # BuildTools — 独立宿主构建工具
 
+宿主程序及命令行入口继续保留在本目录。与 Editor 共用的资产分析和派生缓存代码归 [Source/Developer](../Source/Developer/)，目前仅确定目录职责，现有工具接线未迁移。
+
 `PanguMetaTool/` 是正式独立元数据工具，包含 Model、Frontend、Output、CodeGen 普通静态实现目标；不是 Runtime Module，也不提供 `Pangu::` Alias。`--check-clang` 验证自动发现的安装版 LLVM/Clang；`generate --request <absolute-json>` 消费 v1 scan/query/catalog 派生请求。成功/处理失败/CLI 用法错误分别返回 0/1/2，诊断写 stderr，不导出磁盘 IR。
 
 PanguMetaTool 从 LLVM_ROOT 自动发现开发包，zlib/zstd 为同图普通私有目标，不需要独立环境准备目录或命令。Windows/MSVC STL、Linux/libstdc++、macOS/libc++；Clang 适配层 RTTI 匹配对应库，其他工具代码保留 RTTI。链接后自检失败阻断构建并移除失败工具，不编译 LLVM。生成器按目标数据库读取真实上下文，目标编译器编译生成 C++；移动图不导入 LLVM targets。每 Target/Config 唯一发布批次，内容相同保持 mtime、stamp 最后提交，失败可重试且只清理本批次拥有产物。

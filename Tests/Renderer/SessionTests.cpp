@@ -1,6 +1,7 @@
 #include "FakeFrameBackend.h"
 #include "FrameBackend.h"
 #include "NativeSurface.h"
+#include "RenderSceneStore.h"
 
 #include <PanguPlatform.h>
 
@@ -27,6 +28,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -513,6 +515,75 @@ TEST(SceneRecovery, DeviceLostDuringResourceLoadReportsOnceAndKeepsNativeError)
     EXPECT_EQ(rig.Backend().Observations().TextureReleases, 0U);
     EXPECT_EQ(session.DeviceLostError(),
               MakeRendererError(RendererStage::kScene, RendererError::kDeviceLost, kNativeFault));
+}
+
+TEST(SceneRecovery, SharedTextureReplacementSurvivesSuccessAndFailure)
+{
+    SessionRig rig;
+    auto& session = rig.Session();
+    auto& backend = rig.Backend();
+    auto& store = RendererSessionTestAccess::Scenes(session);
+    const RendererOpenDesc desc{.AssetFiles = {{"tile", "Textures/first.tex"}}};
+    backend.Controls().TextureContents = {
+        {"Textures/first.tex", "red"},
+        {"Textures/next.tex", "green"},
+        {"Textures/broken.tex", "blue"},
+    };
+    ASSERT_TRUE(session.Open(desc));
+    struct SceneBinding
+    {
+        TextureId Texture;
+        MaterialId Material;
+    };
+    std::array<SceneBinding, 2> bindings{};
+    for (auto& binding : bindings)
+    {
+        const auto scene = session.CreateScene();
+        ASSERT_TRUE(scene);
+        const auto texture = session.LoadTexture(*scene, "tile");
+        ASSERT_TRUE(texture);
+        const auto material = session.CreateMaterial(*scene, *texture);
+        ASSERT_TRUE(material);
+        binding = {.Texture = *texture, .Material = *material};
+    }
+    const auto check = [&](std::string_view content)
+    {
+        for (const auto& [id, materialId] : bindings)
+        {
+            const auto* scene = store.Find(id.Scene);
+            ASSERT_NE(scene, nullptr);
+            const auto* material = scene->Materials.Find(materialId.Key);
+            ASSERT_NE(material, nullptr);
+            EXPECT_EQ(material->Texture, id);
+            EXPECT_EQ(backend.TextureContent(id), content);
+            ExpectError(session.Release(id.Scene, id), RendererStage::kScene, RendererError::kBusy);
+        }
+    };
+    check("red");
+    ExpectError(store.ReplaceTexture(backend, "tile", "Textures/../bad.tex"), RendererStage::kScene,
+                RendererError::kInvalidReference);
+    EXPECT_EQ(backend.Observations().TexturePreparations, 0U);
+    ASSERT_TRUE(store.ReplaceTexture(backend, "tile", "Textures/next.tex"));
+    check("green");
+    ASSERT_TRUE(session.Reopen(desc));
+    check("green");
+    EXPECT_EQ(backend.Observations().TextureLoads, 4U);
+
+    backend.Controls().FailReplacement = bindings.back().Texture;
+    ExpectError(store.ReplaceTexture(backend, "tile", "Textures/broken.tex"), RendererStage::kScene,
+                RendererError::kAssetUploadFailed);
+    EXPECT_EQ(backend.Observations().TexturePreparations, 4U);
+    check("green");
+    ASSERT_TRUE(session.Reopen(desc));
+    check("green");
+    EXPECT_EQ(backend.Observations().TextureLoads, 6U);
+    ASSERT_TRUE(session.Close());
+    ASSERT_TRUE(session.Open(desc));
+    const auto scene = session.CreateScene();
+    ASSERT_TRUE(scene);
+    const auto fresh = session.LoadTexture(*scene, "tile");
+    ASSERT_TRUE(fresh);
+    EXPECT_EQ(backend.TextureContent(*fresh), "red");
 }
 
 TEST(SceneRecovery, CloseEndsProjectAssetLifetime)

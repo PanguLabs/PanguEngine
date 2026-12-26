@@ -11,6 +11,8 @@
 
 #include <array>
 #include <cstdint>
+#include <expected>
+#include <memory>
 
 namespace pg::renderer
 {
@@ -56,6 +58,23 @@ public:
                                                   std::string_view& failureDetail) noexcept = 0;
     [[nodiscard]] virtual Status LoadTextureResource(TextureId id, std::string_view member,
                                                      std::string_view& failureDetail) noexcept = 0;
+    // 提交动作持有候选，未提交即析构表示撤销。真实设备接入前拒绝原位替换。
+    struct PreparedTexture
+    {
+        PreparedTexture() = default;
+        PreparedTexture(const PreparedTexture&) = delete;
+        PreparedTexture& operator=(const PreparedTexture&) = delete;
+        PreparedTexture(PreparedTexture&&) = delete;
+        PreparedTexture& operator=(PreparedTexture&&) = delete;
+        virtual ~PreparedTexture() = default;
+        virtual void Commit() noexcept = 0;
+    };
+    using TextureCommit = std::unique_ptr<PreparedTexture>;
+    [[nodiscard]] virtual Result<TextureCommit> PrepareTextureReplacement(TextureId /*id*/,
+                                                                          std::string_view /*member*/) noexcept
+    {
+        return std::unexpected(MakeRendererError(RendererStage::kScene, RendererError::kInvalidState));
+    }
     [[nodiscard]] virtual const SceneMeshLayout& MeshLayout(MeshId id) const noexcept = 0;
     virtual void ReleaseResource(MeshId id) noexcept = 0;
     virtual void ReleaseResource(TextureId id) noexcept = 0;

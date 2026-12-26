@@ -17,6 +17,21 @@ pangu_register_test(NAME WindowSettings
         "-DPANGU_TEST_ROOT=${PANGU_TEST_ARTIFACT_ROOT}/WindowSettings" -P "${CMAKE_CURRENT_SOURCE_DIR}/WindowSettingsTests.cmake"
     AREA build BOUNDARY system TIER precommit BUILD_TARGETS PanguBuildTool REQUIRES subprocess)
 
+pangu_register_test(
+    NAME AssetBatch
+    COMMAND "${CMAKE_COMMAND}"
+        "-DPANGU_TEST_ROOT=${PANGU_TEST_ARTIFACT_ROOT}/AssetBatch/路径 空格"
+        "-DPANGU_ENGINE_ROOT=${PANGU_ENGINE_ROOT}"
+        "-DPANGU_TEST_NINJA=${CMAKE_MAKE_PROGRAM}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/AssetBatchTests.cmake"
+    BOUNDARY system
+    AREA build
+    TIER precommit
+    TYPES contract regression
+    BUILD_TARGETS PanguBuildTool
+    REQUIRES subprocess nested-build
+)
+
 pangu_require_googletest(RTTI ON)
 if(TARGET PanguBuildOptions)
     message(FATAL_ERROR "BuildTools tests must not import the Runtime PanguBuildOptions policy")

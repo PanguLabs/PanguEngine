@@ -58,6 +58,8 @@ endforeach()
 get_property(tool GLOBAL PROPERTY PANGU_BUILD_TOOL_EXECUTABLE)
 file(WRITE "${CMAKE_BINARY_DIR}/tool.txt" "${tool}")
 get_property(assetTool GLOBAL PROPERTY PANGU_RENDER_ASSET_TOOL_EXECUTABLE)
+get_property(converter GLOBAL PROPERTY PANGU_FORGE_ASSET_PIPELINE_EXECUTABLE)
+file(WRITE "${CMAKE_BINARY_DIR}/converter.txt" "${converter}")
 file(WRITE "${CMAKE_BINARY_DIR}/asset-tool.txt" "${assetTool}")
 ]=]
 )
@@ -111,9 +113,56 @@ foreach(platform IN ITEMS Desktop Android)
     endforeach()
 endforeach()
 
-# 核对最终 GeometryTF 的两个绘制范围、重定位索引、位置和 half2 UV。
+# 只更新时间戳，避免触发 glTF 清单重新配置。
 file(READ "${binary}/Desktop.txt" root)
 set(mixedGeometry "${root}/Meshes/Meshes/mixed.bin")
+set(platform Desktop)
+file(READ "${binary}/converter.txt" forge)
+file(READ "${binary}/asset-tool.txt" assetTool)
+foreach(mesh IN ITEMS wall mixed)
+    if(mesh STREQUAL "wall")
+        set(dependency wall-data.bin)
+    else()
+        set(dependency mixed-indices.bin)
+    endif()
+    set(output "${root}/Meshes/Meshes/${mesh}.bin")
+    file(COPY_FILE "${output}" "${testRoot}/${mesh}.reference")
+    # 绕开发布脚本，确保确定性来自 Forge 写入器，而不是宿主事后改写。
+    set(stage "${testRoot}/Direct/${mesh}")
+    file(MAKE_DIRECTORY "${stage}/src" "${stage}/out")
+    execute_process(
+        COMMAND "${assetTool}" mesh "${projectRoot}/Assets" "Meshes/${mesh}.gltf" "${stage}/src"
+        COMMAND_ERROR_IS_FATAL ANY
+    )
+    foreach(attempt RANGE 1 2)
+        file(REMOVE "${stage}/out/mesh.bin")
+        execute_process(
+            COMMAND "${forge}" -pgltf --input-file src/mesh.gltf --output out/ --force
+            WORKING_DIRECTORY "${stage}"
+            COMMAND_ERROR_IS_FATAL ANY
+        )
+        execute_process(
+            COMMAND "${CMAKE_COMMAND}" -E compare_files "${stage}/out/mesh.bin" "${output}"
+            RESULT_VARIABLE different
+        )
+        if(different)
+            message(FATAL_ERROR "Raw Forge output differs from published ${mesh}, run ${attempt}")
+        endif()
+    endforeach()
+    foreach(attempt RANGE 2 4)
+        file(TOUCH "${meshDir}/${dependency}")
+        _pangu_build_assets(1)
+        execute_process(
+            COMMAND "${CMAKE_COMMAND}" -E compare_files "${testRoot}/${mesh}.reference" "${output}"
+            RESULT_VARIABLE different
+        )
+        if(different)
+            message(FATAL_ERROR "Non-deterministic GeometryTF output for ${mesh}, run ${attempt}")
+        endif()
+    endforeach()
+endforeach()
+_pangu_build_assets(0)
+# 核对最终 GeometryTF 的两个绘制范围、重定位索引、位置和 half2 UV。
 execute_process(
     COMMAND
         "${Python3_EXECUTABLE}" -c
@@ -123,27 +172,78 @@ geometry, source = (pathlib.Path(arg).read_bytes() for arg in sys.argv[1:])
 # Forge v1.63 的 Geometry 固定为 352 字节，随后是按 16 字节对齐的 draw args 数组。
 size, = struct.unpack_from("<I", geometry, len(b"GeometryTF"))
 draws = struct.iter_unpack("<5I", geometry[14 + 352:14 + 352 + 40])
-assert size == 352 + 48 and list(draws) == [(3, 1, 0, 0, 0), (6, 1, 3, 0, 0)], "wrong draw ranges"
+if size != 352 + 48 or list(draws) != [(3, 1, 0, 0, 0), (6, 1, 3, 0, 0)]:
+    raise RuntimeError("wrong draw ranges")
 indices = struct.unpack_from("<12H", source, 120)
 expected = struct.pack("<9H", *indices[:3], *(i + 6 for i in indices[6:]))
 expected += source[:72] * 2 + struct.pack("<12e", *struct.unpack_from("<12f", source, 72)) * 2
-assert geometry.endswith(expected), "wrong triangle indices, positions or UVs"
+if not geometry.endswith(expected):
+    raise RuntimeError("wrong triangle indices, positions or UVs")
 ]=]
         "${mixedGeometry}" "${meshDir}/wall-data.bin"
     COMMAND_ERROR_IS_FATAL ANY
 )
 
-# 模拟转换器正常退出，但写到最后一个字节前就结束；沿用正式发布入口与已有产物。
+# 验证只读校验拒绝污染的指针和不支持的布局，不修改候选字节。
 file(READ "${binary}/tool.txt" tool)
-file(READ "${binary}/asset-tool.txt" assetTool)
+execute_process(
+    COMMAND "${Python3_EXECUTABLE}" -c
+        [=[
+import pathlib, struct, subprocess, sys
+tool, target = sys.argv[1], pathlib.Path(sys.argv[2])
+original = target.read_bytes()
+geometry = len(b"GeometryTF") + 4
+data = geometry + struct.unpack_from("<I", original, geometry - 4)[0] + 4
+shadow = data + struct.unpack_from("<I", original, data - 4)[0] + 4
+# v1.63 的 Geometry 以 16 个缓冲地址开头，ShadowData 有索引和 19 个属性地址。
+command = [tool, "validate-mesh", target]
+subprocess.run(command, check=True)
+if target.read_bytes() != original:
+    raise RuntimeError("validator modified a valid mesh")
+
+def expect_rejection(candidate, offset):
+    target.write_bytes(candidate)
+    result = subprocess.run(command, capture_output=True)
+    if result.returncode != 1 or b"Incomplete Forge mesh or unsupported GeometryTF layout:" not in result.stderr:
+        raise RuntimeError(f"unexpected validation result at offset {offset}: {result}")
+    if target.read_bytes() != candidate:
+        raise RuntimeError(f"validator modified invalid mesh at offset {offset}")
+
+for start, length in [(geometry + 16*8, 8), (shadow, 8), (shadow + 8, 19*8)]:
+    if any(original[start:start+length]):
+        raise RuntimeError(f"nonzero pointer at offset {start}")
+    candidate = bytearray(original)
+    candidate[start:start+length] = b"\xa5" * length
+    expect_rejection(candidate, start)
+for offset in (geometry - 4, geometry + 352, data, shadow - 4, shadow + 20*8 + 4):
+    invalid = bytearray(original)
+    struct.pack_into("<I", invalid, offset, 0xffffffff)
+    expect_rejection(invalid, offset)
+]=]
+        "${assetTool}" "${testRoot}/wall.reference"
+    COMMAND_ERROR_IS_FATAL ANY
+)
+# 模拟转换器正常退出但候选被截断或索引越界，沿用正式发布入口。
 file(
     WRITE "${testRoot}/truncate.py"
     [=[
-import os, pathlib, sys
+import os, pathlib, struct, sys
 source = pathlib.Path(os.environ["RENDER_ASSET_TEST_ORIGINAL"])
 mesh_or_texture = pathlib.Path(sys.argv[sys.argv.index("--input-file") + 1])
 output = pathlib.Path(sys.argv[sys.argv.index("--output") + 1])
-(output / mesh_or_texture.with_suffix(source.suffix).name).write_bytes(source.read_bytes()[:-1])
+candidate = bytearray(source.read_bytes())
+if os.environ["RENDER_ASSET_TEST_FAULT"] == "index":
+    # wall 有 18 个顶点；仅破坏最后一个索引，保留段长和绘制范围。
+    offset = len(b"GeometryTF")
+    for _ in range(2):
+        offset += 4 + struct.unpack_from("<I", candidate, offset)[0]
+    indices = offset + 4 + 312
+    if len(candidate) - indices != 12*2 + 18*(12+4):
+        raise RuntimeError("unexpected wall geometry layout")
+    struct.pack_into("<H", candidate, indices + 11*2, 18)
+else:
+    candidate.pop()
+(output / mesh_or_texture.with_suffix(source.suffix).name).write_bytes(candidate)
 ]=]
 )
 if(CMAKE_HOST_WIN32)
@@ -161,7 +261,7 @@ else()
             OWNER_EXECUTE
     )
 endif()
-foreach(kind IN ITEMS mesh dds ktx)
+function(_pangu_expect_invalid_candidate kind fault)
     set(target Desktop)
     set(key Textures/brick.png)
     set(relative Textures/Textures/brick.tex)
@@ -173,10 +273,14 @@ foreach(kind IN ITEMS mesh dds ktx)
     endif()
     file(READ "${binary}/${target}.txt" root)
     set(published "${root}/${relative}")
-    file(SHA256 "${published}" beforeTruncation)
+    string(SHA256 id "${relative}")
+    set(owner "${binary}/${target}/RenderAssetBuild/${id}.owner")
+    file(SHA256 "${owner}" ownerBefore)
+    file(SHA256 "${published}" before)
     execute_process(
         COMMAND
-            "${CMAKE_COMMAND}" -E env "RENDER_ASSET_TEST_ORIGINAL=${published}" "${CMAKE_COMMAND}"
+            "${CMAKE_COMMAND}" -E env "RENDER_ASSET_TEST_ORIGINAL=${published}" "RENDER_ASSET_TEST_FAULT=${fault}"
+            "${CMAKE_COMMAND}"
             "-DassetRoot=${projectRoot}/Assets" "-Dkey=${key}" "-Dkind=${kind}" "-Droot=${root}"
             "-Drelative=${relative}" "-Dstate=${binary}/${target}/RenderAssetBuild" "-Dconverter=${converter}"
             "-Dtool=${tool}" "-DassetTool=${assetTool}" -P "${engineSource}/cmake/ConvertRenderAsset.cmake"
@@ -184,21 +288,17 @@ foreach(kind IN ITEMS mesh dds ktx)
         OUTPUT_VARIABLE log
         ERROR_VARIABLE error
     )
-    file(SHA256 "${published}" afterTruncation)
-    if(
-        status
-            EQUAL
-            0
-        OR NOT beforeTruncation
-            STREQUAL
-            afterTruncation
-        OR NOT "${log}\n${error}"
-            MATCHES
-            "Incomplete Forge"
-    )
-        message(FATAL_ERROR "Truncated ${kind} candidate was not rejected before publication: ${log}\n${error}")
+    file(SHA256 "${published}" after)
+    file(SHA256 "${owner}" ownerAfter)
+    if(status EQUAL 0 OR NOT before STREQUAL after OR NOT ownerBefore STREQUAL ownerAfter
+       OR NOT "${log}\n${error}" MATCHES "Incomplete Forge")
+        message(FATAL_ERROR "Invalid ${kind} candidate (${fault}) was not rejected before publication: ${log}\n${error}")
     endif()
+endfunction()
+foreach(kind IN ITEMS mesh dds ktx)
+    _pangu_expect_invalid_candidate("${kind}" truncate)
 endforeach()
+_pangu_expect_invalid_candidate(mesh index)
 
 set(platform Desktop)
 file(READ "${binary}/Desktop.txt" root)

@@ -1,5 +1,9 @@
 cmake_minimum_required(VERSION 4.0)
 
+if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    message(FATAL_ERROR "Pangu Engine tests require Clang.")
+endif()
+
 include("${PROJECT_SOURCE_DIR}/cmake/PanguTestBuildJobs.cmake")
 
 # 交叉编译也保留仅编译的 Toolchain 验证。
@@ -111,6 +115,16 @@ pangu_add_build_tools_tests(
     BUILD_TARGETS
         PanguBuildTool
     TEST_REGEX "^SceneCook$"
+)
+
+pangu_add_build_tools_tests(
+    TOOL_NAME PanguBuildTool
+    SOURCE_DIR "${PROJECT_SOURCE_DIR}/BuildTools/PanguBuildTool"
+    GROUP AssetBatch
+    BOUNDARY system
+    TIER precommit
+    BUILD_TARGETS PanguBuildTool
+    TEST_REGEX "^AssetBatch$"
 )
 
 pangu_add_build_tools_tests(

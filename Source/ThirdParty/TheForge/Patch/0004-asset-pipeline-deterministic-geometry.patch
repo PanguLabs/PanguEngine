@@ -1,0 +1,22 @@
+--- a/Common_3/Tools/AssetPipeline/src/AssetPipeline.cpp
++++ b/Common_3/Tools/AssetPipeline/src/AssetPipeline.cpp
+@@ -2237,3 +2237,7 @@
+             fsWriteToStream(&fStream, &totalGeomSize, sizeof(uint32_t));
++            // ResourceLoader 重建这些地址，不将进程地址写入 GeometryTF。
++            auto* pTempDrawArgs = geom->pDrawArgs;
++            geom->pDrawArgs = NULL;
+             fsWriteToStream(&fStream, geom, totalGeomSize);
++            geom->pDrawArgs = pTempDrawArgs;
+
+@@ -2250,4 +2254,11 @@
+             fsWriteToStream(&fStream, &shadowSize, sizeof(uint32_t));
++            void* pTempIndices = pTempShadow->pIndices;
++            void* tempAttributes[MAX_SEMANTICS];
++            memcpy(tempAttributes, pTempShadow->pAttributes, sizeof(tempAttributes));
++            pTempShadow->pIndices = NULL;
++            memset(pTempShadow->pAttributes, 0, sizeof(pTempShadow->pAttributes));
+             fsWriteToStream(&fStream, geomData->pShadow, shadowSize);
++            pTempShadow->pIndices = pTempIndices;
++            memcpy(pTempShadow->pAttributes, tempAttributes, sizeof(tempAttributes));
+
+             if (geom->meshlets.mMeshletCount)

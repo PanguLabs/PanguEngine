@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -124,17 +125,13 @@ public:
     ~RenderSceneStore() = default;
 
     using FileMap = std::map<std::string, std::string>;
-    void SetAssetFiles(FileMap files, std::string_view root, std::string_view project)
-    {
-        Files = std::move(files);
-        AssetRoot = root;
-        ProjectName = project;
-    }
+    [[nodiscard]] Status SetAssetFiles(FileMap files, std::string_view root, std::string_view project) noexcept;
     void ReportAssetFailure(std::string_view operation, std::string_view key, Error error,
                             std::string_view detail = {}) const noexcept;
     void Reset() noexcept
     {
         Files.clear();
+        UpdatedTextures.clear();
         AssetRoot.clear();
         ProjectName.clear();
         Scenes = {};
@@ -153,6 +150,7 @@ public:
     }
     [[nodiscard]] Status SetMeshLayout(MeshId mesh, const SceneMeshLayout& layout) noexcept;
     [[nodiscard]] Status RestoreResources(FrameBackend& backend) noexcept;
+    [[nodiscard]] Status ReplaceTexture(FrameBackend& backend, std::string_view key, std::string_view member) noexcept;
     [[nodiscard]] SceneId CreateScene() noexcept;
     [[nodiscard]] Status DestroyScene(SceneId scene) noexcept;
     [[nodiscard]] Result<MeshId> RegisterMesh(SceneId scene, std::string_view key) noexcept;
@@ -169,6 +167,7 @@ public:
 
 private:
     FileMap Files;
+    std::set<std::string> UpdatedTextures;
     std::string AssetRoot;
     std::string ProjectName;
     RenderSlots<SceneRecords> Scenes;

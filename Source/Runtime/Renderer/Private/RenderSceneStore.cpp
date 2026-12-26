@@ -98,20 +98,16 @@ template <typename Id, typename Resource>
     (records->*table).Erase(id.Key);
     return {};
 }
-} // namespace
-
-const std::string* RenderSceneStore::ResolveMember(std::string_view key, std::string_view prefix) const noexcept
+bool ValidMember(std::string_view path, std::string_view prefix) noexcept
 {
-    const auto found = Files.find(std::string(key));
-    if (found == Files.end() || !found->second.starts_with(prefix))
+    if (!path.starts_with(prefix))
     {
-        return nullptr;
+        return false;
     }
-    std::string_view path{found->second};
     path.remove_prefix(prefix.size());
     if (path.find_first_of("\\:") != std::string_view::npos || path.contains(char{}))
     {
-        return nullptr;
+        return false;
     }
     for (;;)
     {
@@ -119,14 +115,39 @@ const std::string* RenderSceneStore::ResolveMember(std::string_view key, std::st
         const auto component = path.substr(0, separator);
         if (component.empty() || component == "." || component == "..")
         {
-            return nullptr;
+            return false;
         }
         if (separator == std::string_view::npos)
         {
-            return &found->second;
+            return true;
         }
         path.remove_prefix(separator + 1);
     }
+}
+
+} // namespace
+
+Status RenderSceneStore::SetAssetFiles(FileMap files, std::string_view root, std::string_view project) noexcept
+{
+    // 重开传入的启动映射可能早于最近一次提交。相对成员只能在原项目的同一根内恢复。
+    if (!UpdatedTextures.empty() && (root != AssetRoot || project != ProjectName))
+    {
+        return Reject();
+    }
+    for (const auto& key : UpdatedTextures)
+    {
+        files.insert_or_assign(key, Files.at(key));
+    }
+    Files = std::move(files);
+    AssetRoot = root;
+    ProjectName = project;
+    return {};
+}
+
+const std::string* RenderSceneStore::ResolveMember(std::string_view key, std::string_view prefix) const noexcept
+{
+    const auto found = Files.find(std::string(key));
+    return found != Files.end() && ValidMember(found->second, prefix) ? &found->second : nullptr;
 }
 
 Status RenderSceneStore::SetMeshLayout(MeshId mesh, const SceneMeshLayout& layout) noexcept
@@ -179,6 +200,55 @@ void RenderSceneStore::ReportAssetFailure(std::string_view operation, std::strin
     }
     std::println(stderr, "Renderer {}: project={} key={} member={}: {}", operation, ProjectName, key, path,
                  detail.empty() ? AssetFailureReason(error) : detail);
+}
+
+Status RenderSceneStore::ReplaceTexture(FrameBackend& backend, std::string_view key, std::string_view member) noexcept
+{
+    const auto file = Files.find(std::string(key));
+    if (file == Files.end() || !ValidMember(file->second, "Textures/") || !ValidMember(member, "Textures/"))
+    {
+        return Reject();
+    }
+    std::vector<TextureId> matches;
+    Scenes.Visit(
+        [&](RenderSlot scene, const SceneRecords& records)
+        {
+            records.Textures.Visit(
+                [&](RenderSlot slot, const SceneFileResource& texture)
+                {
+                    if (texture.Key == key)
+                    {
+                        matches.push_back({.Scene = {.Key = scene}, .Key = slot});
+                    }
+                });
+        });
+    if (matches.empty())
+    {
+        return Reject();
+    }
+    std::vector<FrameBackend::TextureCommit> commits;
+    for (const auto id : matches)
+    {
+        auto prepared = backend.PrepareTextureReplacement(id, member);
+        if (!prepared)
+        {
+            return std::unexpected(prepared.error());
+        }
+        if (!*prepared)
+        {
+            return Reject(RendererError::kInvalidState);
+        }
+        commits.push_back(std::move(*prepared));
+    }
+    // 会话线程独占，所有可能失败的准备工作均在第一次切换之前完成。
+    std::string source(member);
+    UpdatedTextures.insert(file->first);
+    for (auto& commit : commits)
+    {
+        commit->Commit();
+    }
+    file->second.swap(source);
+    return {};
 }
 
 Status RenderSceneStore::RestoreResources(FrameBackend& backend) noexcept

@@ -14,6 +14,17 @@ pangu_apply_third_party_patch(
     OUTPUT_SHA256 cfc00817f62a03d568edc01eb901ef11fc4103aab7f7fddd638abadbf8ac847d
     OUTPUT_FILE "${CMAKE_CURRENT_BINARY_DIR}/PanguForgeConfig.h"
 )
+set(patchedPipeline "${CMAKE_CURRENT_BINARY_DIR}/AssetPipeline.cpp")
+pangu_apply_third_party_patch(
+    SOURCE_DIR "${forgeDirectory}/Repo"
+    RELATIVE_PATH Common_3/Tools/AssetPipeline/src/AssetPipeline.cpp
+    PATCH_FILE "${forgeDirectory}/Patch/0004-asset-pipeline-deterministic-geometry.patch"
+    INPUT_SHA256 6f67c396fa595e8f3b46a0d66d4d48e14fc3845d53f927a208a38e123f546d49
+    OUTPUT_SHA256 f602f8b7d8c5a2ce3e53c898cd32efeecfda835f4881f10812be02c039d9efc6
+    OUTPUT_FILE "${patchedPipeline}"
+)
+# 构建树副本中的相对包含仍以原始源码目录为基准。
+set_source_files_properties("${patchedPipeline}" PROPERTIES INCLUDE_DIRECTORIES "${common}/Tools/AssetPipeline/src")
 set(compressor "${common}/Tools/ThirdParty/OpenSource/ISPCTextureCompressor")
 set(ozz "${common}/Resources/AnimationSystem/ThirdParty/OpenSource/ozz-animation")
 set(sources
@@ -104,7 +115,7 @@ endif()
 list(TRANSFORM sources PREPEND "${common}/")
 list(
     APPEND sources
-    "${common}/Tools/AssetPipeline/src/AssetPipeline.cpp"
+    "${patchedPipeline}"
     "${common}/Tools/AssetPipeline/src/AssetPipeline_Textures.cpp"
 )
 set(commandSource "${common}/Tools/AssetPipeline/src/AssetPipelineCmd.cpp")
@@ -161,7 +172,7 @@ add_library(
     "${compressor}/ispc_texcomp/ispc_texcomp_astc.cpp"
 )
 add_executable(ForgeAssetPipelineCmd "${commandSource}")
-add_executable(PanguRenderAssetTool Private/Main.cpp Private/RenderAssetInputs.cpp Private/RenderAssetUri.cpp)
+add_executable(PanguRenderAssetTool Private/Main.cpp Private/GeometryOutput.cpp Private/RenderAssetInputs.cpp Private/RenderAssetUri.cpp)
 set_target_properties(
     ForgeAssetPipeline ForgeAssetPipelineCmd
     PROPERTIES
@@ -183,6 +194,8 @@ target_include_directories(ForgeAssetPipeline SYSTEM PUBLIC "${CMAKE_CURRENT_BIN
 target_include_directories(PanguRenderAssetTool PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../PanguBuildTool/Private")
 target_include_directories(
     PanguRenderAssetTool SYSTEM PRIVATE
+    "${common}/Graphics/Interfaces"
+    "${common}/Resources/ResourceLoader/Interfaces"
     "${common}/Resources/ResourceLoader/ThirdParty/OpenSource/cgltf"
     "${common}/Utilities/Interfaces"
     "${common}/Utilities/ThirdParty/OpenSource/Nothings"
@@ -224,6 +237,9 @@ if(WIN32)
                 "${CMAKE_CURRENT_SOURCE_DIR}/Windows.manifest"
     )
 elseif(APPLE)
+    # GeometryOutput 直接包含 Forge 的 Metal 接口，需按 Objective-C++23 解析。
+    set_source_files_properties(Private/GeometryOutput.cpp PROPERTIES LANGUAGE OBJCXX)
+    set_target_properties(PanguRenderAssetTool PROPERTIES OBJCXX_STANDARD 23 OBJCXX_STANDARD_REQUIRED ON)
     target_sources(ForgeAssetPipeline PRIVATE MacClock.cpp)
     target_include_directories(ForgeAssetPipeline SYSTEM PUBLIC "${common}")
     foreach(source IN LISTS sources ozzSources commandSource)

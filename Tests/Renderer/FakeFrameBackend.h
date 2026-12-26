@@ -12,10 +12,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <semaphore>
+#include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -64,6 +67,8 @@ struct BackendControls
 {
     SceneMeshLayout MeshLayout;
     std::string_view FailTextureMember;
+    std::optional<TextureId> FailReplacement;
+    std::map<std::string, std::string> TextureContents;
     BackendGate* OpenGate{};
     BackendGate* AttachGate{};
     BackendGate* CloseGate{};
@@ -87,6 +92,7 @@ struct BackendObservations
     std::size_t MeshReleases{};
     std::size_t TextureLoads{};
     std::size_t TextureReleases{};
+    std::size_t TexturePreparations{};
     std::size_t DeviceOpens{};
 #if PG_PLATFORM_LINUX
     const NativeSurface* LastOpenSurface{};
@@ -146,13 +152,40 @@ public:
                                              std::string_view& /*failureDetail*/) noexcept override
     {
         ++History.TextureLoads;
-        Textures.emplace(id, member);
+        Textures.emplace(id, TextureContent(member));
         if (member == Script.FailTextureMember)
         {
             return std::unexpected(MakeRendererError(RendererStage::kScene, RendererError::kInvalidAsset));
         }
         return TakeFailure(RendererStage::kScene);
     }
+    [[nodiscard]] const std::string& TextureContent(TextureId id) const { return Textures.at(id); }
+
+    [[nodiscard]] Result<TextureCommit> PrepareTextureReplacement(TextureId id,
+                                                                  std::string_view member) noexcept override
+    {
+        ++History.TexturePreparations;
+        if (id == Script.FailReplacement || !Textures.contains(id))
+        {
+            return std::unexpected(MakeRendererError(RendererStage::kScene, RendererError::kAssetUploadFailed));
+        }
+        class Replacement final : public PreparedTexture
+        {
+        public:
+            Replacement(std::string& target, std::string content)
+                : Target(&target)
+                , Content(std::move(content))
+            {
+            }
+            void Commit() noexcept override { Target->swap(Content); }
+
+        private:
+            std::string* Target;
+            std::string Content;
+        };
+        return std::make_unique<Replacement>(Textures.at(id), TextureContent(member));
+    }
+
     [[nodiscard]] const SceneMeshLayout& MeshLayout(MeshId /*id*/) const noexcept override { return Script.MeshLayout; }
     void ReleaseResource(MeshId id) noexcept override { History.MeshReleases += Meshes.erase(id); }
     void ReleaseResource(TextureId id) noexcept override { History.TextureReleases += Textures.erase(id); }
@@ -304,6 +337,12 @@ private:
             .SubmittedFrame = History.SuccessfulSubmissions,
             .Thread = std::this_thread::get_id(),
         });
+    }
+
+    [[nodiscard]] std::string TextureContent(std::string_view member) const
+    {
+        const auto found = Script.TextureContents.find(std::string(member));
+        return found == Script.TextureContents.end() ? std::string(member) : found->second;
     }
 
     std::map<MeshId, std::string> Meshes;

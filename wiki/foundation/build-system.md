@@ -1,5 +1,7 @@
 # Pangu 构建系统
 
+> 2026-12-26 设计增补，尚未实现。新模式由 [资产域](../runtime/assets.md#资产域与引用权限) 解释 Plugin.toml 的内容权限，CMake 仍独占构建依赖。项目自有与 Engine 共享的[派生数据缓存](derived-data-cache.md)独立于现有工具构建树。[Shipping](shipping.md) 与编译配置 Release 正交。以下配置和命令描述现有实现。
+
 Windows 图形宿主通过 `pangu_attach_desktop_adapter` 私有接入 [Window](../runtime/window.md)。Game 的 Modular 入口依赖 Window DLL，Monolithic 通过宿主支持对象和静态库完成链接，Editor 仅在 Modular 接入。每个最终二进制只编一份桌面适配器。HEADLESS、Cook、纯输入目标不链接 Window 或引入其图形依赖。项目窗口设置和输入映射写入部署描述，独立 Game 仅读取部署的 Recipe，PIE 在 Play 时重新读取源。
 
 测试构建目标与累计运行集合的契约见[测试分类与运行契约](testing.md)；实际命令和维护要求见 [Tests](../../Tests/README.md)。普通 ALL 与测试专用准备目标是不同入口。
@@ -84,6 +86,14 @@ Linux 和 macOS 只为应用及其实际链接的本地共享库启用部署搜�
 **路径命名以可读性优先。** 新增或重命名构建和测试目录时，使用能直接说明用途的完整、稳定名称。禁止为节省字符使用含义不明的单字母或自造缩写。测试工作目录默认使用完整测试名，具体规则见[测试工作目录](testing.md#测试工作目录)。
 
 遇到 Windows 路径长度限制时，先消除重复路径段、减少不必要的嵌套，并保持平台隔离和目录所有权。调整后仍超限才可引入缩写。新增例外须在对应规范中记录受影响的平台和工具、实际超限路径及报错或长度测量、已尝试的层级调整，以及完整名称与缩写的对应关系。
+
+## Developer 共享开发库
+
+[ADR-0046](../decisions/0046-developer-libraries.md) 确认 [Source/Developer](../../Source/Developer/) 放置可复用的开发期实现。接线时按实际消费者创建普通宿主静态库目标，沿用各自 Clang、标准库、配置与 BuildRoot。不得为尚无消费者的目录建立空目标。桌面 Editor 与独立宿主工具可在各自图中编译同一份源码，不共享不兼容的归档。
+
+- AssetTools 负责 Registry、构建规划和交付集合，按需消费 DerivedDataCache。二者不依赖命令行入口、Editor UI 或 Game Module。独立工具图可复用 Foundation 的纯值契约和领域编解码源码，不回引整个引擎。
+- 正式 Game、Server 与 Runtime 的链接闭包不得包含 Developer。移动目标只接收宿主输出。开发库不导出 Runtime Module Query，不创建 `Pangu::` 别名，不改变 ThirdParty 的私有依赖规则。
+- 接入时从实际链接命令和部署清单检查依赖方向，分别验证桌面编辑器、宿主工具、无窗口 Game 与移动包。
 
 ## 当前正式构建目录
 

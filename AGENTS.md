@@ -64,6 +64,7 @@
 - Ubuntu 真机桌面验收前，按[Ubuntu 桌面操作指南](docs/misc/unlock-ubuntu-screen.md)检查 `seat0`。**已登录的 GNOME Wayland 会话锁屏时，必须先唤醒并解锁，不能直接改用虚拟显示。** 确认 `Active=yes`、`LockedHint=no` 后使用原会话，按需临时保持亮屏。测试结束后恢复原锁屏状态。
 - 解锁失败或确认没有可用的本地桌面会话时，记录原因，再按[Ubuntu Wayland 虚拟显示指南](docs/misc/ubuntu-wayland-virtual-display.md)继续隔离回归。仅为验收命令指定虚拟显示的 `WAYLAND_DISPLAY`，原生桌面未验证项仍列为待验。
 - Android 真机需要唤醒、解锁或通过 scrcpy 投屏时，按[Android 真机操作指南](docs/misc/unlock-android-screen.md)执行。
+- 使用 Blender `bpy` 程序化生成或修改游戏 3D 模型前，先阅读 [Blender bpy 参数化建模指南](docs/assets/blender-bpy.md)。用 `.py` 描述建模规则，用 `.json` 保存可调参数，并将两者与生成的模型一并交付。
 - 共享 Agent Skills 的唯一规范目录为 `.agents/skills/`。
 - 新工作区可从仓库根目录执行 `python Scripts/setup-agent-links.py`，为 Claude Code 生成本地 Skills 映射：Windows 使用 Junction，Linux/macOS 使用 Symlink。
 - `.claude/skills` 是本地生成的目录映射，不应提交到 Git；Codex 可以直接使用 `.agents/skills/`。

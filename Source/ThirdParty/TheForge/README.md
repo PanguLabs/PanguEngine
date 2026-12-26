@@ -184,8 +184,7 @@ ags、nvapi、winpixeventruntime、VulkanSDK 与各内存分配器随附的许�
 
 ## 补丁
 
-仅在修复目标平台的编译问题确需修改 The Forge 源码时新增补丁，并将改动限制在解决该问题所需的最小范围。
-开发新功能时直接使用 The Forge 已有实现。如果某项功能必须修改 The Forge 源码才能实现，应考虑裁掉该功能，不为它新增补丁。
+仅允许为目标平台编译兼容性问题，或可复现的上游正确性、资源安全性和构建产物确定性缺陷引入最小补丁。不得通过补丁扩展第三方功能或引入 PanguEngine 专有的业务逻辑、资源格式和运行时接口。补丁应说明触发条件、修复边界和自动化回归，升级时复核；上游已修复则移除补丁和相应接线。
 
 以下补丁以 v1.63 为基线。配置调用 ThirdParty 的 `pangu_apply_third_party_patch()`，
 先核对上游文本规范化后的 SHA-256，再在构建目录应用补丁并核对结果 SHA-256。 [公共补丁接线](../ApplyPatch.cmake)
@@ -196,8 +195,10 @@ ags、nvapi、winpixeventruntime、VulkanSDK 与各内存分配器随附的许�
 2. `Patch/0002-d3d12-use-sdk-guids.patch` 仅用于 Windows。移除 Forge 自行提供的三个
    D3D12 Work Graphs 后备 IID，由 Windows SDK 的 `dxguid.lib` 提供定义。配置时链接探针
    核对工具链实际选中的库是否提供这三个符号，已验证 Windows SDK `10.0.26100.0`。
+3. `Patch/0003-vulkan-present-result.patch` 用于 Vulkan 呈现结果处理。
+4. `Patch/0004-asset-pipeline-deterministic-geometry.patch` 仅用于宿主资产工具。v1.63 写出静态网格时将进程地址带入文件，导致同一输入重复转换的字节不一致。写出期间置空 `pDrawArgs`、`pIndices` 和 `pAttributes`，随后恢复；这些地址由 ResourceLoader 加载时重建。`Renderer.ConvertAssets` 比较直接转换与发布字节，并检查指针占位和真实几何数据。不承诺其他布局或跨宿主字节一致。
 
-宿主资产工具使用固定版本 cgltf 验证输入，再交给原版 `ForgeAssetPipelineCmd`。D3D12 场景着色器在自身的 SRT 声明中指定寄存器，直接使用固定版本 FSL 生成器。
+宿主资产工具使用固定版本 cgltf 验证输入，再交给应用上述补丁的 `ForgeAssetPipelineCmd`。D3D12 场景着色器在自身的 SRT 声明中指定寄存器，直接使用固定版本 FSL 生成器。
 Renderer 在同一文件流上完成校验和读取，并等图形队列完成上传后发布场景资源。Vulkan 复用同一静态归档中的 `addTexture`，由 Renderer 在图形队列记录首次图像布局转换。TVB 2.0 批次缓冲通过 Forge 接口分配，Vulkan 映射显式要求主机一致性内存。各后端内部的分配失败语义由 v1.63 实现决定。
 
 ## 显式链接检查

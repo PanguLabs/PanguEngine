@@ -1,7 +1,7 @@
 # Pangu Plugin / Module 架构基线
 
 > 状态：Partially Frozen（源码 Plugin 身份/发现规则、单 Module 单库、Target 命名、Service 与生命周期已冻结；最小 PanguBuildTool/Project 接线已实现，ModuleManager/原生 Loader 已实现；Public ModuleDescriptor API/ABI 未冻结，平台按实际验收记录）
-> 更新：2026-11-06
+> 更新：2026-12-26
 > 决策：[ADR-0005：单 Module 单库](../decisions/0005-one-module-one-library.md)、[ADR-0006：三种 Service 模式](../decisions/0006-three-service-modes.md)、[ADR-0008：Module 注册与生命周期](../decisions/0008-module-registration-lifetime.md)
 > 参考：[EngineHost](engine-host.md)、[Service](service.md)、[ABI](../foundation/abi.md)、[内存所有权](memory-management.md)、[构建系统](../foundation/build-system.md)、[ADR-0014 源码插件](../decisions/0014-source-plugins-project-build.md)
 
@@ -18,7 +18,7 @@ Plugin / Module 体系要兼顾静态构建与动态扩展、Game 与 Editor 运
 | **EngineHost** | 宿主运行上下文与服务/生命周期协调 | Editor 专属的 Runtime |
 | **Plugin** | Engine/Project 源码发现、显式启用与交付的能力集合 | 单个动态库文件或独立预编译 SDK |
 | **Module** | 逻辑代码单元；唯一 CMake Library Target，产出一个主要 STATIC / SHARED 库 | 一项 Service 或单个 C++ Translation Unit |
-| **Manifest / Descriptor** | `Plugin.toml` 只描述构建期插件身份；ModuleDescriptor 描述运行时 Module | 两者共用同一编译描述或加载协议 |
+| **Manifest / Descriptor** | `Plugin.toml` 描述构建期插件身份，新模式按 [ADR-0041](../decisions/0041-asset-domains-and-cook.md) 增加资产声明（待实现）；ModuleDescriptor 描述运行时 Module | 两者共用同一编译描述或加载协议 |
 
 一个 Plugin 可以包含多个 Module，也可以只有 Assets 而没有代码 Module。**一个 Module 是一个构建单元，不是只有一个 .cpp 文件**；可以编译多个 Translation Unit。模块内部不再增设 ExtensionDescriptor、ExtensionManager 或独立 BinaryImage 抽象。
 

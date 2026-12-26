@@ -1,8 +1,10 @@
 # PanguEngine 设计文档索引
 
 > 状态：维护中（Index）
-> 更新：2026-11-19
+> 更新：2026-12-26
 > 约定：文档文件名使用英文 kebab-case，正文中文优先，专业术语可使用英文。
+
+[六个专项规格与验收范围](../docs/superpowers/specs/2026-12-25-asset-system-design.md#专项导航与交付目标) · 2026-12-26 完成决策整理，尚未实施。
 
 ## 如何阅读
 
@@ -41,6 +43,10 @@
 | [ABI](foundation/abi.md) | 同受控构建内的兼容性与所有权原则 | Partially Frozen |
 | [ABI Profile / Fingerprint v1（历史协议）](foundation/abi-profile-fingerprint.md) | strict-v1 Schema、Canonical、SHA-256 与历史采集结果，生产接线已退役 | Superseded（当前 ABI 交付边界见 ADR-0013） |
 | [平台](foundation/platform.md) | 五平台目标与开发环境 | Partially Frozen |
+| [派生数据缓存](foundation/derived-data-cache.md) | 宿主派生计算、缓存域与跨进程回收 | Partially Frozen |
+| [正式发行](foundation/shipping.md) | 项目身份、Plugin 交付、符号、发行基线 | Partially Frozen |
+
+[Developer 共享开发库](../Source/Developer/) 说明 AssetTools、DerivedDataCache 与宿主工具的分工。
 
 ## Core
 
@@ -53,8 +59,14 @@
 | [内存管理](core/memory-management.md) | Pangu Memory Ownership Contract v1 | Frozen（规范 v1） |
 | [反射 / 元数据与 PanguMetaTool](core/reflection-meta.md) | 独立 Build Tool、统一语义/MetaIR、强类型访问与受保护描述、按头登记及按需生成 | Partially Frozen（首版行为经 grilling 确认；具体 API/ABI、框架及生产集成待完成） |
 | [Service / Context](core/service.md) | No Subsystem、Host/Context/World 与 Concrete / Contract / Registry Service 三模式 | Frozen（设计语义）；API PoC |
+| [任务调度](core/task-system.md) | CPU 任务契约、取消和排空，Taskflow 待验证 | Partially Frozen |
 
 ## Runtime
+
+- [IO System](runtime/io-system.md) 负责同步与异步整块读取、优先级和取消。
+- [资产编辑器](runtime/asset-editor.md) 负责导入、预览、更新和诊断。
+
+- [资产系统](runtime/assets.md)（Partially Frozen）已确定源资产身份、自动发现、多产品身份及构建、运行时与分发的混合寻址。同一 EngineHost 内的 World 共享资产管理器及稳定资产记录。具体 Cook 流程和目录格式仍为草案。
 
 - [平台无关输入与动作映射](runtime/input.md) 记录模拟步借用、会话寿命、映射加载及部署校验。
 - [桌面窗口与宿主](runtime/window.md) 记录 Windows 窗口请求、输入路由、权限和恢复顺序。
@@ -63,6 +75,24 @@
 ## 架构决策记录（ADR）
 
 - [ADR 索引与规则](decisions/README.md)
+- [ADR-0029 项目资产身份与发布目录（Accepted）](decisions/0029-asset-identity-and-catalog.md)
+- [ADR-0030 多产品身份与子标识分配（Accepted）](decisions/0030-asset-product-identity.md)
+- [ADR-0031 作者资产索引与构建数据库（Accepted，仅索引与缓存封装）](decisions/0031-asset-registry-and-database.md)
+- [ADR-0032 资产导入器、构建器与源码 Plugin 接入（Accepted，仅内建处理职责）](decisions/0032-asset-importer-and-builder.md)
+- [ADR-0033 运行时资产会话与产品句柄（部分由 ADR-0036 替代）](decisions/0033-runtime-asset-manager.md)
+- [ADR-0034 运行时资产目录与产品包（Accepted，仅构建期清单与版本固定）](decisions/0034-asset-catalog-and-package.md)
+- [ADR-0035 IoStore 风格的 I/O 分层与混合寻址（Accepted）](decisions/0035-chunk-and-content-addressing.md)
+- [ADR-0036 EngineHost 内共享资产，World 独立运行（Accepted）](decisions/0036-host-shared-asset-manager.md)
+- [ADR-0037 软资产引用与加载请求句柄（Accepted，接口细节待评审）](decisions/0037-soft-asset-references-and-load-handles.md)
+- [ADR-0038 稳定资产记录与内容热重载（Accepted）](decisions/0038-stable-asset-records.md)
+- [ADR-0039 统一任务调度与 Taskflow 验证（Accepted，待实施）](decisions/0039-task-execution.md)
+- [ADR-0040 通用派生缓存与缓存域隔离（Accepted，待实施）](decisions/0040-derived-data-cache.md)
+- [ADR-0041 多根资产域与选择性 Cook（Accepted，待实施）](decisions/0041-asset-domains-and-cook.md)
+- [ADR-0042 领域加载、持有与闲置回收（Accepted，待实施）](decisions/0042-asset-loading-and-residency.md)
+- [ADR-0043 按块合并请求与独立取消（Accepted，待实施）](decisions/0043-chunk-dispatch.md)
+- [ADR-0044 资产自动导入与领域更新（Accepted，待实施）](decisions/0044-asset-editing.md)
+- [ADR-0045 独立目录、Plugin 交付与 Shipping（Accepted，待实施）](decisions/0045-shipping.md)
+- [ADR-0046 开发期共享库归属（Accepted，待接线）](decisions/0046-developer-libraries.md)
 - [ADR-0001：采用 CMake](decisions/0001-adopt-cmake.md)
 - [ADR-0002：采用 EngineHost](decisions/0002-name-engine-host.md)
 - [ADR-0003：采用 Service + Context，不使用 Subsystem](decisions/0003-no-subsystem-service-context.md)

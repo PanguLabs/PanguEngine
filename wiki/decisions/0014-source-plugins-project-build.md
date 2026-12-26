@@ -2,6 +2,7 @@
 
 > Status: Accepted（设计决策；不等于工具及五平台验收已实现）
 > 日期：2026-11-04
+> 部分修订（2026-12-26）：[ADR-0041](0041-asset-domains-and-cook.md) 扩展新模式的 Plugin.toml 资产声明，以下只含身份元数据的限定保留为旧格式历史。严格校验、发现、显式启用与实际编译链接规则保持有效。
 > 替代范围：[ADR-0013](0013-native-build-abi-boundary.md) 的独立 **Pangu** 原生 Plugin/SDK 二进制交付及装载前 Preflight 路线；部分修订 [ADR-0010](0010-unified-cpp-module-entry.md) 的同一交付范围
 > 设计依据：[源码 Plugin 与独立 Project 构建设计](../../docs/superpowers/specs/2026-11-02-source-plugins-project-build-design.md)
 

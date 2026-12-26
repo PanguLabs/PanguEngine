@@ -1,7 +1,7 @@
 # Architecture Decision Records (ADR)
 
 > 状态：规范性索引
-> 更新：2026-11-08
+> 更新：2026-12-26
 
 本目录记录影响架构长期演化的重要决策，包括备选方案、选择原因、后果及被替代关系。**ADR 不是子系统的第二份详细规范**；日常实施以相应 Foundation/Core/Runtime 文档为准。
 
@@ -37,6 +37,24 @@
 | [0026](0026-prefab-instance-overrides.md) | Prefab 源更新保留显式实例覆盖，删除冲突须在发布前解决 | Accepted（首版已实施） | [SceneGraph 规格中的 Prefab 章节](../../docs/superpowers/specs/2026-12-12-ecs-scene-graph-design.md#prefab-实例化源更新与覆盖) |
 | [0027](0027-module-declaration-use.md) | 事务数据声明与 Module 卸载接纳保护 | Accepted（首版已实施） | [Module API](../core/module-api.md) |
 | [0028](0028-desktop-window-routing.md) | 桌面消息泵与输入所有权 | Accepted（Windows 首版已实施） | [桌面窗口](../runtime/window.md) |
+| [0029](0029-asset-identity-and-catalog.md) | 项目资产身份与发布目录 | Accepted（仅 2B，待实施） | [资产系统](../runtime/assets.md) |
+| [0030](0030-asset-product-identity.md) | 多产品身份与子标识分配 | Accepted（待实施） | [资产系统](../runtime/assets.md#产品身份已确定) |
+| [0031](0031-asset-registry-and-database.md) | 作者资产索引与构建数据库 | Accepted，仅索引与缓存封装 | [资产系统](../runtime/assets.md#作者索引与构建数据库) |
+| [0032](0032-asset-importer-and-builder.md) | 资产导入器、构建器与源码 Plugin 接入 | Accepted，仅内建处理职责 | [资产系统](../runtime/assets.md#导入器与构建器) |
+| [0033](0033-runtime-asset-manager.md) | 运行时资产会话与产品句柄 | 部分由 [0036](0036-host-shared-asset-manager.md) 替代 | [资产系统](../runtime/assets.md#运行时资产管理) |
+| [0034](0034-asset-catalog-and-package.md) | 运行时资产目录与产品包 | Accepted，仅构建期清单与版本固定 | [资产系统](../runtime/assets.md#发布目录与产品包) |
+| [0035](0035-chunk-and-content-addressing.md) | IoStore 风格的 I/O 分层与混合寻址 | Accepted（待实施） | [资产系统](../runtime/assets.md#构建缓存与内容存储) |
+| [0036](0036-host-shared-asset-manager.md) | EngineHost 内共享资产，World 独立运行 | Accepted（待实施） | [资产系统](../runtime/assets.md#运行时资产管理) |
+| [0037](0037-soft-asset-references-and-load-handles.md) | 软资产引用与加载请求句柄 | Accepted（职责和名称，待实施） | [资产系统](../runtime/assets.md#身份所有权和借用) |
+| [0038](0038-stable-asset-records.md) | 稳定资产记录与内容热重载 | Accepted（待实施） | [资产系统](../runtime/assets.md#稳定记录与内容更新) |
+| [0039](0039-task-execution.md) | 统一任务调度与 Taskflow 验证 | Accepted（待实施） | [规范](../core/task-system.md) |
+| [0040](0040-derived-data-cache.md) | 通用派生缓存与缓存域隔离 | Accepted（待实施） | [规范](../foundation/derived-data-cache.md) |
+| [0041](0041-asset-domains-and-cook.md) | 多根资产域与选择性 Cook | Accepted（待实施） | [规范](../runtime/assets.md) |
+| [0042](0042-asset-loading-and-residency.md) | 领域加载、持有与闲置回收 | Accepted（待实施） | [规范](../runtime/assets.md) |
+| [0043](0043-chunk-dispatch.md) | 按块合并请求与独立取消 | Accepted（待实施） | [规范](../runtime/io-system.md) |
+| [0044](0044-asset-editing.md) | 资产自动导入与领域更新 | Accepted（待实施） | [规范](../runtime/asset-editor.md) |
+| [0045](0045-shipping.md) | 独立目录、Plugin 交付与 Shipping | Accepted（待实施） | [规范](../foundation/shipping.md) |
+| [0046](0046-developer-libraries.md) | 开发期共享库归属 | Accepted（待接线） | [构建系统](../foundation/build-system.md#developer-共享开发库) |
 
 ## 推荐格式
 

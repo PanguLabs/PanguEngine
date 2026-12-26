@@ -27,6 +27,21 @@ function(pangu_add_render_assets projectTarget projectRoot projectJson)
         if(missing OR count EQUAL 0)
             continue()
         endif()
+        set(meshOptions)
+        if(field STREQUAL "meshes")
+            # 外层 Ninja 需在补丁变化时重新配置宿主工具，不能只跟踪旧可执行文件。
+            set(forgeRoot "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../Source/ThirdParty/TheForge")
+            set(geometryPatch "${forgeRoot}/Patch/0004-asset-pipeline-deterministic-geometry.patch")
+            file(READ "${geometryPatch}" patchText)
+            string(SHA256 patchHash "${patchText}")
+            set(meshOptions "-DgeometryPatchHash=${patchHash}")
+            set_property(
+                DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+                "${geometryPatch}"
+                "${forgeRoot}/Repo/Common_3/Tools/AssetPipeline/src/AssetPipeline.cpp"
+                "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../BuildTools/ForgeAssetPipeline/CMakeLists.txt"
+            )
+        endif()
         math(EXPR last "${count}-1")
         foreach(i RANGE 0 ${last})
             string(
@@ -63,13 +78,7 @@ function(pangu_add_render_assets projectTarget projectRoot projectJson)
             get_property(assetTool GLOBAL PROPERTY PANGU_RENDER_ASSET_TOOL_EXECUTABLE)
             set(deps)
             if(kind STREQUAL "mesh")
-                set_property(
-                    DIRECTORY
-                    APPEND
-                    PROPERTY
-                        CMAKE_CONFIGURE_DEPENDS
-                            "${source}"
-                )
+                set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}")
                 execute_process(
                     COMMAND
                         "${assetTool}" mesh "${projectRoot}/Assets" "${key}"
@@ -94,7 +103,7 @@ function(pangu_add_render_assets projectTarget projectRoot projectJson)
                 COMMAND
                     "${CMAKE_COMMAND}" "-DassetRoot=${projectRoot}/Assets" "-Dkey=${key}" "-Dkind=${kind}"
                     "-Droot=${root}" "-Drelative=${relative}" "-Dstate=${state}" "-Dconverter=${converter}"
-                    "-Dtool=${tool}" "-DassetTool=${assetTool}" -P "${driver}"
+                    "-Dtool=${tool}" "-DassetTool=${assetTool}" ${meshOptions} -P "${driver}"
                 DEPENDS
                     "${source}"
                     ${deps}
