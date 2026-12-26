@@ -66,7 +66,10 @@ ctest --preset windows-full -R '^BuildTools[.]PanguBuildTool[.]AssetBatch$' --no
 ctest --preset windows-full -R 'SceneRecovery[.]' --no-tests=error --output-on-failure
 ```
 
-- [ ] 归档各项实测结果、提交与未覆盖范围，完成评审后按仓库规则清理临时工作区。
+- [x] 归档各项实测结果、提交与未覆盖范围。
+- [x] 清理临时工作区 `asset-stage-zero/` 和 `2026-12-26-asset-stage-zero/`。
+
+**收尾**：评审修复提交 `5233cfe6` 随功能分支压缩合入 `main`（`25d06884`），两者文件树一致。合并后 Windows 定向复验 A、C、D 共 11/11 通过；B 的验收记录见下文，合并后未重复执行。未运行全量测试。
 
 ## 写入器补丁复验（2026-12-26）
 
