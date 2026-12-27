@@ -2,6 +2,8 @@
 
 > Partially Frozen · 2026-12-26 · [资产域与 Cook](../decisions/0041-asset-domains-and-cook.md)、[加载与驻留](../decisions/0042-asset-loading-and-residency.md)已确认。既有实现仍按各领域部署，新契约和下文示例尚未完成实施与验收。
 
+阶段 1 的磁盘扫描、产品声明、域检查、依赖图、诊断和可重建分析缓存已接入宿主工具与桌面编辑器的内部适配。现有项目发现、编辑器索引及 Cook 默认入口保留原有格式。DDC、正式资产 Cook 发布、运行时加载、编辑器未保存视图和项目迁移分别在后续阶段验收。[AssetTools](../../Source/Developer/AssetTools/README.md) · [阶段 1 验收](../../docs/superpowers/plans/2026-12-26-asset-stage-one.md)
+
 [设计规格](../../docs/superpowers/specs/2026-12-25-asset-system-design.md) · [编辑器](asset-editor.md) · [任务](../core/task-system.md) · [缓存](../foundation/derived-data-cache.md) · [I/O](io-system.md) · [发行](../foundation/shipping.md)
 
 资产系统要让作者可以移动文件、复用材质、查明依赖，并让构建工具和游戏对同一个引用得出相同结论。以 OriginGame 为例，移动砖纹理后，左面板仍应显示砖纹，滑动门仍应使用自己的瓷砖材质。损坏的纹理应能追溯到引用它的场景和字段。

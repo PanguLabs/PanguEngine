@@ -3,7 +3,7 @@
 #include <array>
 #include <cstdint>
 
-namespace pg::build::project
+namespace pg::asset_tools
 {
 struct AssetCaseFoldRange
 {
@@ -228,4 +228,4 @@ inline constexpr auto kAssetCaseFoldRanges = std::to_array<AssetCaseFoldRange>({
     {.First = 0x1E900, .Last = 0x1E921, .Stride = 1, .Delta = 34},
 });
 // clang-format on
-} // namespace pg::build::project
+} // namespace pg::asset_tools

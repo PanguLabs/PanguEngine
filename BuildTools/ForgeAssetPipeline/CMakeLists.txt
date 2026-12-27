@@ -191,7 +191,8 @@ target_include_directories(
         "${ozz}/src"
 )
 target_include_directories(ForgeAssetPipeline SYSTEM PUBLIC "${CMAKE_CURRENT_BINARY_DIR}")
-target_include_directories(PanguRenderAssetTool PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../PanguBuildTool/Private")
+target_include_directories(PanguRenderAssetTool PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../PanguBuildTool/Private"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Source/Runtime/Foundation/Public")
 target_include_directories(
     PanguRenderAssetTool SYSTEM PRIVATE
     "${common}/Graphics/Interfaces"

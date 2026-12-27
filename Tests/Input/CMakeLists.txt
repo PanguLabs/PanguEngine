@@ -100,6 +100,11 @@ target_link_libraries(PanguWorldInputTests PRIVATE PanguBuildOptions Pangu::Appl
 pangu_stage_host_runtime(TARGET PanguWorldInputTests)
 pangu_register_gtest(TARGET PanguWorldInputTests AREA input BOUNDARY integration TIER precommit)
 
+set(inputDeploymentTimeout 1800)
+if(APPLE AND NOT IOS)
+    # SMB 源码上的多轮严格 Git 校验使实测时间超过 1800 秒。
+    set(inputDeploymentTimeout 2700)
+endif()
 pangu_register_test(
     NAME Input.Deployment
     COMMAND "${CMAKE_COMMAND}" "-DengineSource=${PROJECT_SOURCE_DIR}" "-Dtool=${inputCookTool}"
@@ -109,5 +114,5 @@ pangu_register_test(
         "-DPANGU_ENGINE_ALLOW_LOCAL_OVERRIDE=${PANGU_ENGINE_ALLOW_LOCAL_OVERRIDE}"
         "-DPANGU_TEST_BUILD_JOBS=${PANGU_TEST_BUILD_JOBS}" -P "${CMAKE_CURRENT_SOURCE_DIR}/Deployment.cmake"
     AREA input BOUNDARY integration TIER full REQUIRES subprocess nested-build
-    PROCESSORS "${PANGU_TEST_BUILD_JOBS}" TIMEOUT 1800
+    PROCESSORS "${PANGU_TEST_BUILD_JOBS}" TIMEOUT "${inputDeploymentTimeout}"
 )

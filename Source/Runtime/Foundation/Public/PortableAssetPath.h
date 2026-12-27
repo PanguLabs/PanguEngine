@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -93,6 +94,56 @@ enum class AssetPathError : std::uint8_t
     kCMakeList,
     kExtension,
 };
+
+inline constexpr std::size_t kForgeHostBufferPathBytes = 512;
+
+[[nodiscard]] inline bool IsForgeHostBufferPath(const std::filesystem::path& path)
+{
+    return path.generic_u8string().size() < kForgeHostBufferPathBytes;
+}
+
+// glTF 的外部缓冲路径先按 URI 解码，再交给宿主的路径边界检查。
+[[nodiscard]] inline std::optional<std::string> DecodeGltfExternalUri(std::string_view uri)
+{
+    const auto hex = [](char digit)
+    {
+        constexpr std::string_view kDigits = "0123456789abcdefABCDEF";
+        const auto pos = kDigits.find(digit);
+        if (pos == std::string_view::npos)
+        {
+            return -1;
+        }
+        return static_cast<int>(pos >= 16 ? pos - 6 : pos);
+    };
+    std::string path;
+    path.reserve(uri.size());
+    while (!uri.empty())
+    {
+        char value = uri.front();
+        uri.remove_prefix(1);
+        if (value == '%')
+        {
+            if (uri.size() < 2)
+            {
+                return std::nullopt;
+            }
+            const int high = hex(uri.front());
+            const int low = hex(uri.at(1));
+            if (high < 0 || low < 0)
+            {
+                return std::nullopt;
+            }
+            value = static_cast<char>((high * 16) + low);
+            uri.remove_prefix(2);
+        }
+        if (value == '\0')
+        {
+            return std::nullopt;
+        }
+        path.push_back(value == '\\' ? '/' : value);
+    }
+    return path;
+}
 
 [[nodiscard]] inline bool IsCMakeFileListPath(const std::filesystem::path& path)
 {

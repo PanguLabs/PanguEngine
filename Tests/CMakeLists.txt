@@ -99,6 +99,15 @@ pangu_add_build_tools_tests(
 pangu_add_build_tools_tests(
     TOOL_NAME PanguBuildTool
     SOURCE_DIR "${PROJECT_SOURCE_DIR}/BuildTools/PanguBuildTool"
+    GROUP AssetTools
+    BOUNDARY integration
+    TIER precommit
+    BUILD_TARGETS PanguAssetToolsTests PanguBuildTool
+    TEST_REGEX "^PanguAssetToolsTests[.]"
+)
+pangu_add_build_tools_tests(
+    TOOL_NAME PanguBuildTool
+    SOURCE_DIR "${PROJECT_SOURCE_DIR}/BuildTools/PanguBuildTool"
     GROUP PluginCli
     BOUNDARY system
     TIER precommit

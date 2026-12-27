@@ -1,6 +1,7 @@
 #include "RenderAssetInputs.h"
 #include "PathEncoding.h"
 #include "RenderAssetUri.h"
+#include <PortableAssetPath.h>
 #include <expected>
 #include <filesystem>
 #include <ios>
@@ -197,7 +198,8 @@ std::expected<Paths, std::string> LoadBuffers(const fs::path& root, const fs::pa
                                    " cannot be represented in CMake file lists: semicolons, line breaks or unequal "
                                    "square bracket counts in path components");
         }
-        if (PathToUtf8(logical, true).size() >= FS_MAX_PATH)
+        static_assert(asset::kForgeHostBufferPathBytes == FS_MAX_PATH);
+        if (!asset::IsForgeHostBufferPath(logical))
         {
             return std::unexpected("External buffer exceeds Forge FS_MAX_PATH");
         }

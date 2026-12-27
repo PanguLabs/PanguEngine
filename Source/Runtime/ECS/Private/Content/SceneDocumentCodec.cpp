@@ -296,7 +296,7 @@ Json WriteOverride(const OverrideRecord& record)
     };
 }
 
-std::expected<SceneDocument, ContentIssue> DecodeJson(const Json& input)
+std::expected<SceneDocument, ContentIssue> DecodeJson(const Json& input, unsigned version)
 {
     ContentIssue failure{};
     Reader root(&input, failure);
@@ -309,7 +309,7 @@ std::expected<SceneDocument, ContentIssue> DecodeJson(const Json& input)
     root.Context().SourceAsset = document.Asset;
 
     std::map<PlacementId, AssetId> assets;
-    if (!root.At("version").ReadVersion(kDocumentVersion) || !root.At("kind").ReadKind(document.Kind, kDocumentKinds) ||
+    if (!root.At("version").ReadVersion(version) || !root.At("kind").ReadKind(document.Kind, kDocumentKinds) ||
         !ReadDeclarations(root.At("nodes"), document.Nodes, &ContentIssue::Node, ReadNode) ||
         !root.At("placements")
              .ReadArray(document.Placements, [&](Reader entry, DocumentPlacement& placement)
@@ -382,12 +382,23 @@ std::expected<SceneDocument, ContentIssue> DecodeSceneDocument(std::string_view 
     {
         return std::unexpected(std::move(parsed).error());
     }
-    return DecodeJson(*parsed);
+    return DecodeJson(*parsed, kDocumentVersion);
 }
 
-std::expected<std::string, ContentIssue> EncodeSceneDocument(const SceneDocument& document)
+std::expected<SceneDocument, ContentIssue> DecodeSceneSourceV2(const Json& document)
 {
-    const Json output = {
+    constexpr unsigned kCatalogDocumentVersion = 2;
+    return DecodeJson(document, kCatalogDocumentVersion);
+}
+
+std::expected<SceneDocument, ContentIssue> DecodeSceneDocumentValue(const Json& document)
+{
+    return DecodeJson(document, kDocumentVersion);
+}
+
+Json EncodeSceneDocumentValue(const SceneDocument& document)
+{
+    return {
         {"version", kDocumentVersion},
         {"kind", WriteKind(document.Kind, kDocumentKinds)},
         {"asset", WriteId(document.Asset)},
@@ -395,7 +406,12 @@ std::expected<std::string, ContentIssue> EncodeSceneDocument(const SceneDocument
         {"placements", WriteArray(document.Placements, WritePlacement)},
         {"overrides", WriteArray(document.Overrides, WriteOverride)},
     };
-    auto validated = DecodeJson(output);
+}
+
+std::expected<std::string, ContentIssue> EncodeSceneDocument(const SceneDocument& document)
+{
+    const auto output = EncodeSceneDocumentValue(document);
+    auto validated = DecodeJson(output, kDocumentVersion);
     if (!validated)
     {
         return std::unexpected(std::move(validated.error()));

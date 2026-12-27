@@ -190,6 +190,11 @@ if(TARGET PanguDesktopHostTests)
     set(mobileParity "${CMAKE_CURRENT_BINARY_DIR}/../Input/Parity")
     add_dependencies(PanguDesktopHostTests PanguInputParityAssets)
     target_sources(PanguDesktopHostTests PRIVATE MobileInputTests.cpp MobileSessionTests.cpp)
+    if(NOT WIN32)
+        # MobileSessionTests 以纯值 Android 触点流验证位置和生命周期。
+        target_sources(PanguDesktopHostTests PRIVATE
+            "${PROJECT_SOURCE_DIR}/Source/Runtime/Window/Private/Android/Touch.cpp")
+    endif()
     target_include_directories(PanguDesktopHostTests PRIVATE "${PROJECT_SOURCE_DIR}/Source/Runtime/Application/Private")
     target_compile_definitions(PanguDesktopHostTests PRIVATE "PG_MOBILE_PARITY_ASSETS=\"${mobileParity}/CompiledAssets\"")
     target_link_libraries(PanguDesktopHostTests PRIVATE Pangu::Input)

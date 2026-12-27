@@ -78,15 +78,42 @@ function(pangu_discover_plugins)
     file(REAL_PATH "${toolRoot}/../../Source/Runtime/Foundation/Public/PortableAssetPath.h" assetPathHeader)
     get_filename_component(sceneSource "${toolRoot}/../../Source/Runtime/ECS" ABSOLUTE)
     get_filename_component(inputSource "${toolRoot}/../../Source/Runtime/Input" ABSOLUTE)
+    get_filename_component(assetSource "${toolRoot}/../../Source/Developer/AssetTools" ABSOLUTE)
     set(thirdParty "${toolRoot}/../../Source/ThirdParty/TomlPlusPlus")
     file(REAL_PATH "${thirdParty}" thirdParty)
     file(REAL_PATH "${toolRoot}/../../Source/ThirdParty/NlohmannJson" jsonSource)
     set(toolInputs
         "${toolRoot}/CMakeLists.txt"
         "${toolRoot}/Private/Main.cpp"
+        "${toolRoot}/Private/AssetInspection.cpp"
+        "${toolRoot}/Private/AssetInspection.h"
         "${toolRoot}/Private/BuildLayout.h"
         "${platformHeader}"
         "${assetPathHeader}"
+        "${assetSource}/CMakeLists.txt"
+        "${assetSource}/Private/AssetFileSystem.cpp"
+        "${assetSource}/Private/AssetFileSystem.h"
+        "${assetSource}/Private/AssetIdentity.cpp"
+        "${assetSource}/Private/AssetPath.cpp"
+        "${assetSource}/Private/AssetRegistry.cpp"
+        "${assetSource}/Private/AssetDomains.cpp"
+        "${assetSource}/Private/AssetDomains.h"
+        "${assetSource}/Private/AssetGraphs.cpp"
+        "${assetSource}/Private/AssetGraphs.h"
+        "${assetSource}/Private/AssetDatabase.cpp"
+        "${assetSource}/Private/AssetDatabase.h"
+        "${assetSource}/Private/AssetScan.cpp"
+        "${assetSource}/Private/AssetAnalysis.h"
+        "${assetSource}/Private/AssetAnalysisJson.h"
+        "${assetSource}/Private/NativeAssets.cpp"
+        "${assetSource}/Private/ExternalAssets.cpp"
+        "${assetSource}/Private/AssetCaseFolding.h"
+        "${assetSource}/Private/AssetUnicodeNormalization.h"
+        "${assetSource}/Public/AssetAnalysisTypes.h"
+        "${assetSource}/Public/AssetIdentity.h"
+        "${assetSource}/Public/AssetPath.h"
+        "${assetSource}/Public/AssetRegistry.h"
+        "${assetSource}/Public/AssetScan.h"
         "${toolRoot}/Private/BuildLayout.cpp"
         "${toolRoot}/Private/PathEncoding.h"
         "${toolRoot}/Private/PluginDiscovery.cpp"

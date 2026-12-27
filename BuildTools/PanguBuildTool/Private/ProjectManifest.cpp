@@ -1,6 +1,4 @@
 #include "ProjectManifest.h"
-#include "AssetCaseFolding.h"
-#include "AssetUnicodeNormalization.h"
 #include "MappingIdentity.h"
 #include "PathEncoding.h"
 #include "PluginJson.h"
@@ -12,6 +10,7 @@
 // toml++ 通过公开的聚合头提供解析接口，include-cleaner 无法识别该边界。
 #include <toml++/toml.h> // IWYU pragma: keep
 
+#include <AssetPath.h>
 #include <InputManifest.h>
 #include <InputMapping.h>
 #include <PanguPlatform.h>
@@ -49,6 +48,8 @@ using asset::detail::FoldName;
 using asset::detail::IsPortableAssetComponent;
 using asset::detail::IsReservedDeviceName;
 using asset::detail::IsValidUtf8;
+using asset_tools::FoldAssetCase;
+using asset_tools::FoldAssetPath;
 using plugin::AppendQuoted;
 using plugin::PathToUtf8;
 
@@ -157,87 +158,6 @@ ParsePluginRequests(toml::node_view<const toml::node> node, // NOLINT(misc-inclu
     return requests;
 }
 
-[[nodiscard]] unsigned int CombiningClass(char32_t codepoint)
-{
-    const auto range = std::ranges::lower_bound(kAssetCombiningClasses, codepoint, {}, &AssetCombiningClass::Last);
-    return range != kAssetCombiningClasses.end() && range->First <= codepoint ? range->Class : 0;
-}
-
-void AppendCanonicalCharacter(std::u32string& output, char32_t codepoint)
-{
-    const auto combiningClass = CombiningClass(codepoint);
-    auto position = output.end();
-    while (combiningClass != 0 && position != output.begin() && CombiningClass(*(position - 1)) > combiningClass)
-    {
-        --position;
-    }
-    output.insert(position, codepoint);
-}
-
-void AppendDecomposed(std::u32string& output, char32_t codepoint)
-{
-    constexpr char32_t kHangulBase = 0xAC00;
-    constexpr char32_t kLeadingBase = 0x1100;
-    constexpr char32_t kVowelBase = 0x1161;
-    constexpr char32_t kTrailingBase = 0x11A7;
-    constexpr char32_t kVowelCount = 21;
-    constexpr char32_t kTrailingCount = 28;
-    constexpr char32_t kLeadingStride = kVowelCount * kTrailingCount;
-    constexpr char32_t kSyllableCount = 19 * kLeadingStride;
-    if (codepoint >= kHangulBase && codepoint < kHangulBase + kSyllableCount)
-    {
-        const auto index = codepoint - kHangulBase;
-        output.push_back(kLeadingBase + (index / kLeadingStride));
-        output.push_back(kVowelBase + ((index / kTrailingCount) % kVowelCount));
-        if (const auto trailing = index % kTrailingCount; trailing != 0)
-        {
-            output.push_back(kTrailingBase + trailing);
-        }
-        return;
-    }
-    const auto mapping = std::ranges::lower_bound(kAssetDecompositions, codepoint, {}, &AssetDecomposition::Codepoint);
-    if (mapping != kAssetDecompositions.end() && mapping->Codepoint == codepoint)
-    {
-        for (const auto character : mapping->Mapping)
-        {
-            AppendCanonicalCharacter(output, character);
-        }
-        return;
-    }
-    AppendCanonicalCharacter(output, codepoint);
-}
-
-[[nodiscard]] std::u32string DecomposeAssetName(std::u32string_view name)
-{
-    std::u32string decomposed;
-    decomposed.reserve(name.size());
-    for (const auto codepoint : name)
-    {
-        AppendDecomposed(decomposed, codepoint);
-    }
-    return decomposed;
-}
-
-[[nodiscard]] std::u32string FoldAssetCase(std::u32string key)
-{
-    for (auto& codepoint : key)
-    {
-        const auto range = std::ranges::lower_bound(kAssetCaseFoldRanges, codepoint, {}, &AssetCaseFoldRange::Last);
-        if (range != kAssetCaseFoldRanges.end() && range->First <= codepoint &&
-            (codepoint - range->First) % range->Stride == 0)
-        {
-            codepoint = static_cast<char32_t>(static_cast<std::int32_t>(codepoint) + range->Delta);
-        }
-    }
-    return key;
-}
-
-[[nodiscard]] std::u32string FoldAssetOutput(const fs::path& output)
-{
-    // 部署键需要兼顾大小写和规范等价，JSON 仍保留原始拼写。
-    return DecomposeAssetName(FoldAssetCase(DecomposeAssetName(output.generic_u32string())));
-}
-
 struct DosName
 {
     std::u32string_view Stem;
@@ -317,14 +237,14 @@ struct AssetOutputs
 
     [[nodiscard]] bool Add(const fs::path& output)
     {
-        const auto key = FoldAssetOutput(output);
+        const auto key = FoldAssetPath(output);
         if (Files.contains(key) || Directories.contains(key))
         {
             return false;
         }
         for (auto parent = output.parent_path(); !parent.empty(); parent = parent.parent_path())
         {
-            if (Files.contains(FoldAssetOutput(parent)))
+            if (Files.contains(FoldAssetPath(parent)))
             {
                 return false;
             }
@@ -333,7 +253,7 @@ struct AssetOutputs
         {
             // 保留短名候选的原始字符边界，规范分解可能把单个 OEM 字符拆成多个码点。
             auto component = FoldAssetCase(path.filename().generic_u32string());
-            auto& siblings = Children[FoldAssetOutput(path.parent_path())];
+            auto& siblings = Children[FoldAssetPath(path.parent_path())];
             if (!siblings.contains(component) &&
                 std::ranges::any_of(
                     siblings, [&component](const auto& sibling)
@@ -346,7 +266,7 @@ struct AssetOutputs
         Files.insert(key);
         for (auto parent = output.parent_path(); !parent.empty(); parent = parent.parent_path())
         {
-            Directories.insert(FoldAssetOutput(parent));
+            Directories.insert(FoldAssetPath(parent));
         }
         return true;
     }
@@ -948,7 +868,7 @@ void AppendSceneAssets(std::string& output, std::span<const SceneAssetEntry> ass
     std::error_code error;
     if (fs::exists(requested, error))
     {
-        const auto folded = FoldAssetOutput(name);
+        const auto folded = FoldAssetPath(name);
         fs::path alias;
         for (fs::directory_iterator it(parent, error), end; !error && it != end; it.increment(error))
         {
@@ -957,7 +877,7 @@ void AppendSceneAssets(std::string& output, std::span<const SceneAssetEntry> ass
             {
                 return name;
             }
-            if (FoldAssetOutput(candidate) == folded && fs::equivalent(it->path(), requested, error))
+            if (FoldAssetPath(candidate) == folded && fs::equivalent(it->path(), requested, error))
             {
                 alias = candidate;
             }
@@ -1083,7 +1003,7 @@ std::expected<void, std::string> AssetDirectorySpellings::AddParents(const fs::p
     {
         directory /= component;
         const auto spelling = PathToUtf8(directory, true);
-        const auto [prior, added] = Spellings.try_emplace(FoldAssetOutput(directory), spelling);
+        const auto [prior, added] = Spellings.try_emplace(FoldAssetPath(directory), spelling);
         if (!added && prior->second != spelling)
         {
             return std::unexpected("produces a conflicting directory spelling: " + prior->second + " / " + spelling);

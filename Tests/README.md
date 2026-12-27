@@ -213,3 +213,5 @@ ProjectBehavior 复用启用测试目标的 Game Monolithic 消费图，直接�
 Windows 和 Linux 编辑器实窗验收使用 `cmake -P Tests/SceneGraph/InteractiveEditor.cmake`，Linux GPU 恢复使用 `cmake -P Tests/SceneGraph/WaylandRecovery.cmake`。两项均不注册 CTest，详见[执行说明](SceneGraph/README.md)。Windows 交互验收由 PowerShell 驱动，使用隔离的 OriginGame 项目和生产构建图，按实际客户区识别控件和采样场景。
 
 用例目录保留完整 CTest 名称，例如 `Tests/PluginIntegration.BuildToolConfigure/`、`Tests/TestInfrastructure.Registration/` 和 `Tests/Renderer.ProjectShaders/`。目录名中无法直接作为文件名的字符替换为 `_`。同级 `.owner` 文件记录完整 CTest 名称，配置或发现时检查目录归属。BuildTools 的独立测试图位于 `Tests/<工具名>/`，各工具组在 `Tests/BuildTools.<工具名>.<组名>/` 写入 `ctest.log` 和 CTest 生成的 `result.xml`。
+
+资产扫描宿主组通过 `-R '^BuildTools[.]PanguBuildTool[.]AssetTools$' --no-tests=error` 选择。内层 `AssetInspection.DiskView` 与[编辑器组](SceneGraph/README.md)独立运行并检查同一预期，构建侧复用子进程验证冷写和热读。`AssetInspection.ScanCosts` 在其用例的 `SourceTree/scan-costs.json` 记录 OriginGame 同构夹具及含 1,000 对纹理与伴随文件的夹具在冷扫描、无变化及单文件等长修改后的计数、阶段耗时、缓存大小与进程峰值常驻内存。时间与内存只建立基线。

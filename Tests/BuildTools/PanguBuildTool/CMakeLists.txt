@@ -54,12 +54,29 @@ target_link_libraries(
         PanguPluginDiscovery
         ThirdParty::GoogleTestMain
 )
-foreach(target IN ITEMS PanguPluginManifestTests PanguPluginDiscoveryTests)
+add_executable(
+    PanguAssetToolsTests
+    AssetIdentityTests.cpp AssetScanTests.cpp AssetAnalysisTests.cpp AssetRegistryTests.cpp AssetDomainTests.cpp
+    AssetGraphTests.cpp AssetDatabaseTests.cpp AssetInspectionTests.cpp
+)
+add_executable(PanguAssetDatabaseWorker AssetDatabaseWorker.cpp)
+target_include_directories(PanguAssetDatabaseWorker PRIVATE "${PANGU_ENGINE_ROOT}/Tests/Support")
+target_link_libraries(PanguAssetDatabaseWorker PRIVATE
+    PanguAssetInspection PanguAssetTools ThirdParty::GoogleTest ThirdParty::NlohmannJson)
+target_compile_options(PanguAssetDatabaseWorker PRIVATE -fno-exceptions)
+add_dependencies(PanguAssetToolsTests PanguAssetDatabaseWorker)
+target_compile_definitions(PanguAssetToolsTests PRIVATE
+    "PANGU_ASSET_DATABASE_WORKER=\"$<TARGET_FILE:PanguAssetDatabaseWorker>\"")
+target_include_directories(PanguAssetToolsTests PRIVATE "${PANGU_ENGINE_ROOT}/Source/Developer/AssetTools/Private")
+target_link_libraries(PanguAssetToolsTests PRIVATE
+    PanguAssetInspection PanguAssetTools ThirdParty::GoogleTestMain ThirdParty::NlohmannJson)
+foreach(target IN ITEMS PanguPluginManifestTests PanguPluginDiscoveryTests PanguAssetToolsTests)
     target_include_directories("${target}" PRIVATE "${PANGU_ENGINE_ROOT}/Tests/Support")
     target_compile_options("${target}" PRIVATE -fno-exceptions)
 endforeach()
 pangu_register_gtest(TARGET PanguPluginManifestTests BOUNDARY unit AREA build TIER fast)
 pangu_register_gtest(TARGET PanguPluginDiscoveryTests BOUNDARY integration AREA build TIER precommit)
+pangu_register_gtest(TARGET PanguAssetToolsTests BOUNDARY integration AREA build TIER precommit REQUIRES subprocess)
 pangu_register_test(
     NAME PluginCli
     COMMAND

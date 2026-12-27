@@ -34,7 +34,9 @@ pangu_register_test(
 )
 
 if(TARGET PanguSceneEditorCore)
-    add_executable(PanguSceneEditorCoreTests AssetIndexTests.cpp EditingTests.cpp PlayTests.cpp SceneSwitchTests.cpp)
+    add_executable(PanguSceneEditorCoreTests
+        AssetIndexTests.cpp AssetRegistryParityTests.cpp EditingTests.cpp PlayTests.cpp SceneSwitchTests.cpp)
+    target_include_directories(PanguSceneEditorCoreTests PRIVATE "${PROJECT_SOURCE_DIR}/Tests/Support")
     target_link_libraries(PanguSceneEditorCoreTests PRIVATE PanguBuildOptions PanguSceneEditorCore ThirdParty::GoogleTestMain)
     set_target_properties(PanguSceneEditorCoreTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/Bin")
     pangu_stage_host_runtime(TARGET PanguSceneEditorCoreTests)

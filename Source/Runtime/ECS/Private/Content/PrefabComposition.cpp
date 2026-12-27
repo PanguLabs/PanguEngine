@@ -512,8 +512,7 @@ void Composer::SetField(FieldState& field, const FieldValue& value, const FieldD
         return;
     }
     const auto* reference = std::get_if<ReferenceValue>(&value.Data);
-    auto recipe = reference == nullptr ? ReadLiteral(location.Field, description, std::get<std::string>(value.Data))
-                                       : ReadReference(location.Field, description, *reference);
+    auto recipe = DecodeSceneField(location.Field, description, value);
     if (reference != nullptr)
     {
         location.Target = reference->Target;
@@ -764,6 +763,20 @@ Composition Composer::Run(AssetId root)
     return std::move(Result);
 }
 } // namespace
+
+std::expected<FieldRecipe, ContentIssueReason> DecodeSceneField(FieldId field, const FieldDescription& description,
+                                                                const FieldValue& value)
+{
+    if (!value.Type.IsValid() || value.Type != description.Type)
+    {
+        return std::unexpected(ContentIssueReason::kIncompatibleField);
+    }
+    if (const auto* reference = std::get_if<ReferenceValue>(&value.Data))
+    {
+        return ReadReference(field, description, *reference);
+    }
+    return ReadLiteral(field, description, std::get<std::string>(value.Data));
+}
 
 Composition ComposePrefab(AssetId root, ContentSource& source, const FieldSchema& schema)
 {

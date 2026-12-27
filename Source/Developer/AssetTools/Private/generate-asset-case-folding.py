@@ -38,7 +38,7 @@ def write_case_folding(directory):
         "#include <array>",
         "#include <cstdint>",
         "",
-        "namespace pg::build::project",
+        "namespace pg::asset_tools",
         "{",
         "struct AssetCaseFoldRange",
         "{",
@@ -57,7 +57,7 @@ def write_case_folding(directory):
         f"    {{.First = 0x{first:04X}, .Last = 0x{last:04X}, .Stride = {stride}, .Delta = {delta}}},"
         for first, last, stride, delta in ranges
     )
-    lines.extend(["});", "// clang-format on", "} // namespace pg::build::project", ""])
+    lines.extend(["});", "// clang-format on", "} // namespace pg::asset_tools", ""])
     (directory / "AssetCaseFolding.h").write_text("\n".join(lines), encoding="utf-8", newline="\n")
 
 
@@ -90,7 +90,7 @@ def write_normalization(directory):
         "#include <array>",
         "#include <string_view>",
         "",
-        "namespace pg::build::project",
+        "namespace pg::asset_tools",
         "{",
         "struct AssetCombiningClass",
         "{",
@@ -119,7 +119,7 @@ def write_normalization(directory):
         f'    {{.Codepoint = 0x{code:04X}, .Mapping = U"{fully_decompose(code)}"}},'
         for code in decompositions
     )
-    lines.extend(["});", "// clang-format on", "} // namespace pg::build::project", ""])
+    lines.extend(["});", "// clang-format on", "} // namespace pg::asset_tools", ""])
     (directory / "AssetUnicodeNormalization.h").write_text("\n".join(lines), encoding="utf-8", newline="\n")
 
 

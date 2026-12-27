@@ -3,7 +3,7 @@
 #include <array>
 #include <string_view>
 
-namespace pg::build::project
+namespace pg::asset_tools
 {
 struct AssetCombiningClass
 {
@@ -2511,4 +2511,4 @@ inline constexpr auto kAssetDecompositions = std::to_array<AssetDecomposition>({
     {.Codepoint = 0x2FA1D, .Mapping = U"\U0002A600"},
 });
 // clang-format on
-} // namespace pg::build::project
+} // namespace pg::asset_tools

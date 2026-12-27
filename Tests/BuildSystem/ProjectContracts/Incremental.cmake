@@ -7,7 +7,7 @@ include("${PANGU_ENGINE_SOURCE_DIR}/Tests/BuildSystem/Fixtures/BehaviorFixture.c
 set(PANGU_META_HOST_BUILD_ROOT "${PANGU_TEST_ROOT}/Tests")
 _pangu_prepare_behavior_fixture()
 
-# 仅复制待变更的构建工具及其头依赖；Engine Runtime 始终使用真实共享源码。
+# 复制待变更的构建工具及其源码和头文件依赖。Engine Runtime 仍使用共享源码。
 set(mirror "${PANGU_TEST_ROOT}/ToolMirror")
 file(
     MAKE_DIRECTORY
@@ -21,6 +21,7 @@ file(
     DESTINATION "${mirror}/cmake"
 )
 file(COPY "${PANGU_ENGINE_SOURCE_DIR}/BuildTools/PanguBuildTool" DESTINATION "${mirror}/BuildTools")
+file(COPY "${PANGU_ENGINE_SOURCE_DIR}/Source/Developer/AssetTools" DESTINATION "${mirror}/Source/Developer")
 set(platformHeader "Source/Runtime/Foundation/Public/PanguPlatform.h")
 file(COPY "${PANGU_ENGINE_SOURCE_DIR}/${platformHeader}" DESTINATION "${mirror}/Source/Runtime/Foundation/Public")
 file(COPY "${PANGU_ENGINE_SOURCE_DIR}/Source/Runtime/Foundation/Public/PortableAssetPath.h"
@@ -136,7 +137,10 @@ if(CMAKE_HOST_WIN32)
     set(executableSuffix .exe)
 endif()
 set(tool "${binary}/BuildTools/PanguBuildTool/PanguBuildTool${executableSuffix}")
-foreach(toolInput IN ITEMS BuildTools/PanguBuildTool/Private/PluginJson.cpp "${platformHeader}" "${windowHeader}"
+foreach(toolInput IN ITEMS BuildTools/PanguBuildTool/Private/PluginJson.cpp
+        BuildTools/PanguBuildTool/Private/AssetInspection.cpp
+        Source/Developer/AssetTools/Private/AssetPath.cpp Source/Developer/AssetTools/Private/AssetFileSystem.cpp
+        "${platformHeader}" "${windowHeader}"
         "${cookSource}/Private/Content/SceneDocumentCodec.cpp" "${inputSource}/Private/Content/InputRecipe.cpp")
     file(
         TIMESTAMP "${tool}"

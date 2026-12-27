@@ -121,6 +121,15 @@ target_include_directories(PanguInputCookCore PUBLIC "${inputSource}/Public" "${
 target_compile_options(PanguInputCookCore PRIVATE -fno-exceptions)
 target_link_libraries(PanguInputCookCore PRIVATE ThirdParty::NlohmannJson)
 target_link_libraries(PanguBuildTool PRIVATE PanguInputCookCore)
+add_subdirectory(
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Source/Developer/AssetTools"
+    "${CMAKE_CURRENT_BINARY_DIR}/Developer/AssetTools"
+)
+add_library(PanguAssetInspection OBJECT Private/AssetInspection.cpp)
+target_include_directories(PanguAssetInspection PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Private")
+target_compile_options(PanguAssetInspection PRIVATE -fno-exceptions)
+target_link_libraries(PanguAssetInspection PRIVATE PanguAssetTools)
+target_link_libraries(PanguBuildTool PRIVATE PanguAssetInspection PanguAssetTools)
 add_executable(PanguProjectBuildLauncher Private/ProjectBuildLauncher.cpp)
 target_link_libraries(PanguBuildTool PRIVATE ThirdParty::NlohmannJson)
 target_link_libraries(PanguProjectBuildLauncher PRIVATE ThirdParty::NlohmannJson)

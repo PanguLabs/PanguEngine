@@ -247,6 +247,18 @@ std::expected<Binding, MappingError> ReadBinding(MappingId id, std::size_t index
 }
 } // namespace
 
+std::expected<MappingContext, MappingError> ReadSourceMappingV2(MappingId id, const Json& document)
+{
+    for (const auto& [key, value] : document.items())
+    {
+        if (key != "version" && key != "asset" && key != "tags" && key != "block" && key != "bindings")
+        {
+            return std::unexpected(MakeMappingError(id, {}, key, "unknown mapping field"));
+        }
+    }
+    return ReadMapping(id, document);
+}
+
 Json WriteBinding(const Binding& binding)
 {
     // 调用方已通过 Validate，使用与源解码相同的枚举词表。

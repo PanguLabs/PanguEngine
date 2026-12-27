@@ -1,5 +1,7 @@
 # 桌面场景编辑器验收
 
+`PanguSceneEditorCoreTests.AssetRegistryParity.DiskView` 在每个桌面的 Engine 测试图中实际链接并调用只读 `AssetRegistryView`。用例在独立目录写出 OriginGame 同构的新版场景、Prefab、材质、纹理和输入映射，对照与宿主组共用的文件、身份、产品、边及错误位置预期，覆盖搬移、删除、错误覆盖与恢复，并核对每轮作者源及缓存目录。它可无 GPU 和无窗口运行。先构建对应的 `<platform>-full`，然后以 `-R '^PanguSceneEditorCoreTests[.]AssetRegistryParity[.]' --no-tests=error` 单独执行。原有 `AssetIndex` 用例继续验证旧格式。
+
 交互验收和 Wayland GPU 恢复均由 `cmake -P` 显式运行，不注册到 CTest，也不随 Full 执行。在已提交且干净的工作区设置 `LLVM_ROOT`，准备 CMake 4、Ninja 和对应平台工具链。两个入口各自复制 OriginGame、锁定当前提交并构建，无需预先运行 CTest。请与共享相同构建目录或桌面的其他任务串行执行。可在 `-P` 前传 `-DPANGU_TEST_BUILD_JOBS=4` 指定并行度，Windows 默认 4，Linux 默认 8。重复运行会刷新各自目录，请先备份要保留的证据。
 
 ## Windows
