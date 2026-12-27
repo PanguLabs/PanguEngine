@@ -1,6 +1,8 @@
 #pragma once
 
+#include <AssetAnalysisTypes.h>
 #include <AssetRegistry.h>
+#include <AssetScan.h>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -62,6 +64,11 @@ public:
     AssetDatabase(AssetDatabase&&) = delete;
     AssetDatabase& operator=(AssetDatabase&&) = delete;
 
+    [[nodiscard]] const CacheWrite& WriteAccess() const { return InitialWrite; }
+    [[nodiscard]] CacheWrite LockDestination(const std::filesystem::path& destination);
+    [[nodiscard]] const std::filesystem::path& Destination() const { return DestinationRoot; }
+    void BeginRefresh() { Pending.clear(); }
+
     [[nodiscard]] CacheRead ReadAnalysis() const;
     [[nodiscard]] std::optional<SourceAnalysis> Reuse(const CacheRead& cache, const FileRecord& file,
                                                       const AnalysisContext& context) const;
@@ -76,6 +83,8 @@ private:
     std::uint64_t SceneConfiguration{};
     const std::function<void()>* BeforeReplace{};
     std::unique_ptr<WriterLock> Writer;
+    std::unique_ptr<WriterLock> DestinationWriter;
+    std::filesystem::path DestinationRoot;
     CacheWrite InitialWrite;
     std::map<std::string, CachedAnalysis, std::less<>> Pending;
 };

@@ -320,6 +320,11 @@ void ResolveConflicts(Discovery& discovery)
             }
         }
     }
+    discovery.Result.Members.reserve(entries.size());
+    for (const auto& entry : entries)
+    {
+        discovery.Result.Members.push_back({.Key = entry.Record.Key, .Relative = entry.Record.OriginalPath});
+    }
     for (auto& entry : entries)
     {
         if (entry.Record.PhysicalIdentity && !IsUnderConflict(conflicts, entry.Record.Key))

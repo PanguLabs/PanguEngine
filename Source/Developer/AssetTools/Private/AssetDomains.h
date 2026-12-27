@@ -7,6 +7,7 @@
 #include <expected>
 #include <functional>
 #include <map>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <variant>
@@ -50,6 +51,7 @@ public:
                     const AssetDomainInputs& inputs, std::vector<AssetIssue>& issues);
 
     [[nodiscard]] ReferenceCheck Resolve(const RegistrySource& source, const ReferenceSite& site) const;
+    [[nodiscard]] std::optional<PlannedReference> DescribeCookReference(const GraphEdge& edge) const;
     [[nodiscard]] SourceDomainIssues Validate(const std::vector<RegistrySource>& sources) const;
 
 private:

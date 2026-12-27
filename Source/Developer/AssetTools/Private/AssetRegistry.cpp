@@ -167,10 +167,19 @@ RefreshResult AssetRegistry::RefreshWithCacheObserver(const ScanRequest& request
     {
         database.emplace(request, beforeReplace);
     }
+    return RefreshWithDatabase(request, database ? &*database : nullptr);
+}
+
+RefreshResult AssetRegistry::RefreshWithDatabase(const ScanRequest& request, detail::AssetDatabase* database)
+{
+    if (database != nullptr)
+    {
+        database->BeginRefresh();
+    }
     const auto enumerationStart = Clock::now();
     auto scan = ScanAssets(request.Mounts);
     const auto enumeration = Clock::now() - enumerationStart;
-    auto result = RefreshScanned(std::move(scan), request.Analysis, request.Mounts, database ? &*database : nullptr);
+    auto result = RefreshScanned(std::move(scan), request.Analysis, request.Mounts, database);
     result.Costs.Enumeration = enumeration;
     return result;
 }
@@ -216,7 +225,9 @@ RefreshResult AssetRegistry::RefreshScanned(ScanResult scan, const AnalysisConte
     const auto graphStart = Clock::now();
     result.Costs.Analysis = graphStart - analysisStart;
     auto next = std::shared_ptr<RegistrySnapshot>(new RegistrySnapshot());
+    next->Target = context.Target;
     next->Files = std::move(scan.Files);
+    next->Members = std::move(scan.Members);
     next->Sources.reserve(analyses.size());
     for (auto& analysis : analyses)
     {
@@ -273,6 +284,19 @@ RefreshResult AssetRegistry::RefreshScanned(ScanResult scan, const AnalysisConte
         }
     }
     next->CheckedReferences = domains.has_value();
+    if (domains)
+    {
+        for (const auto& [id, products] : next->ProductsById)
+        {
+            for (const auto& edge : next->EffectiveReferences(id))
+            {
+                if (auto reference = domains->DescribeCookReference(edge))
+                {
+                    next->CookReferences[id].push_back(std::move(*reference));
+                }
+            }
+        }
+    }
     result.Statistics.SourceCount = next->Sources.size();
     for (auto& source : next->Sources)
     {
@@ -491,5 +515,18 @@ std::vector<GraphImpact> RegistrySnapshot::Impact(const GraphNode& node, GraphRe
 std::span<const GraphEdge> RegistrySnapshot::EffectiveReferences(ProductId id) const
 {
     return Graphs->EffectiveReferences(id);
+}
+
+std::span<const PlannedReference> RegistrySnapshot::AuthorizedCookReferences(ProductId id) const
+{
+    const auto found = CookReferences.find(id);
+    return found == CookReferences.end() ? std::span<const PlannedReference>{} : std::span{found->second};
+}
+
+bool RegistrySnapshot::MatchesCookReferences(ProductId id, std::span<const PlannedReference> references) const
+{
+    const auto authorized = AuthorizedCookReferences(id);
+    return CheckedReferences && authorized.size() == EffectiveReferences(id).size() &&
+           std::ranges::equal(authorized, references);
 }
 } // namespace pg::asset_tools

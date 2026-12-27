@@ -1,8 +1,8 @@
 # 资产系统
 
-> Partially Frozen · 2026-12-26 · [资产域与 Cook](../decisions/0041-asset-domains-and-cook.md)、[加载与驻留](../decisions/0042-asset-loading-and-residency.md)已确认。既有实现仍按各领域部署，新契约和下文示例尚未完成实施与验收。
+> Partially Frozen · 2026-12-27 · [资产域与 Cook](../decisions/0041-asset-domains-and-cook.md)、[加载与驻留](../decisions/0042-asset-loading-and-residency.md)已确认。阶段 2 已验收到独立的内建 Cook 产品候选。下文的发布、加载与驻留契约仍按各节的设计状态执行。
 
-阶段 1 的磁盘扫描、产品声明、域检查、依赖图、诊断和可重建分析缓存已接入宿主工具与桌面编辑器的内部适配。现有项目发现、编辑器索引及 Cook 默认入口保留原有格式。DDC、正式资产 Cook 发布、运行时加载、编辑器未保存视图和项目迁移分别在后续阶段验收。[AssetTools](../../Source/Developer/AssetTools/README.md) · [阶段 1 验收](../../docs/superpowers/plans/2026-12-26-asset-stage-one.md)
+阶段 1 的磁盘扫描、产品声明、域检查、依赖图、诊断和可重建分析缓存已接入宿主工具与桌面编辑器的内部适配。现有项目发现、编辑器索引及 Cook 默认入口保留原有格式。阶段 2 已接入通用 DDC 和显式内建 Cook，交接复核通过的分域产品候选、成员表和工具侧输入清单。阶段 3 接手 Catalog、原子发布与平台暂存，后续阶段验收运行时加载、设备恢复、编辑器未保存视图和项目迁移。[阶段 2 验收](../../docs/superpowers/plans/2026-12-27-asset-stage-two.md#阶段验收记录) · [AssetTools](../../Source/Developer/AssetTools/README.md) · [阶段 1 验收](../../docs/superpowers/plans/2026-12-26-asset-stage-one.md)
 
 [设计规格](../../docs/superpowers/specs/2026-12-25-asset-system-design.md) · [编辑器](asset-editor.md) · [任务](../core/task-system.md) · [缓存](../foundation/derived-data-cache.md) · [I/O](io-system.md) · [发行](../foundation/shipping.md)
 
@@ -109,7 +109,7 @@ DLC 是交付角色。表中 DLC 一行仅表示交付时的额外限制，先�
 
 ## 构建缓存与内容存储
 
-[DerivedDataCache](../foundation/derived-data-cache.md) 统一查询和提交通用命名值。Asset Builder 按当前项目输出计划绑定身份，缓存库不认识 ProductId。Engine 产物按需构建，项目私有结果严格隔离。资产数据库只记录分析和发布状态。
+[DerivedDataCache](../foundation/derived-data-cache.md) 统一查询和提交通用命名值。Asset Builder 按当前项目输出计划绑定身份，缓存库不认识 ProductId。Engine 产物按需构建，项目私有结果严格隔离。阶段 2 的 Asset Database 记录可重建分析，最近发布状态随阶段 3 的事务接入。
 
 | 标识 | 作用和范围 | 变化条件 |
 | --- | --- | --- |
@@ -137,7 +137,7 @@ Builder 对持久字节的确定性负责。GeometryTF 由宿主构建树中的 
 
 ### 内建路径和扩展路径
 
-Scene 与 Prefab 复用领域解析和合成，只有场景输出 Recipe。输入映射逐个 Cook，输入索引由宿主在成员完成后汇总。glTF、PNG 复用 Forge 工具。已有入口不必为适配新协议全部改写为子进程。
+Scene 与 Prefab 复用领域解析和合成，只有场景输出 Recipe。输入映射逐个 Cook，输入索引由宿主在成员完成后汇总。glTF、PNG 复用 Forge 工具。阶段 2 的 PanguBuildTool 通过显式 `cook-builtin --request <request.json>` 启动这条路径。正式测试提供可执行 [v1 请求夹具](../../Tests/BuildTools/PanguBuildTool/BuiltinCookIntegrationTests.cpp)。
 
 源码 Plugin 可以只贡献宿主工具。项目选择工具、链接运行时 Module、启用编辑器界面和挂载内容目录是独立行为。Android 与 iOS 的导入和构建在对应开发宿主执行，目标平台、编码与能力作为明确输入传递。工具侧不装载目标库，不要求启动窗口、World、Renderer 或 Game。
 

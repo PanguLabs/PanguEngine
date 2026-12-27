@@ -1,4 +1,5 @@
 #include "BuildLayout.h"
+#include "BuiltinCookCommand.h"
 #include "InputCook.h"
 #include "MappingIdentity.h"
 #include "PathEncoding.h"
@@ -9,6 +10,7 @@
 #include "SceneCook.h"
 #include <PanguPlatform.h>
 
+#include <array>
 #include <cstddef>
 #include <filesystem>
 #include <initializer_list>
@@ -216,6 +218,17 @@ int main(int argc, char** argv)
     if (argc >= 2 && PathToUtf8(arguments.at(1)) == "layout")
     {
         return RunLayout(arguments);
+    }
+    if (argc >= 2 && PathToUtf8(arguments.at(1)) == "cook-builtin")
+    {
+        if (argc != 4)
+        {
+            return pg::build::RunBuiltinCook({});
+        }
+        const auto option = PathToUtf8(arguments.at(2));
+        const auto request = PathToUtf8(arguments.at(3));
+        const std::array<std::string_view, 2> args{option, request};
+        return pg::build::RunBuiltinCook(args);
     }
     if (argc >= 2 && PathToUtf8(arguments.at(1)) == "input-index")
     {

@@ -77,6 +77,33 @@ endforeach()
 pangu_register_gtest(TARGET PanguPluginManifestTests BOUNDARY unit AREA build TIER fast)
 pangu_register_gtest(TARGET PanguPluginDiscoveryTests BOUNDARY integration AREA build TIER precommit)
 pangu_register_gtest(TARGET PanguAssetToolsTests BOUNDARY integration AREA build TIER precommit REQUIRES subprocess)
+add_executable(PanguBuiltinCookTests AssetCookPlanTests.cpp BuiltinBuilderTests.cpp BuiltinRecipeTests.cpp CookCandidateTests.cpp BuiltinCookIntegrationTests.cpp)
+target_include_directories(PanguBuiltinCookTests PRIVATE
+    "${PANGU_ENGINE_ROOT}/Tests/Support"
+    "${PANGU_ENGINE_ROOT}/Source/Developer/AssetTools/Private"
+    "${PANGU_ENGINE_ROOT}/Source/Runtime/ECS/Private/Content")
+target_compile_options(PanguBuiltinCookTests PRIVATE -fno-exceptions)
+target_link_libraries(PanguBuiltinCookTests PRIVATE PanguBuiltinCook PanguInputCookCore ThirdParty::GoogleTestMain ThirdParty::NlohmannJson)
+add_dependencies(PanguBuiltinCookTests PanguAssetDatabaseWorker PanguBuildTool)
+target_compile_definitions(PanguBuiltinCookTests PRIVATE
+    "PANGU_ASSET_DATABASE_WORKER=\"$<TARGET_FILE:PanguAssetDatabaseWorker>\""
+    "PANGU_COOK_EXE=\"$<TARGET_FILE:PanguBuildTool>\""
+    "PANGU_COOK_CMAKE=\"${CMAKE_COMMAND}\"")
+pangu_register_gtest(TARGET PanguBuiltinCookTests BOUNDARY integration AREA build TIER precommit REQUIRES subprocess)
+add_executable(PanguDerivedDataCacheTests DerivedDataKeyTests.cpp DerivedDataCacheTests.cpp DerivedDataCleanupTests.cpp DerivedDataProcessTests.cpp)
+add_executable(PanguDerivedDataWorker DerivedDataWorker.cpp)
+target_include_directories(PanguDerivedDataWorker PRIVATE "${PANGU_ENGINE_ROOT}/Source/Developer/DerivedDataCache/Private")
+target_compile_options(PanguDerivedDataWorker PRIVATE -fno-exceptions)
+target_link_libraries(PanguDerivedDataWorker PRIVATE PanguDerivedDataCache)
+add_dependencies(PanguDerivedDataCacheTests PanguDerivedDataWorker)
+target_compile_definitions(PanguDerivedDataCacheTests PRIVATE
+    "PANGU_DERIVED_DATA_WORKER=\"$<TARGET_FILE:PanguDerivedDataWorker>\"")
+target_include_directories(PanguDerivedDataCacheTests PRIVATE
+    "${PANGU_ENGINE_ROOT}/Source/Developer/DerivedDataCache/Private")
+target_include_directories(PanguDerivedDataCacheTests PRIVATE "${PANGU_ENGINE_ROOT}/Tests/Support")
+target_compile_options(PanguDerivedDataCacheTests PRIVATE -fno-exceptions)
+target_link_libraries(PanguDerivedDataCacheTests PRIVATE PanguDerivedDataCache ThirdParty::GoogleTestMain)
+pangu_register_gtest(TARGET PanguDerivedDataCacheTests BOUNDARY integration AREA build TIER precommit REQUIRES subprocess)
 pangu_register_test(
     NAME PluginCli
     COMMAND
@@ -112,3 +139,24 @@ pangu_register_test(
     REQUIRES
         subprocess
 )
+
+if(PANGU_BUILD_FORGE_ASSET_PIPELINE)
+    add_executable(PanguForgeCookTests ForgeCookTests.cpp BuiltinCookIntegrationTests.cpp BuiltinCookCostsTests.cpp)
+    add_executable(PanguForgeValidationWorker ForgeValidationWorker.cpp)
+    target_include_directories(PanguForgeValidationWorker PRIVATE
+        "${PANGU_ENGINE_ROOT}/BuildTools/ForgeAssetPipeline/Private")
+    target_compile_options(PanguForgeValidationWorker PRIVATE -fno-exceptions)
+    add_dependencies(PanguForgeCookTests PanguRenderAssetTool ForgeAssetPipelineCmd PanguForgeValidationWorker)
+    target_include_directories(PanguForgeCookTests PRIVATE "${PANGU_ENGINE_ROOT}/Tests/Support")
+    target_compile_options(PanguForgeCookTests PRIVATE -fno-exceptions)
+    target_compile_definitions(PanguForgeCookTests PRIVATE
+        "PANGU_FORGE_VALIDATION_WORKER=\"$<TARGET_FILE:PanguForgeValidationWorker>\""
+        "PANGU_RENDER_ASSET_TOOL=\"$<TARGET_FILE:PanguRenderAssetTool>\""
+        "PANGU_FORGE_CONVERTER=\"$<TARGET_FILE:ForgeAssetPipelineCmd>\""
+        "PANGU_FORGE_FIXTURE_ROOT=\"${PANGU_ENGINE_ROOT}\"")
+    target_include_directories(PanguForgeCookTests PRIVATE
+        "${PANGU_ENGINE_ROOT}/Source/Developer/DerivedDataCache/Private"
+        "${PANGU_ENGINE_ROOT}/Source/Developer/AssetTools/Private")
+    target_link_libraries(PanguForgeCookTests PRIVATE PanguBuiltinCook PanguInputCookCore ThirdParty::GoogleTestMain ThirdParty::NlohmannJson)
+    pangu_register_gtest(TARGET PanguForgeCookTests BOUNDARY system AREA build TIER full REQUIRES subprocess)
+endif()

@@ -1143,6 +1143,39 @@ AssetDatabase::AssetDatabase(const ScanRequest& request, const std::function<voi
 
 AssetDatabase::~AssetDatabase() = default;
 
+CacheWrite AssetDatabase::LockDestination(const fs::path& destination)
+{
+    std::error_code error;
+    const auto absolute = fs::absolute(destination, error);
+    auto resolved = error ? fs::path{} : fs::weakly_canonical(absolute, error);
+    if (error || resolved.empty() || !OutsideMounts(resolved, Mounts) || ContainsPath(resolved, Directory) ||
+        ContainsPath(Directory, resolved))
+    {
+        return {.Status = AssetCacheWrite::kFailed, .Reason = "交付根不得与挂载根或数据库目录重叠"};
+    }
+    fs::create_directories(resolved, error);
+    if (!error)
+    {
+        resolved = fs::canonical(resolved, error);
+    }
+    if (error)
+    {
+        return {.Status = AssetCacheWrite::kFailed, .Reason = error.message()};
+    }
+    if (!OutsideMounts(resolved, Mounts) || ContainsPath(resolved, Directory) || ContainsPath(Directory, resolved))
+    {
+        return {.Status = AssetCacheWrite::kFailed, .Reason = "解析后的交付根重叠"};
+    }
+    auto lock = std::make_unique<WriterLock>();
+    auto access = lock->Acquire(resolved / ".pangu-cook.lock");
+    if (access.Status == AssetCacheWrite::kSkipped)
+    {
+        DestinationWriter = std::move(lock);
+        DestinationRoot = std::move(resolved);
+    }
+    return access;
+}
+
 CacheRead AssetDatabase::ReadAnalysis() const
 {
     const auto bytes = ReadFile(Directory / kFileName);

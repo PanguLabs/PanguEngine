@@ -75,6 +75,7 @@ target_sources(
     PanguBuildTool
     PRIVATE
         Private/BuildLayout.cpp
+        Private/BuiltinCookCommand.cpp
         Private/CookFiles.cpp
         Private/InputCook.cpp
         Private/ProjectManifest.cpp
@@ -122,9 +123,34 @@ target_compile_options(PanguInputCookCore PRIVATE -fno-exceptions)
 target_link_libraries(PanguInputCookCore PRIVATE ThirdParty::NlohmannJson)
 target_link_libraries(PanguBuildTool PRIVATE PanguInputCookCore)
 add_subdirectory(
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Source/Developer/DerivedDataCache"
+    "${CMAKE_CURRENT_BINARY_DIR}/Developer/DerivedDataCache"
+)
+add_subdirectory(
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Source/Developer/AssetTools"
     "${CMAKE_CURRENT_BINARY_DIR}/Developer/AssetTools"
 )
+add_library(PanguBuiltinCook STATIC
+    Private/BuiltinBuilder.cpp
+    Private/BuiltinCook.cpp
+    Private/CookCandidate.cpp
+    Private/ForgeCook.cpp
+    Private/BuiltinRecipes.h
+    Private/SceneAssetCook.cpp
+    Private/MaterialCook.cpp
+    Private/MappingAssetCook.cpp
+)
+target_include_directories(PanguBuiltinCook PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Private"
+    PRIVATE "${sceneSource}/Private/Content" "${CMAKE_CURRENT_SOURCE_DIR}/../ForgeAssetPipeline/Private")
+target_link_libraries(PanguBuiltinCook PUBLIC PanguAssetTools PanguDerivedDataCache
+    PRIVATE PanguSceneCookCore PanguInputCookCore ThirdParty::NlohmannJson)
+target_compile_options(PanguBuiltinCook PRIVATE -fno-exceptions)
+if(APPLE)
+    find_library(panguCookCoreFoundation CoreFoundation REQUIRED)
+    target_link_libraries(PanguBuiltinCook PRIVATE "${panguCookCoreFoundation}")
+endif()
+target_link_libraries(PanguBuildTool PRIVATE PanguBuiltinCook)
+
 add_library(PanguAssetInspection OBJECT Private/AssetInspection.cpp)
 target_include_directories(PanguAssetInspection PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Private")
 target_compile_options(PanguAssetInspection PRIVATE -fno-exceptions)

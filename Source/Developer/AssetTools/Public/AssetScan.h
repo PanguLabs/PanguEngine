@@ -67,12 +67,21 @@ struct FileRecord
     bool operator==(const FileRecord&) const = default;
 };
 
+struct ScanMember
+{
+    std::string Key;
+    std::filesystem::path Relative;
+    bool operator==(const ScanMember&) const = default;
+};
+
 struct ScanResult
 {
     // 路径无效、无法检查全部来源或名称有歧义时为 false。
     bool Complete{true};
     std::vector<FileRecord> Files;
     std::vector<AssetIssue> Issues;
+    // 包括未解析为资产的目录项，用于复核原样成员集合。
+    std::vector<ScanMember> Members;
 };
 
 [[nodiscard]] ScanResult ScanAssets(std::span<const AssetMount> mounts);

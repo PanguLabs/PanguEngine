@@ -108,6 +108,24 @@ pangu_add_build_tools_tests(
 pangu_add_build_tools_tests(
     TOOL_NAME PanguBuildTool
     SOURCE_DIR "${PROJECT_SOURCE_DIR}/BuildTools/PanguBuildTool"
+    GROUP BuiltinCook
+    BOUNDARY integration
+    TIER precommit
+    BUILD_TARGETS PanguBuiltinCookTests PanguBuildTool
+    TEST_REGEX "^PanguBuiltinCookTests[.]"
+)
+pangu_add_build_tools_tests(
+    TOOL_NAME PanguBuildTool
+    SOURCE_DIR "${PROJECT_SOURCE_DIR}/BuildTools/PanguBuildTool"
+    GROUP DerivedDataCache
+    BOUNDARY integration
+    TIER precommit
+    BUILD_TARGETS PanguDerivedDataCacheTests
+    TEST_REGEX "^PanguDerivedDataCacheTests[.]"
+)
+pangu_add_build_tools_tests(
+    TOOL_NAME PanguBuildTool
+    SOURCE_DIR "${PROJECT_SOURCE_DIR}/BuildTools/PanguBuildTool"
     GROUP PluginCli
     BOUNDARY system
     TIER precommit
@@ -196,3 +214,24 @@ foreach(
     )
 endforeach()
 add_subdirectory(BuildSystem/DiagnosticsConfig)
+
+set(forgeTestArgs -DPANGU_BUILD_FORGE_ASSET_PIPELINE=ON)
+if(CMAKE_HOST_WIN32)
+    set(forgeCompilerSuffix .exe)
+else()
+    set(forgeCompilerSuffix "")
+endif()
+list(APPEND forgeTestArgs "-DCMAKE_C_COMPILER:FILEPATH=$ENV{LLVM_ROOT}/bin/clang${forgeCompilerSuffix}")
+if(CMAKE_HOST_APPLE)
+    list(APPEND forgeTestArgs "-DCMAKE_OBJCXX_COMPILER:FILEPATH=$ENV{LLVM_ROOT}/bin/clang++")
+endif()
+pangu_add_build_tools_tests(
+    TOOL_NAME PanguBuiltinForge
+    SOURCE_DIR "${PROJECT_SOURCE_DIR}/BuildTools/PanguBuildTool"
+    GROUP Cook
+    BOUNDARY system
+    TIER full
+    CMAKE_ARGS ${forgeTestArgs}
+    BUILD_TARGETS PanguForgeCookTests PanguRenderAssetTool ForgeAssetPipelineCmd
+    TEST_REGEX "^PanguForgeCookTests[.]"
+)

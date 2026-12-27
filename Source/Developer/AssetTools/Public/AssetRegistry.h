@@ -1,9 +1,10 @@
 #pragma once
 
 #include <AssetAnalysisTypes.h>
+#include <AssetIdentity.h>
 #include <AssetScan.h>
+#include <SceneContentTypes.h>
 #include <chrono>
-#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -168,6 +169,32 @@ struct GraphEdge
     bool operator==(const GraphEdge&) const = default;
 };
 
+struct CookOwner
+{
+    AssetDomain Domain{};
+    std::string Id;
+
+    auto operator<=>(const CookOwner&) const = default;
+};
+
+struct CookProvider
+{
+    CookOwner Owner;
+    std::string Id;
+    std::string DeclarationKey;
+    std::uint64_t Digest{};
+    bool Required{};
+    bool operator==(const CookProvider&) const = default;
+};
+
+struct PlannedReference
+{
+    GraphEdge Edge;
+    AssetKind Kind{};
+    std::optional<CookProvider> Provider;
+    bool operator==(const PlannedReference&) const = default;
+};
+
 struct GraphImpact
 {
     GraphNode Node;
@@ -199,11 +226,15 @@ public:
     [[nodiscard]] std::vector<GraphImpact> Impact(const GraphNode& node, GraphRelation relation) const;
     // 合成后的 Runtime 产品位置，包含 Soft 及待修复的目标。逐位置读取 Resolution。
     [[nodiscard]] std::span<const GraphEdge> EffectiveReferences(ProductId id) const;
+    [[nodiscard]] std::span<const PlannedReference> AuthorizedCookReferences(ProductId id) const;
+    [[nodiscard]] bool MatchesCookReferences(ProductId id, std::span<const PlannedReference> references) const;
     // 权限检查已运行，检查结果仍须结合诊断与源状态。
     [[nodiscard]] bool ReferencesChecked() const { return CheckedReferences; }
+    [[nodiscard]] std::string_view AnalysisTarget() const { return Target; }
 
 private:
     friend class AssetRegistry;
+    friend class CookSession;
     RegistrySnapshot();
 
     void BuildIndexes();
@@ -211,12 +242,15 @@ private:
     void IndexProducts();
 
     std::vector<FileRecord> Files;
+    std::vector<ScanMember> Members;
+    std::string Target;
     std::vector<RegistrySource> Sources;
     std::map<std::string_view, std::vector<const FileRecord*>, std::less<>> FilesByKey;
     std::map<AssetId, std::vector<const RegistrySource*>> SourcesById;
     std::map<ProductId, std::vector<RegistryProduct>> ProductsById;
     std::map<AssetId, std::vector<RegistryReference>> SourceReferencers;
     std::map<ProductId, std::vector<RegistryReference>> ProductReferencers;
+    std::map<ProductId, std::vector<PlannedReference>> CookReferences;
     std::map<std::string_view, std::vector<RegistryInputUse>, std::less<>> FileUsers;
     std::unique_ptr<const detail::GraphSet> Graphs;
     bool CheckedReferences{};
@@ -301,6 +335,8 @@ public:
 private:
     friend struct detail::RegistryRefreshAccess;
     friend struct detail::RegistryCacheTestAccess;
+    friend class CookSession;
+    [[nodiscard]] RefreshResult RefreshWithDatabase(const ScanRequest& request, detail::AssetDatabase* database);
     [[nodiscard]] RefreshResult RefreshWithCacheObserver(const ScanRequest& request,
                                                          const std::function<void()>* beforeReplace);
     [[nodiscard]] RefreshResult RefreshScanned(ScanResult scan, const AnalysisContext& context,

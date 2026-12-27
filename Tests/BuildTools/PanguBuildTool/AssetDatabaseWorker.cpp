@@ -1,6 +1,7 @@
 #include "AssetInspection.h"
 #include "AssetRegistryFixture.h"
 #include <AssetAnalysisTypes.h>
+#include <AssetCookSession.h>
 #include <AssetIdentity.h>
 #include <AssetRegistry.h>
 #include <AssetScan.h>
@@ -10,6 +11,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -265,7 +267,7 @@ int main(int argc, char** argv)
     const fs::path mode = arguments.subspan<4>().front();
     const fs::path configuration = arguments.subspan<5>().front();
     auto access = AssetCacheAccess::kDisabled;
-    if (mode == "write" || mode == "pause-write")
+    if (mode == "write" || mode == "pause-write" || mode == "abandon-cook")
     {
         access = AssetCacheAccess::kBuildToolWrite;
     }
@@ -310,6 +312,16 @@ int main(int argc, char** argv)
             },
         .Cache = {.Directory = cache, .Access = access, .ParserRevision = configuration == "parser" ? 1U : 0U},
     };
+    if (mode == "abandon-cook")
+    {
+        auto session = BeginCook(request, output);
+        if (!session || session->Refresh().Stale)
+        {
+            return 4;
+        }
+        // 模拟无栈展开的进程退出，内核仍须释放两个文件锁。
+        std::_Exit(0);
+    }
     bool synchronized = true;
     const std::function<void()> beforeReplace = [&] { synchronized = AwaitReplacement(output); };
     const auto result = [&]

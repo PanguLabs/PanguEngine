@@ -215,3 +215,14 @@ Windows 和 Linux 编辑器实窗验收使用 `cmake -P Tests/SceneGraph/Interac
 用例目录保留完整 CTest 名称，例如 `Tests/PluginIntegration.BuildToolConfigure/`、`Tests/TestInfrastructure.Registration/` 和 `Tests/Renderer.ProjectShaders/`。目录名中无法直接作为文件名的字符替换为 `_`。同级 `.owner` 文件记录完整 CTest 名称，配置或发现时检查目录归属。BuildTools 的独立测试图位于 `Tests/<工具名>/`，各工具组在 `Tests/BuildTools.<工具名>.<组名>/` 写入 `ctest.log` 和 CTest 生成的 `result.xml`。
 
 资产扫描宿主组通过 `-R '^BuildTools[.]PanguBuildTool[.]AssetTools$' --no-tests=error` 选择。内层 `AssetInspection.DiskView` 与[编辑器组](SceneGraph/README.md)独立运行并检查同一预期，构建侧复用子进程验证冷写和热读。`AssetInspection.ScanCosts` 在其用例的 `SourceTree/scan-costs.json` 记录 OriginGame 同构夹具及含 1,000 对纹理与伴随文件的夹具在冷扫描、无变化及单文件等长修改后的计数、阶段耗时、缓存大小与进程峰值常驻内存。时间与内存只建立基线。
+
+### 内建 Cook 与增量成本
+
+正式桌面宿主构建使用 `cmake --preset windows-tests` 和 `cmake --build --preset windows-full`。Ubuntu、macOS 使用对应的 `linux`、`macos` 前缀。全量测试图中的 `BuildTools.PanguBuildTool.BuiltinCook` 包含 `BuiltinCook.Command`，该用例从隔离夹具生成 [v1 请求](BuildTools/PanguBuildTool/BuiltinCookIntegrationTests.cpp)，执行真实 `PanguBuildTool cook-builtin --request <request.json>`，核对候选、热命中和请求错误。 `BuildTools.PanguBuiltinForge.Cook` 验证真实网格和纹理转换、缓存损坏与恢复、禁用 DDC 对照和增量产物一致性。
+
+```powershell
+ctest --preset windows-full -R '^BuildTools[.]PanguBuildTool[.]BuiltinCook$' --no-tests=error --output-on-failure
+ctest --preset windows-full -R '^BuildTools[.]PanguBuiltinForge[.]Cook$' --no-tests=error --output-on-failure
+```
+
+`BuiltinCookCosts.OriginAndTexture1000` 对 OriginGame 同构场景和显式选中额外 1,000 对 PNG 与伴随文件的夹具，分别运行冷建、热建、单文件修改、禁用 DDC 的修改对照。扩充纹理有 999 张使用同一 PNG，另 1 张使用不同 PNG，所有伴随文件持有独立身份。测试断言热建转换为零、修改只转换一次、候选与对照逐字节一致，以实读数据校验候选字节，以独立生成观察核对重编码集合。耗时和进程峰值驻留内存作为基线。每次运行保存在 `<BuildRoot>/Tests/PanguForgeCookTests.BuiltinCookCosts.OriginAndTexture1000/Costs-<运行时间戳>/`，内含 `Origin/costs.json` 和 `Texture1000/costs.json`。[三桌面验收](../docs/superpowers/plans/2026-12-27-asset-stage-two.md#阶段验收记录)

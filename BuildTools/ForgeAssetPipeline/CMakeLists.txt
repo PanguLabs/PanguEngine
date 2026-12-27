@@ -80,6 +80,9 @@ if(WIN32)
     set(libraries winmm)
 elseif(APPLE)
     enable_language(OBJCXX)
+    if(NOT CMAKE_OBJCXX_COMPILER_ID STREQUAL "Clang")
+        message(FATAL_ERROR "ForgeAssetPipelineCmd requires native host Objective-C++ Clang")
+    endif()
     set(ispc "${compressor}/ISPC/osx/ispc")
     list(
         APPEND sources

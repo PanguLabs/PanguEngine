@@ -134,14 +134,20 @@ bool ValidShadow(const Geometry& geometry, const Shadow& shadow, std::uint32_t s
 }
 } // namespace
 
-std::expected<void, std::string_view> ValidateGeometry(const std::filesystem::path& candidate)
+std::expected<void, GeometryValidationError> ValidateGeometry(const std::filesystem::path& candidate)
 {
     std::ifstream file(candidate, std::ios::binary);
+    const auto invalid = [&](std::string_view reason)
+    { return std::unexpected(GeometryValidationError{.Reason = reason, .ReadFailed = file.bad()}); };
+    if (!file)
+    {
+        return std::unexpected(GeometryValidationError{.Reason = "Cannot open GeometryTF", .ReadFailed = true});
+    }
     std::array<char, sizeof(GEOMETRY_FILE_MAGIC_STR)> magic{};
     Geometry geometry{};
     if (!Read(file, magic) || !std::ranges::equal(magic, GEOMETRY_FILE_MAGIC_STR) || !ReadDraws(file, geometry))
     {
-        return std::unexpected("Geometry");
+        return invalid("Geometry");
     }
 
     // 本管线不输出骨骼、毛发或用户数据。固定版本的空 GeometryData 全为零。
@@ -150,28 +156,39 @@ std::expected<void, std::string_view> ValidateGeometry(const std::filesystem::pa
     if (!Read(file, dataSize) || dataSize != data.size() || !Read(file, data) ||
         !std::ranges::all_of(data, [](char byte) { return byte == 0; }))
     {
-        return std::unexpected("GeometryData");
+        return invalid("GeometryData");
     }
 
     std::uint32_t shadowSize{};
     Shadow shadow{};
     if (!Read(file, shadowSize))
     {
-        return std::unexpected("ShadowData size");
+        return invalid("ShadowData size");
     }
     const auto shadowStart = file.tellg();
-    if (!Read(file, shadow) || !ValidShadow(geometry, shadow, shadowSize) ||
-        file.seekg(0, std::ios::end).tellg() - shadowStart != shadowSize)
+    if (!Read(file, shadow) || !ValidShadow(geometry, shadow, shadowSize))
     {
-        return std::unexpected("ShadowData");
+        return invalid("ShadowData");
+    }
+    const auto shadowEnd = file.seekg(0, std::ios::end).tellg();
+    if (shadowStart < 0 || shadowEnd < 0)
+    {
+        return std::unexpected(GeometryValidationError{.Reason = "Cannot seek GeometryTF", .ReadFailed = true});
+    }
+    if (shadowEnd - shadowStart != shadowSize)
+    {
+        return invalid("ShadowData");
     }
 
-    file.seekg(shadowStart + static_cast<std::streamoff>(sizeof(Shadow)));
+    if (!file.seekg(shadowStart + static_cast<std::streamoff>(sizeof(Shadow))))
+    {
+        return std::unexpected(GeometryValidationError{.Reason = "Cannot seek GeometryTF indices", .ReadFailed = true});
+    }
     const bool validIndices = geometry.mIndexType == INDEX_TYPE_UINT16 ? ReadIndices<std::uint16_t>(file, geometry)
                                                                        : ReadIndices<std::uint32_t>(file, geometry);
     if (!validIndices)
     {
-        return std::unexpected("ShadowData indices");
+        return invalid("ShadowData indices");
     }
 
     return {};

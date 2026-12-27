@@ -553,6 +553,60 @@ ReferenceCheck RegistryDomains::Resolve(const RegistrySource& source, const Refe
     return ValidateReference(site, context);
 }
 
+std::optional<PlannedReference> RegistryDomains::DescribeCookReference(const GraphEdge& edge) const
+{
+    const auto* id = std::get_if<ProductId>(&edge.To);
+    if (id == nullptr ||
+        (edge.Resolution != GraphResolution::kMounted && edge.Resolution != GraphResolution::kExternal))
+    {
+        return {};
+    }
+    PlannedReference reference{.Edge = edge, .Provider = {}};
+    if (edge.Resolution == GraphResolution::kMounted)
+    {
+        const auto products = Snapshot->FindProduct(*id);
+        if (products.size() != 1U)
+        {
+            return {};
+        }
+        const auto& product = products.front();
+        reference.Kind = product.Declaration->Kind;
+        if (edge.Policy.Location == ReferenceLocation::kLocal)
+        {
+            return reference;
+        }
+        const auto domain = FindDomain(*product.Source);
+        if (domain.Owner == nullptr)
+        {
+            return {};
+        }
+        reference.Provider = CookProvider{
+            .Owner = {.Domain = domain.Owner->Owner.Domain, .Id = std::string(domain.Owner->Owner.Id)},
+            .Id = std::string(MountedDelivery(*domain.Owner, domain.Delivery).Provider),
+            .DeclarationKey = {},
+            .Required = edge.Policy.Load == ReferenceLoad::kHard,
+        };
+    }
+    const auto external = External.find(*id);
+    if (external != External.end() && external->second.size() == 1U)
+    {
+        const auto& declaration = *external->second.front();
+        reference.Kind = declaration.Kind;
+        reference.Provider = CookProvider{
+            .Owner = {.Domain = declaration.Owner.Domain, .Id = std::string(declaration.Owner.Id)},
+            .Id = std::string(declaration.ProviderPluginId),
+            .DeclarationKey = std::string(declaration.DeclarationKey),
+            .Digest = declaration.Digest,
+            .Required = edge.Policy.Load == ReferenceLoad::kHard,
+        };
+    }
+    if (!reference.Provider)
+    {
+        return {};
+    }
+    return reference;
+}
+
 SourceDomainIssues RegistryDomains::Validate(const std::vector<RegistrySource>& sources) const
 {
     SourceDomainIssues issues(sources.size());

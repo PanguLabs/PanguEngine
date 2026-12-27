@@ -32,10 +32,28 @@
 #define STBI_ONLY_PNG
 #include <stb_image.h>
 
+#define STB_IMAGE_RESIZE_IMPLEMENTATION
+#define STB_IMAGE_RESIZE_STATIC
+#include <stb_image_resize.h>
+
 #include <IFileSystem.h>
 
 #define CGLTF_IMPLEMENTATION
 #include <cgltf.h>
+
+#include <ILog.h> // IWYU pragma: keep
+#include <IMemory.h>
+
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#define STB_IMAGE_WRITE_STATIC
+#define STBI_WRITE_NO_STDIO
+// stb 分配钩子复用解码器使用的 CRT 分配域，避开 Forge 的内存宏。
+// NOLINTBEGIN(cppcoreguidelines-macro-usage)
+#define STBIW_MALLOC(size) (std::malloc)(size)
+#define STBIW_REALLOC(pointer, size) (std::realloc)(pointer, size)
+#define STBIW_FREE(pointer) (std::free)(pointer)
+// NOLINTEND(cppcoreguidelines-macro-usage)
+#include <stb_image_write.h>
 
 namespace pg::build
 {
@@ -157,7 +175,9 @@ std::optional<ScenePrimitive> ReadTriangles(const cgltf_primitive& primitive)
     return ScenePrimitive{.Indices = indices, .Positions = positions, .Texcoords = uv};
 }
 
-std::expected<Paths, std::string> LoadBuffers(const fs::path& root, const fs::path& mesh, cgltf_data const& data)
+std::expected<Paths, std::string> LoadBuffers(const fs::path& physicalRoot, const fs::path& logicalRoot,
+                                              const fs::path& mesh, const cgltf_data& data,
+                                              std::optional<std::span<const fs::path>> declaredBuffers)
 {
     Paths paths;
     for (auto& buffer : std::span(data.buffers, data.buffers_count))
@@ -203,7 +223,11 @@ std::expected<Paths, std::string> LoadBuffers(const fs::path& root, const fs::pa
         {
             return std::unexpected("External buffer exceeds Forge FS_MAX_PATH");
         }
-        auto physical = ResolveInput(root, logical);
+        if (declaredBuffers && !std::ranges::contains(*declaredBuffers, dependency.lexically_relative(logicalRoot)))
+        {
+            return std::unexpected("External buffer is not declared in the task: " + PathToUtf8(dependency));
+        }
+        auto physical = ResolveInput(physicalRoot, logical);
         if (!physical)
         {
             return std::unexpected(physical.error());
@@ -228,7 +252,8 @@ std::expected<Paths, std::string> LoadBuffers(const fs::path& root, const fs::pa
 }
 } // namespace
 
-std::expected<void, std::string> StageRenderTexture(const fs::path& source, const fs::path& destination)
+std::expected<void, std::string> StageRenderTexture(const fs::path& source, const fs::path& destination,
+                                                    std::uint32_t maxSize)
 {
     std::ifstream input(source, std::ios::binary);
     input.seekg(0, std::ios::end);
@@ -259,7 +284,27 @@ std::expected<void, std::string> StageRenderTexture(const fs::path& source, cons
     }
     // Forge 读取这份已解码验证的快照，避免转换期间再次打开原始文件。
     std::ofstream output(destination, std::ios::binary);
-    output.write(bytes.data(), size);
+    const auto [wantedWidth, wantedHeight] =
+        RenderTextureExtent(static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), maxSize);
+    if (std::cmp_equal(wantedWidth, width) && std::cmp_equal(wantedHeight, height))
+    {
+        output.write(bytes.data(), size);
+    }
+    else
+    {
+        constexpr int kChannels = STBI_rgb_alpha;
+        const auto resizedWidth = static_cast<int>(wantedWidth);
+        const auto resizedHeight = static_cast<int>(wantedHeight);
+        std::vector<stbi_uc> resized(static_cast<std::size_t>(wantedWidth) * wantedHeight * kChannels);
+        const auto write = [](void* stream, void* data, int length)
+        { static_cast<std::ofstream*>(stream)->write(static_cast<const char*>(data), length); };
+        if (stbir_resize_uint8_srgb(pixels.get(), width, height, 0, resized.data(), resizedWidth, resizedHeight, 0,
+                                    kChannels, kChannels - 1, 0) == 0 ||
+            stbi_write_png_to_func(write, &output, resizedWidth, resizedHeight, kChannels, resized.data(), 0) == 0)
+        {
+            return std::unexpected("Cannot resize texture for Forge: " + PathToUtf8(source));
+        }
+    }
     output.close();
     if (!output)
     {
@@ -338,7 +383,8 @@ bool StageMesh(const fs::path& directory, std::span<const ScenePrimitive> primit
 } // namespace
 
 std::expected<Paths, std::string> ReadRenderAssetInputs(const fs::path& root, const fs::path& key,
-                                                        const fs::path& stagingDirectory)
+                                                        const fs::path& stagingDirectory,
+                                                        std::optional<std::span<const fs::path>> declaredBuffers)
 {
     std::error_code error;
     const auto physicalRoot = fs::canonical(root, error);
@@ -365,7 +411,7 @@ std::expected<Paths, std::string> ReadRenderAssetInputs(const fs::path& root, co
     {
         return std::unexpected("Invalid mesh or accessor bounds: " + PathToUtf8(key));
     }
-    auto paths = LoadBuffers(physicalRoot, source, *data);
+    auto paths = LoadBuffers(physicalRoot, root, source, *data, declaredBuffers);
     if (!paths)
     {
         return paths;
