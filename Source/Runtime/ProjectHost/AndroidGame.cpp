@@ -1,4 +1,3 @@
-#include "GameSceneRecipe.h"
 #include "GraphicsApplication.h"
 #include "MobileGameConfig.h"
 #include "MobileInput.h"
@@ -13,7 +12,6 @@
 #include <ModuleError.h>
 #include <ModuleManager.h>
 #include <RendererModule.h>
-#include <SceneContentTypes.h>
 #include <WindowModule.h>
 #include <android/asset_manager.h>
 #include <android/log.h>
@@ -29,6 +27,19 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+#ifdef PG_PROJECT_STAGE_STARTUP
+#include "Deployment/Catalog.h"
+#include "Deployment/Entry.h"
+#include "Deployment/FileSource.h"
+#include "StageStartup.h"
+#include <MappingIdentity.h>
+#include <algorithm>
+#include <cstdint>
+#include <format>
+#else
+#include "GameSceneRecipe.h"
+#include <SceneContentTypes.h>
+#endif
 #ifdef PG_PROJECT_STATIC_CATALOG
 #include <GeneratedModuleCatalog.h>
 #else
@@ -40,7 +51,7 @@ namespace pg::app::detail
 {
 namespace
 {
-Result<std::string> ReadScene(const ANativeActivity& activity)
+[[nodiscard]] Result<std::string> ReadActivityExtra(const ANativeActivity& activity, const char* name)
 {
     auto& vm = *activity.vm;
     const auto attached = AttachActivityThread(vm);
@@ -63,19 +74,19 @@ Result<std::string> ReadScene(const ANativeActivity& activity)
     auto* const getExtra =
         intentType != nullptr ? env->GetMethodID(intentType, "getStringExtra", "(Ljava/lang/String;)Ljava/lang/String;")
                               : nullptr;
-    auto* const key = getExtra != nullptr ? env->NewStringUTF("scene") : nullptr;
+    auto* const key = getExtra != nullptr ? env->NewStringUTF(name) : nullptr;
     const jvalue argument{.l = key};
     // getStringExtra 的 JNI 签名保证返回类型为 String。
     auto* const extra =
         // NOLINTNEXTLINE(cppcoreguidelines-pro-type-static-cast-downcast)
         key != nullptr ? static_cast<jstring>(env->CallObjectMethodA(intent, getExtra, &argument)) : nullptr;
-    std::string scene;
+    std::string value;
     if (extra != nullptr)
     {
-        if (const auto* value = env->GetStringUTFChars(extra, nullptr))
+        if (const auto* text = env->GetStringUTFChars(extra, nullptr))
         {
-            scene = value;
-            env->ReleaseStringUTFChars(extra, value);
+            value = text;
+            env->ReleaseStringUTFChars(extra, text);
         }
     }
     const bool failed = env->ExceptionCheck() != JNI_FALSE;
@@ -92,9 +103,82 @@ Result<std::string> ReadScene(const ANativeActivity& activity)
         return std::unexpected(
             renderer::MakeRendererError(renderer::RendererStage::kOpen, renderer::RendererError::kNativeFailure));
     }
-    return scene;
+    return value;
 }
 
+#ifdef PG_PROJECT_STAGE_STARTUP
+[[nodiscard]] deployment::Checked<deployment::Bytes> ReadPackageMember(AAssetManager* manager, std::string_view member,
+                                                                       std::uint64_t limit)
+{
+    const auto unreadable = std::unexpected(deployment::DeploymentError{
+        .Code = deployment::DeploymentErrorCode::kPath,
+        .Field = "assets",
+        .Member = std::string{member},
+    });
+    if (manager == nullptr)
+    {
+        return unreadable;
+    }
+    const auto path = std::string{member};
+    const std::unique_ptr<AAsset, decltype(&AAsset_close)> asset{
+        AAssetManager_open(manager, path.c_str(), AASSET_MODE_STREAMING), AAsset_close};
+    if (!asset)
+    {
+        return unreadable;
+    }
+    auto bytes =
+        project::ReadMobilePackageMember(AAsset_getLength64(asset.get()), limit, [&](std::span<std::byte> buffer)
+                                         { return AAsset_read(asset.get(), buffer.data(), buffer.size()); });
+    if (!bytes)
+    {
+        return unreadable;
+    }
+    return std::move(*bytes);
+}
+
+[[nodiscard]] Result<project::StageStartup> ReadActivityStage(AAssetManager* manager, std::string_view scene,
+                                                              std::string_view run)
+{
+    constexpr const char* kLogTag = "PanguApplication";
+    if (kStageEntry != deployment::kEntryName)
+    {
+        return std::unexpected(module::MakeModuleError(module::ModuleError::kInvalidState));
+    }
+    deployment::Source source{[manager](std::string_view member, std::uint64_t limit)
+                              { return ReadPackageMember(manager, member, limit); }};
+    const deployment::Identity identity{.ProjectId = std::string{kStageProjectId}, .Target = std::string{kStageTarget}};
+    auto view = deployment::OpenDeployment(std::move(source), identity, deployment::Layout::kBundle);
+    if (!view)
+    {
+        const auto message = std::format("Stage {}: {}", view.error().Field, view.error().Member);
+        __android_log_write(ANDROID_LOG_ERROR, kLogTag, message.c_str());
+        return std::unexpected(module::MakeModuleError(module::ModuleError::kInvalidState));
+    }
+    std::string diagnostic;
+    auto startup = project::ReadStageStartup(std::move(*view), scene, diagnostic);
+    if (!startup)
+    {
+        __android_log_write(ANDROID_LOG_ERROR, kLogTag, diagnostic.c_str());
+        return startup;
+    }
+    const auto key = std::format("stage-scene {}", scene);
+    __android_log_write(ANDROID_LOG_INFO, kLogTag, key.c_str());
+    constexpr std::size_t kRunLength = 24;
+    if (run.size() == kRunLength &&
+        std::ranges::all_of(run, [](char digit)
+                            { return (digit >= '0' && digit <= '9') || (digit >= 'a' && digit <= 'f'); }))
+    {
+        const auto evidence = std::format("stage-run {} scene={}", run, scene);
+        __android_log_write(ANDROID_LOG_INFO, kLogTag, evidence.c_str());
+    }
+    for (const auto& activation : startup->Mappings.InitialMappings)
+    {
+        const auto mapping = "stage-mapping " + input::content::FormatMappingId(activation.Id);
+        __android_log_write(ANDROID_LOG_INFO, kLogTag, mapping.c_str());
+    }
+    return startup;
+}
+#else
 [[nodiscard]] Result<std::string> ReadActivitySceneFile(AAssetManager* manager, const std::string& member)
 {
     if (manager == nullptr)
@@ -158,30 +242,52 @@ Result<std::string> ReadScene(const ANativeActivity& activity)
     }
     return bytes;
 }
+#endif
 
 Status RunAndroidProject(const ANativeActivity& activity, GraphicsApplicationPlatform& platform) noexcept
 {
-    const auto scene = ReadScene(activity);
+    const auto scene = ReadActivityExtra(activity, "scene");
     if (!scene)
     {
         return std::unexpected(scene.error());
     }
-    auto assets = GameAssets();
-    const auto recipe = project::ReadGameSceneRecipe(assets, *scene, [&](const std::string& member)
-                                                     { return ReadActivitySceneFile(activity.assetManager, member); });
-    if (!recipe)
+#ifdef PG_PROJECT_STAGE_STARTUP
+    const auto runId = ReadActivityExtra(activity, "panguStageRun");
+    if (!runId)
     {
-        return std::unexpected(recipe.error());
+        return std::unexpected(runId.error());
+    }
+    auto startup = ReadActivityStage(activity.assetManager, *scene, *runId);
+    if (!startup)
+    {
+        return std::unexpected(startup.error());
+    }
+    auto assets = std::move(startup->AssetFiles);
+    auto assetRoot = std::move(startup->AssetRoot);
+    const auto& recipe = startup->Recipe;
+    const auto& mappings = startup->Mappings;
+#else
+    auto assets = GameAssets();
+    std::string assetRoot{"CompiledAssets"};
+    const auto loadedRecipe =
+        project::ReadGameSceneRecipe(assets, *scene, [&](const std::string& member)
+                                     { return ReadActivitySceneFile(activity.assetManager, member); });
+    if (!loadedRecipe)
+    {
+        return std::unexpected(loadedRecipe.error());
     }
     std::string diagnostic;
-    const auto mappings = project::ReadMobileInput(
+    const auto loadedMappings = project::ReadMobileInput(
         GameInputSettings(),
         [&](std::string_view member) { return ReadActivityInputFile(activity.assetManager, member); }, diagnostic);
-    if (!mappings)
+    if (!loadedMappings)
     {
         __android_log_write(ANDROID_LOG_ERROR, "PanguApplication", diagnostic.c_str());
-        return std::unexpected(mappings.error());
+        return std::unexpected(loadedMappings.error());
     }
+    const auto& recipe = *loadedRecipe;
+    const auto& mappings = *loadedMappings;
+#endif
     std::vector<module::ModuleLoadCandidate> modules;
 #ifdef PG_PROJECT_STATIC_CATALOG
     for (const auto& entry : module::GeneratedStaticModuleCatalog().Entries)
@@ -209,10 +315,10 @@ Status RunAndroidProject(const ANativeActivity& activity, GraphicsApplicationPla
                                 {
                                     .ProjectName = std::string{kGameName},
                                     .ShaderFiles = GameShaders(),
-                                    .AssetRoot = "CompiledAssets",
+                                    .AssetRoot = std::move(assetRoot),
                                     .AssetFiles = std::move(assets),
                                 },
-                                *recipe ? &recipe->value() : nullptr, *mappings);
+                                recipe ? &*recipe : nullptr, mappings);
     };
     return project::RunProjectHost(modules, kQueries, run).Outcome;
 }

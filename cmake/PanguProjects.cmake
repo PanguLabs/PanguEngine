@@ -72,7 +72,7 @@ function(_pangu_add_projects engineRoot selectedProject)
     pangu_prepare_build_tool(tool)
     execute_process(
         COMMAND
-            "${tool}" projects --engine-root "${engineRoot}" ${selection}
+            "${tool}" projects --engine-root "${engineRoot}" ${selection} ${projectAssetModeArgs}
         OUTPUT_VARIABLE projects
         ERROR_VARIABLE error
         RESULT_VARIABLE status

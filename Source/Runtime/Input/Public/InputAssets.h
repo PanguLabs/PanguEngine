@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -26,6 +27,9 @@ using ReadAsset = std::function<Result<std::vector<std::byte>>(std::string_view)
                                                              std::string& diagnostic);
 [[nodiscard]] PG_INPUT_API Result<MappingBundle> LoadRecipes(const InputManifest& manifest, const ReadAsset& read,
                                                              std::string& diagnostic);
+[[nodiscard]] PG_INPUT_API Result<MappingBundle> LoadCookedMappings(std::span<const MappingId> selected,
+                                                                    std::span<const MappingActivation> initial,
+                                                                    const ReadAsset& read, std::string& diagnostic);
 
 [[nodiscard]] inline Result<MappingBundle> LoadSources(const InputManifest& manifest, const ReadAsset& read)
 {

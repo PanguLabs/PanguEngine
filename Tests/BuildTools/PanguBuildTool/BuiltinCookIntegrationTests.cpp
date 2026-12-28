@@ -15,9 +15,11 @@
 #include <map>
 #include <nlohmann/json.hpp>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 
 #ifdef PANGU_COOK_EXE
 #ifdef _WIN32
@@ -157,7 +159,9 @@ struct CommandResult
     std::string Error;
 };
 
-[[nodiscard]] CommandResult RunCommand(const fs::path& root, const Json& request)
+[[nodiscard]] CommandResult RunCommand(const fs::path& root, const Json& request,
+                                       std::string_view command = "cook-builtin",
+                                       std::span<const std::string_view> options = {})
 {
     const auto document = root / fs::path(u8"请求 空格.json");
     const auto encode = [](const fs::path& file) { return plugin::PathToUtf8(file, true); };
@@ -166,9 +170,16 @@ struct CommandResult
     const auto status = root / "status";
     const auto script = root / "launch.cmake";
     WriteAssetFixture(document, request.dump());
-    WriteAssetFixture(script, "execute_process(COMMAND [==[" + std::string(PANGU_COOK_EXE) +
-                                  "]==] cook-builtin --request [==[" + encode(document) + "]==] OUTPUT_FILE [==[" +
-                                  encode(output) + "]==] ERROR_FILE [==[" + encode(diagnostic) +
+    std::string optionText;
+    for (const auto option : options)
+    {
+        optionText += " [==[";
+        optionText += option;
+        optionText += "]==]";
+    }
+    WriteAssetFixture(script, "execute_process(COMMAND [==[" + std::string(PANGU_COOK_EXE) + "]==] " +
+                                  std::string(command) + " --request [==[" + encode(document) + "]==]" + optionText +
+                                  " OUTPUT_FILE [==[" + encode(output) + "]==] ERROR_FILE [==[" + encode(diagnostic) +
                                   "]==] RESULT_VARIABLE result)\nfile(WRITE [==[" + encode(status) +
                                   "]==] \""
                                   "$"
@@ -177,6 +188,7 @@ struct CommandResult
     return {.Status = ReadCookFile(status), .Output = ReadCookFile(output), .Error = ReadCookFile(diagnostic)};
 }
 
+#ifndef PANGU_FORGE_FIXTURE_ROOT
 TEST_F(BuiltinCook, Command)
 {
     CookWorkspace workspace(TestRoot() / fs::path(u8"资产 测试"));
@@ -387,6 +399,7 @@ TEST_F(BuiltinCook, MacVolumeWriteRoots)
 }
 #endif
 #endif
+#endif
 
 #ifdef PANGU_FORGE_FIXTURE_ROOT
 constexpr std::string_view kWallFile = "Meshes/wall.gltf";
@@ -425,6 +438,84 @@ void PrepareOrigin(const CookWorkspace& workspace)
                     R"({"version":1,"asset":"00000000000000000000000000005000","importer":"BaseColorTexture",
                         "preset":"00000000000000000000000000007001","settings":{"maxSize":4096}})");
     workspace.Write(kPresetFile, asset_tools::test::kPreset);
+}
+
+[[nodiscard]] Json StageForgeRequest(const CookWorkspace& workspace, std::string_view projectId)
+{
+    WriteAssetFixture(workspace.Work() / "Game/Project.toml",
+                      "[project]\nname = 'ForgeFixture'\nid = '" + std::string(projectId) + "'\n");
+
+    auto request = RequestJson(workspace.Request());
+    request.at("cache").at("mode") = "disabled";
+    request.at("cook").at("roots") = {FormatAssetId(kWall.Asset), FormatAssetId(kBrick.Asset)};
+    request.at("initialMappings") = Json::array();
+    request.at("tools") = {
+        {"assetTool", PANGU_RENDER_ASSET_TOOL},
+        {"converter", PANGU_FORGE_CONVERTER},
+        {"patch", plugin::PathToUtf8(PatchPath(), true)},
+    };
+    request.emplace("projectId", projectId);
+    request.emplace("targetId", Json{{"platform", "Windows"}, {"architecture", "x64"}, {"configuration", "Debug"}});
+    request.emplace("layout", "bundle");
+    request.emplace("strategy", "shipping");
+    request.emplace("workRoot", "Build/Stage");
+    request.emplace("exportedTags", Json::array());
+    request.emplace("raw", Json::array());
+    request.emplace("supportFiles", Json::array());
+    request.emplace(
+        "window",
+        Json{{"title", "Forge Stage"}, {"width", 640}, {"height", 480}, {"mode", "Windowed"}, {"resizable", true}});
+    return request;
+}
+
+TEST_F(BuiltinCook, StageForgeReceipt)
+{
+    const CookWorkspace workspace(TestRoot());
+    ASSERT_NO_FATAL_FAILURE(PrepareOrigin(workspace));
+    constexpr std::string_view kProjectId = "a7820e5409314f2b92de6f077a2e18c3";
+    constexpr std::string_view kBatch = "a7820e5409314f2b92de6f077a2e18c4";
+    const auto request = StageForgeRequest(workspace, kProjectId);
+    const std::array<std::string_view, 2> options{"--batch", kBatch};
+    const auto staged = RunCommand(workspace.Work(), request, "stage-assets", options);
+    ASSERT_EQ(staged.Status, "0") << staged.Error;
+    const auto receipt = Json::parse(staged.Output, nullptr, false);
+    ASSERT_TRUE(receipt.is_object()) << staged.Output;
+    EXPECT_EQ(receipt.at("batch").get<std::string>(), kBatch);
+    EXPECT_EQ(receipt.at("projectId").get<std::string>(), kProjectId);
+
+    const auto descriptor = Json::parse(
+        ReadCookFile(workspace.Work() / "Build/Stage/Batches" / kBatch / "deployment.json"), nullptr, false);
+    ASSERT_TRUE(descriptor.is_object());
+    std::set<std::string> sources;
+    for (const auto& member : descriptor.at("members"))
+    {
+        if (member.at("category") == "product")
+        {
+            sources.insert(member.at("source").get<std::string>());
+        }
+    }
+    EXPECT_EQ(sources, (std::set<std::string>{"/Game/meshes/wall.gltf", "/Game/textures/brick.png"}));
+}
+
+TEST_F(BuiltinCook, StageRejectsForgeSupportSources)
+{
+    const CookWorkspace workspace(TestRoot());
+    ASSERT_NO_FATAL_FAILURE(PrepareOrigin(workspace));
+    auto request = StageForgeRequest(workspace, "a7820e5409314f2b92de6f077a2e18c3");
+    unsigned round{};
+    for (const std::string_view name : {"assetTool", "converter", "patch"})
+    {
+        SCOPED_TRACE(name);
+        const auto batch = "abcdef1234567890000000000000000" + std::to_string(++round);
+        request.at("supportFiles") = Json::array({
+            {{"source", request.at("tools").at(name)}, {"path", "legal.conf"}, {"role", "config"}},
+        });
+        const std::array<std::string_view, 2> options{"--batch", batch};
+        const auto staged = RunCommand(workspace.Work(), request, "stage-assets", options);
+        EXPECT_NE(staged.Status, "0");
+        EXPECT_TRUE(staged.Output.empty());
+        EXPECT_TRUE(staged.Error.contains("受管输入")) << staged.Error;
+    }
 }
 
 [[nodiscard]] ddc::Result<ForgeTools> Forge(const fs::path& patch = PatchPath())

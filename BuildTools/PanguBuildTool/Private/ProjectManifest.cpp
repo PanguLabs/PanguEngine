@@ -10,6 +10,7 @@
 // toml++ 通过公开的聚合头提供解析接口，include-cleaner 无法识别该边界。
 #include <toml++/toml.h> // IWYU pragma: keep
 
+#include <AssetIdentity.h>
 #include <AssetPath.h>
 #include <InputManifest.h>
 #include <InputMapping.h>
@@ -65,6 +66,7 @@ struct ProjectManifest
     std::string Name;
     std::string Game;
     std::optional<std::string> Editor;
+    std::optional<std::string> StageId;
     std::vector<PluginRequest> GamePlugins;
     std::vector<PluginRequest> EditorPlugins;
     std::vector<std::string> Meshes;
@@ -581,7 +583,7 @@ template <typename Add>
     return result;
 }
 
-[[nodiscard]] std::expected<ProjectManifest, std::string> ParseManifest(const fs::path& path)
+[[nodiscard]] std::expected<ProjectManifest, std::string> ParseManifest(const fs::path& path, bool assetStage = false)
 {
     // POSIX 路径可含任意非空字节，必须先验证写入 JSON 的根路径。
     if (!IsValidUtf8(PathToUtf8(path, true)))
@@ -600,10 +602,15 @@ template <typename Add>
         return Failure(path, parsed.error().description());
     }
     const auto& root = parsed.table();
-    auto window = ParseWindowSettings(root);
-    if (!window)
+    window::Settings window;
+    if (!assetStage)
     {
-        return Failure(path, window.error());
+        auto settings = ParseWindowSettings(root);
+        if (!settings)
+        {
+            return Failure(path, settings.error());
+        }
+        window = std::move(*settings);
     }
     const auto project = Field(&root, "project");
     auto name = Field(project.as_table(), "name").value<std::string>();
@@ -651,6 +658,23 @@ template <typename Add>
     if (!editorPlugins)
     {
         return std::unexpected(std::move(editorPlugins).error());
+    }
+    if (assetStage)
+    {
+        const auto id = asset_tools::ParseAssetId(Field(project.as_table(), "id").value_or(std::string_view{}));
+        if (!id || path.filename() != "Project.toml")
+        {
+            return Failure(path, "Stage requires Project.toml with a persistent nonzero [project].id");
+        }
+        return ProjectManifest{
+            .Path = path,
+            .Name = *std::move(name),
+            .Game = *std::move(game),
+            .Editor = std::move(editor),
+            .StageId = asset_tools::FormatAssetId(*id),
+            .GamePlugins = *std::move(gamePlugins),
+            .EditorPlugins = *std::move(editorPlugins),
+        };
     }
     const auto assets = Field(&root, "assets");
     if (assets && !assets.is_table())
@@ -716,7 +740,7 @@ template <typename Add>
         .SceneAssets = std::move(sceneAssets),
         .SceneSchema = std::move(sceneSchema),
         .Input = *std::move(input),
-        .Window = *std::move(window),
+        .Window = std::move(window),
     };
 }
 
@@ -917,6 +941,17 @@ void AppendSceneAssets(std::string& output, std::span<const SceneAssetEntry> ass
         {
             output += "null";
         }
+        if (project.StageId)
+        {
+            output += R"(,"projectId":)";
+            AppendQuoted(output, *project.StageId);
+            output += R"(,"plugins":{"game":)";
+            AppendRequests(output, project.GamePlugins);
+            output += R"(,"editor":)";
+            AppendRequests(output, project.EditorPlugins);
+            output += "}}";
+            continue;
+        }
         output += R"(,"window":{"title":)";
         AppendQuoted(output, project.Window.Title);
         output += R"(,"width":)" + std::to_string(project.Window.Content.Width);
@@ -1048,8 +1083,8 @@ std::expected<SceneAssetManifest, std::string> ReadSceneAssetManifest(const fs::
     };
 }
 
-std::expected<std::string, std::string> DiscoverProjectsJson(const fs::path& engineRoot,
-                                                             const std::optional<fs::path>& projectSelection)
+std::expected<std::string, std::string>
+DiscoverProjectsJson(const fs::path& engineRoot, const std::optional<fs::path>& projectSelection, bool assetStage)
 {
     std::vector<ProjectManifest> projects;
     if (projectSelection)
@@ -1064,7 +1099,7 @@ std::expected<std::string, std::string> DiscoverProjectsJson(const fs::path& eng
         {
             path /= "Project.toml";
         }
-        auto project = ParseManifest(path);
+        auto project = ParseManifest(path, assetStage);
         if (!project)
         {
             return std::unexpected(std::move(project).error());

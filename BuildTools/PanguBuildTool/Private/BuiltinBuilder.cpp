@@ -266,6 +266,8 @@ ddc::Result<std::vector<BoundProduct>> BindProducts(const asset_tools::BuildTask
             .References = output.References,
             .Member = output.Member,
             .Purpose = output.Purpose,
+            .Format = output.Format,
+            .Version = output.Version,
             .Length = value.Data.size(),
             .Hash = ddc::HashBytes(value.Data),
             .Bytes = value.Data,

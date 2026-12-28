@@ -487,9 +487,9 @@ struct ManagedFiles
     }
 };
 
-[[nodiscard]] std::expected<std::vector<FileRecord>, CookError> SelectRaw(const RegistrySnapshot& snapshot,
-                                                                          const CookSelection& selection)
+[[nodiscard]] std::expected<void, CookError> SelectRaw(CookPlan& plan, const CookSelection& selection)
 {
+    const auto& snapshot = *plan.Snapshot;
     ManagedFiles managed;
     for (const auto* source : snapshot.FindSources())
     {
@@ -512,21 +512,34 @@ struct ManagedFiles
     for (const auto& candidate : selection.RawCandidates)
     {
         const auto& [file, rule] = candidate;
-        const auto* usedBy = managed.Find(file);
-        const bool managedFile =
-            usedBy != nullptr || !snapshot.FindFile(file.Key).empty() || file.Key.ends_with(".meta");
-        if (managedFile)
+        auto& decision = plan.RawDecisions[file.Key];
+        if (!rule.empty())
         {
+            decision.RuleLocation = rule;
+        }
+        const auto* usedBy = managed.Find(file);
+        if (usedBy != nullptr || !snapshot.FindFile(file.Key).empty() || file.Key.ends_with(".meta"))
+        {
+            const auto& location = usedBy == nullptr ? file.Key : *usedBy;
             if (!rule.empty())
             {
-                return std::unexpected(
-                    Error(AssetIssueCategory::kForbiddenReference, file.Key, rule,
-                          "原样交付规则与受管输入冲突，输入位置 " + (usedBy == nullptr ? file.Key : *usedBy)));
+                auto conflict = Error(AssetIssueCategory::kForbiddenReference, file.Key, rule,
+                                      "原样交付规则与受管输入冲突，输入位置 " + location);
+                conflict.AdditionalIssues.push_back(Error(AssetIssueCategory::kForbiddenReference, file.Key, location,
+                                                          "受管输入与原样交付规则冲突，规则位置 " + rule)
+                                                        .Issue);
+                return std::unexpected(std::move(conflict));
             }
+            decision.Exclusion = "managed-input";
+            decision.RelatedLocation = location;
             continue;
         }
         if (selection.Mode == CookMode::kShipping && rule.empty())
         {
+            if (decision.RuleLocation.empty())
+            {
+                decision.Exclusion = "missing-explicit-rule";
+            }
             continue;
         }
         const auto owner = FindOwner(selection, file);
@@ -542,22 +555,30 @@ struct ManagedFiles
                 return std::unexpected(Error(AssetIssueCategory::kForbiddenReference, file.Key, rule,
                                              "原样交付规则要求已启用的 Runtime 挂载"));
             }
+            decision.Exclusion = "inactive-runtime-mount";
             continue;
         }
+        decision.Exclusion.clear();
+        decision.RelatedLocation.clear();
         const auto [entry, inserted] = members.try_emplace(file.Key, file);
         if (!inserted && entry->second != file)
         {
-            return std::unexpected(
-                Error(AssetIssueCategory::kPathCollision, file.Key, rule, "原样交付候选具有重复的虚拟路径"));
+            auto conflict = Error(AssetIssueCategory::kPathCollision, file.Key, AssetPathUtf8(file.OriginalPath),
+                                  "原样交付候选具有重复的虚拟路径");
+            conflict.AdditionalIssues.push_back(Error(AssetIssueCategory::kPathCollision, entry->second.Key,
+                                                      AssetPathUtf8(entry->second.OriginalPath),
+                                                      "原样交付候选具有重复的虚拟路径")
+                                                    .Issue);
+            return std::unexpected(std::move(conflict));
         }
+        plan.RawOwners.try_emplace(file.Key, Own(owner.Policy->Owner));
     }
-    std::vector<FileRecord> result;
-    result.reserve(members.size());
+    plan.RawMembers.reserve(members.size());
     for (auto& [key, file] : members)
     {
-        result.push_back(std::move(file));
+        plan.RawMembers.push_back(std::move(file));
     }
-    return result;
+    return {};
 }
 } // namespace
 
@@ -618,7 +639,8 @@ std::expected<CookPlan, CookError> PlanCook(const RefreshResult& scan, const Coo
         .Diagnostics = scan.LocalIssues,
         .RawOwners = {},
         .ProjectOwner = std::nullopt,
-
+        .RawDecisions = {},
+        .Mode = selection.Mode,
     };
     EdgePaths paths;
     std::vector<ProductId> pending(roots->begin(), roots->end());
@@ -663,12 +685,10 @@ std::expected<CookPlan, CookError> PlanCook(const RefreshResult& scan, const Coo
     }
     std::ranges::sort(plan.Products, {},
                       [](const PlannedProduct& product) { return std::tie(product.Owner, product.Id); });
-    auto raw = SelectRaw(snapshot, selection);
-    if (!raw)
+    if (auto raw = SelectRaw(plan, selection); !raw)
     {
         return std::unexpected(std::move(raw.error()));
     }
-    plan.RawMembers = std::move(*raw);
     for (const auto& policy : selection.Domains.Owners)
     {
         if (policy.Owner.Domain == AssetDomain::kProject)
@@ -676,11 +696,6 @@ std::expected<CookPlan, CookError> PlanCook(const RefreshResult& scan, const Coo
             plan.ProjectOwner = Own(policy.Owner);
             break;
         }
-    }
-    for (const auto& file : plan.RawMembers)
-    {
-        const auto owner = FindOwner(selection, file);
-        plan.RawOwners.emplace(file.Key, Own(owner.Policy->Owner));
     }
     return plan;
 }

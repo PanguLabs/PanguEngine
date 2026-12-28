@@ -117,6 +117,15 @@ pangu_add_build_tools_tests(
 pangu_add_build_tools_tests(
     TOOL_NAME PanguBuildTool
     SOURCE_DIR "${PROJECT_SOURCE_DIR}/BuildTools/PanguBuildTool"
+    GROUP AssetStage
+    BOUNDARY integration
+    TIER precommit
+    BUILD_TARGETS PanguAssetStageTests PanguBuildTool PanguStageWorker
+    TEST_REGEX "^PanguAssetStageTests[.]"
+)
+pangu_add_build_tools_tests(
+    TOOL_NAME PanguBuildTool
+    SOURCE_DIR "${PROJECT_SOURCE_DIR}/BuildTools/PanguBuildTool"
     GROUP DerivedDataCache
     BOUNDARY integration
     TIER precommit

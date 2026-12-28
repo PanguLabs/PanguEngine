@@ -23,6 +23,11 @@
 #ifdef PG_PROJECT_DESKTOP_SETTINGS
 #include "DesktopGame.h"
 #include "GameInputAssets.h"
+#include "StageStartup.h"
+#include <InputAssets.h>
+#ifdef PG_PROJECT_STAGE_STARTUP
+#include "Deployment/Entry.h"
+#endif
 #elif !PG_PLATFORM_MACOS
 #include "PlatformGame.h"
 #else
@@ -57,7 +62,6 @@
 #include <World.h>
 #include <chrono>
 #include <ios>
-#include <map>
 #include <set>
 #include <thread>
 #endif
@@ -75,6 +79,7 @@
 #include <expected>
 #include <filesystem>
 #include <iostream>
+#include <map>
 #include <span>
 #include <string>
 #include <vector>
@@ -301,22 +306,56 @@ bool ReadProjectRun(const fs::path& path, const fs::path& manifest, std::string_
 #ifdef PG_PROJECT_DESKTOP_SETTINGS
     ProjectSelection desktop;
     std::string diagnostic;
-    if (!ReadDesktopSettings(document, desktop, diagnostic))
+#ifdef PG_PROJECT_STAGE_STARTUP
+    auto deployment = selection.Deployment;
+    if (run.contains("deployment"))
     {
-        std::cerr << Utf8(path) << ": " << diagnostic << '\n';
-        return false;
+        const auto& request = run.at("deployment");
+        if (!request.is_object() || request.size() != 3U || !request.contains("projectId") ||
+            !request.at("projectId").is_string() || !request.contains("target") || !request.at("target").is_string() ||
+            !request.contains("entry") || !request.at("entry").is_string())
+        {
+            std::cerr << "Invalid Stage request: " << Utf8(path) << '\n';
+            return false;
+        }
+        const DeploymentRequest declared{
+            .Identity =
+                {
+                    .ProjectId = request.at("projectId").get<std::string>(),
+                    .Target = request.at("target").get<std::string>(),
+                },
+            .Entry = request.at("entry").get<std::string>(),
+        };
+#ifdef PG_PROJECT_STATIC_CATALOG
+        if (deployment != declared)
+        {
+            std::cerr << "Stage request does not match linked project " << selection.Name << '\n';
+            return false;
+        }
+#else
+        deployment = declared;
+#endif
     }
-    const auto sameMapping = [](const input::MappingAsset& a, const input::MappingAsset& b)
-    { return a.Id == b.Id && a.Path == b.Path; };
-    const auto sameInitial = [](const input::MappingActivation& a, const input::MappingActivation& b)
-    { return a.Id == b.Id && a.Priority == b.Priority; };
-    if (selection.Owner.IsValid() &&
-        (desktop.Window != selection.Window ||
-         !std::ranges::equal(desktop.Input.Mappings, selection.Input.Mappings, sameMapping) ||
-         !std::ranges::equal(desktop.Input.InitialMappings, selection.Input.InitialMappings, sameInitial)))
+    if (!deployment)
+#endif
     {
-        std::cerr << "Deployment does not match linked project " << selection.Name << '\n';
-        return false;
+        if (!ReadDesktopSettings(document, desktop, diagnostic))
+        {
+            std::cerr << Utf8(path) << ": " << diagnostic << '\n';
+            return false;
+        }
+        const auto sameMapping = [](const input::MappingAsset& a, const input::MappingAsset& b)
+        { return a.Id == b.Id && a.Path == b.Path; };
+        const auto sameInitial = [](const input::MappingActivation& a, const input::MappingActivation& b)
+        { return a.Id == b.Id && a.Priority == b.Priority; };
+        if (selection.Owner.IsValid() &&
+            (desktop.Window != selection.Window ||
+             !std::ranges::equal(desktop.Input.Mappings, selection.Input.Mappings, sameMapping) ||
+             !std::ranges::equal(desktop.Input.InitialMappings, selection.Input.InitialMappings, sameInitial)))
+        {
+            std::cerr << "Deployment does not match linked project " << selection.Name << '\n';
+            return false;
+        }
     }
 #endif
     selection = {
@@ -327,12 +366,15 @@ bool ReadProjectRun(const fs::path& path, const fs::path& manifest, std::string_
         .AssetRoot = {},
         .AssetFiles = {},
         .Owner = *owner,
+#ifdef PG_PROJECT_STAGE_STARTUP
+        .Deployment = std::move(deployment),
+#endif
 #ifdef PG_PROJECT_DESKTOP_SETTINGS
         .Window = std::move(desktop.Window),
         .Input = std::move(desktop.Input),
 #endif
     };
-    if (run.contains("assetRoot") || run.contains("assetFiles"))
+    if (!selection.Deployment && (run.contains("assetRoot") || run.contains("assetFiles")))
     {
         if (!run.contains("assetRoot") || !run.at("assetRoot").is_string() || !run.contains("assetFiles") ||
             !run.at("assetFiles").is_object())
@@ -709,42 +751,72 @@ void ReportEditorScene(const scene::SceneReport& report, const std::map<scene::A
 #endif
 
 #ifdef PG_PROJECT_GRAPHICS_HOST
-[[nodiscard]] Status RunSelectedGame(engine::EngineHost& host, const ProjectSelection& selection, const fs::path& scene)
+[[nodiscard]] Status RunSelectedGame(engine::EngineHost& host, const ProjectSelection& selection, const fs::path& scene
+#ifdef PG_PROJECT_STAGE_STARTUP
+                                     ,
+                                     const StageStartup* startup
+#endif
+)
 {
     if (!selection.Owner.IsValid())
     {
         return {};
     }
     const auto sceneUtf8 = Utf8(scene);
-    const auto recipe =
-        ReadGameSceneRecipe(selection.AssetFiles, sceneUtf8, [&](const std::string& member)
-                            { return ReadGameSceneFile(NativePath(selection.AssetRoot) / NativePath(member)); });
-    if (!recipe)
-    {
-        return std::unexpected(recipe.error());
-    }
-    const renderer::RendererOpenDesc desc{
-        .ShaderRoot = selection.ShaderRoot,
-        .ProjectName = selection.Name,
-        .ShaderFiles = selection.ShaderFiles,
-        .AssetRoot = selection.AssetRoot,
-        .AssetFiles = selection.AssetFiles,
-    };
-    const auto* sceneRecipe = *recipe ? &recipe->value() : nullptr;
+    const auto run = [&](const std::optional<scene::SceneRecipe>& recipe, const std::string& assetRoot,
+                         const std::map<std::string, std::string>& files
 #ifdef PG_PROJECT_DESKTOP_SETTINGS
-    std::string diagnostic;
-    const auto mappings = ReadGameInput(selection, diagnostic);
-    if (!mappings)
-    {
-        std::println(stderr, "Game input {}: {}", selection.Name, diagnostic);
-        return std::unexpected(mappings.error());
-    }
-    app::detail::DesktopGame desktop(selection.Window);
-    const auto game = desktop.Run(host, selection.Owner, selection.Name, sceneUtf8, desc, sceneRecipe, *mappings);
-#else
-    const auto game =
-        app::RunGame(host, selection.Owner, selection.Name, sceneUtf8, app::detail::RunPlatformGame, desc, sceneRecipe);
+                         ,
+                         const input::MappingBundle& mappings
 #endif
+                         ) -> Status
+    {
+        const renderer::RendererOpenDesc desc{
+            .ShaderRoot = selection.ShaderRoot,
+            .ProjectName = selection.Name,
+            .ShaderFiles = selection.ShaderFiles,
+            .AssetRoot = assetRoot,
+            .AssetFiles = files,
+        };
+        const auto* sceneRecipe = recipe ? &*recipe : nullptr;
+#ifdef PG_PROJECT_DESKTOP_SETTINGS
+        app::detail::DesktopGame desktop(selection.Window);
+        return desktop.Run(host, selection.Owner, selection.Name, sceneUtf8, desc, sceneRecipe, mappings);
+#else
+        return app::RunGame(host, selection.Owner, selection.Name, sceneUtf8, app::detail::RunPlatformGame, desc,
+                            sceneRecipe);
+#endif
+    };
+
+    Status game;
+#ifdef PG_PROJECT_STAGE_STARTUP
+    if (startup != nullptr)
+    {
+        game = run(startup->Recipe, startup->AssetRoot, startup->AssetFiles, startup->Mappings);
+    }
+    else
+#endif
+    {
+        const auto recipe =
+            ReadGameSceneRecipe(selection.AssetFiles, sceneUtf8, [&](const std::string& member)
+                                { return ReadGameSceneFile(NativePath(selection.AssetRoot) / NativePath(member)); });
+        if (!recipe)
+        {
+            return std::unexpected(recipe.error());
+        }
+#ifdef PG_PROJECT_DESKTOP_SETTINGS
+        std::string diagnostic;
+        const auto mappings = ReadGameInput(selection, diagnostic);
+        if (!mappings)
+        {
+            std::println(stderr, "Game input {}: {}", selection.Name, diagnostic);
+            return std::unexpected(mappings.error());
+        }
+        game = run(*recipe, selection.AssetRoot, selection.AssetFiles, *mappings);
+#else
+        game = run(*recipe, selection.AssetRoot, selection.AssetFiles);
+#endif
+    }
     if (!game)
     {
         const auto cause = game.error();
@@ -763,6 +835,10 @@ int LaunchProject(const fs::path& manifest, [[maybe_unused]] const fs::path& sce
                   [[maybe_unused]] const GameArguments* gameArgs = nullptr)
 {
     std::vector<module::ModuleLoadCandidate> modules;
+#ifdef PG_PROJECT_STAGE_STARTUP
+    fs::path deploymentRoot;
+    std::optional<StageStartup> startup;
+#endif
 #ifdef PG_PROJECT_STATIC_CATALOG
     if (!manifest.empty())
     {
@@ -805,6 +881,9 @@ int LaunchProject(const fs::path& manifest, [[maybe_unused]] const fs::path& sce
         {
             return EXIT_FAILURE;
         }
+#ifdef PG_PROJECT_STAGE_STARTUP
+        deploymentRoot = path.parent_path();
+#endif
     }
 #endif
 #ifdef PG_PROJECT_GRAPHICS_HOST
@@ -816,7 +895,10 @@ int LaunchProject(const fs::path& manifest, [[maybe_unused]] const fs::path& sce
         {
             return EXIT_FAILURE;
         }
-        if (!selection.AssetRoot.empty())
+#ifdef PG_PROJECT_STAGE_STARTUP
+        deploymentRoot = package.parent_path();
+#endif
+        if (!selection.Deployment && !selection.AssetRoot.empty())
         {
             selection.AssetRoot = Utf8(package.parent_path() / NativePath(selection.AssetRoot));
         }
@@ -836,6 +918,21 @@ int LaunchProject(const fs::path& manifest, [[maybe_unused]] const fs::path& sce
         {
             return EXIT_FAILURE;
         }
+    }
+#endif
+#ifdef PG_PROJECT_STAGE_STARTUP
+    if (selection.Deployment)
+    {
+        std::string diagnostic;
+        auto opened = OpenStageStartup(deploymentRoot, *selection.Deployment, deployment::Layout::kDesktop, Utf8(scene),
+                                       diagnostic);
+        if (!opened)
+        {
+            std::println(stderr, "Game Stage {}: {}", selection.Name, diagnostic);
+            return EXIT_FAILURE;
+        }
+        startup = std::move(*opened);
+        selection.Window = startup->Window;
     }
 #endif
 #if defined(PG_PROJECT_DESKTOP_SETTINGS) && defined(PG_PROJECT_GRAPHICS_HOST)
@@ -895,7 +992,12 @@ int LaunchProject(const fs::path& manifest, [[maybe_unused]] const fs::path& sce
             }
         }
 #ifdef PG_PROJECT_GRAPHICS_HOST
-        if (auto game = RunSelectedGame(host, selection, scene); !game)
+#ifdef PG_PROJECT_STAGE_STARTUP
+        const auto game = RunSelectedGame(host, selection, scene, startup ? &*startup : nullptr);
+#else
+        const auto game = RunSelectedGame(host, selection, scene);
+#endif
+        if (!game)
         {
             return game;
         }

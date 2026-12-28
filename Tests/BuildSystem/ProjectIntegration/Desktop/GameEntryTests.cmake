@@ -3,7 +3,8 @@ cmake_minimum_required(VERSION 4.0)
 set(desktopTestName GameEntry)
 include("${CMAKE_CURRENT_LIST_DIR}/DesktopTestSetup.cmake")
 
-set(fixture "${PANGU_TEST_ROOT}/FixtureEngine")
+# Windows 的 DXC 要在夹具内写入 Overlay Shader 中间产物。
+set(fixture "${PANGU_TEST_ROOT}/Engine")
 include("${projectIntegrationTests}/NativeEngineFixture.cmake")
 include("${projectIntegrationTests}/CheckProjectConsumerGraph.cmake")
 include("${projectIntegrationTests}/IntegrationProjectFixture.cmake")
@@ -28,7 +29,7 @@ function(configure mode kind fixtureRoot name)
         set(projectPlatform "${entryHome}/PanguProjectBuild/${name}/Linux")
     endif()
     set(binary "${projectPlatform}/${kind}/${mode}/Release")
-    set(producer "${PANGU_TEST_ROOT}/Engine/${kind}-${mode}")
+    set(producer "${PANGU_TEST_ROOT}/Producer/${kind}-${mode}")
     _pangu_run_project_command(PASS ""
         "${CMAKE_COMMAND}" -S "${launcher}" -B "${binary}" -G Ninja
         ${projectCompilerArgs} ${fixtureToolArgs}

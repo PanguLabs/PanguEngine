@@ -307,5 +307,39 @@ TEST(MobileInput, PrematureEndOfMemberFails)
     EXPECT_FALSE(status);
     EXPECT_EQ(reads, 2);
 }
+
+TEST(MobileInput, PackageMemberChecksBoundsBeforeReading)
+{
+    int reads{};
+    const auto read = [&](std::span<std::byte>)
+    {
+        ++reads;
+        return 0;
+    };
+    EXPECT_FALSE(ReadMobilePackageMember(4, 3, read));
+    EXPECT_FALSE(ReadMobilePackageMember(-1, 3, read));
+    EXPECT_EQ(reads, 0);
+}
+
+TEST(MobileInput, PackageMemberReadsShortChunksAndRequiresExactEnd)
+{
+    int remaining{3};
+    const auto read = [&](std::span<std::byte> destination)
+    {
+        if (remaining == 0)
+        {
+            return 0;
+        }
+        destination.front() = static_cast<std::byte>(remaining--);
+        return 1;
+    };
+    const auto exact = ReadMobilePackageMember(3, 3, read);
+    ASSERT_TRUE(exact);
+    EXPECT_EQ(*exact, (std::vector{std::byte{3}, std::byte{2}, std::byte{1}}));
+    remaining = 2;
+    EXPECT_FALSE(ReadMobilePackageMember(3, 3, read));
+    remaining = 4;
+    EXPECT_FALSE(ReadMobilePackageMember(3, 3, read));
+}
 } // namespace
 } // namespace pg::project::test

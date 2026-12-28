@@ -7,6 +7,11 @@
 #include "ProjectHost.h"
 #include <EcsModule.h>
 
+#ifdef PG_PROJECT_STAGE_STARTUP
+#include "ProjectSelection.h"
+#include "StageStartup.h"
+#endif
+
 #include <ApplicationModule.h>
 #include <GameEntry.h>
 #include <IOSWindow.h>
@@ -94,28 +99,58 @@ public:
         {
             return std::unexpected(selected.error());
         }
-        NSString* const directory = [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"CompiledAssets"];
+        NSString* const resourceRoot = NSBundle.mainBundle.resourcePath;
+#ifdef PG_PROJECT_STAGE_STARTUP
+        const char* const path = resourceRoot.fileSystemRepresentation;
+        if (path == nullptr)
+        {
+            return project::SceneRecipeError();
+        }
+        const project::DeploymentRequest request{
+            .Identity =
+                {
+                    .ProjectId = std::string{app::detail::kStageProjectId},
+                    .Target = std::string{app::detail::kStageTarget},
+                },
+            .Entry = std::string{app::detail::kStageEntry},
+        };
+        std::string diagnostic;
+        auto startup = project::OpenStageStartup(path, request, deployment::Layout::kBundle, *selected, diagnostic);
+        if (!startup)
+        {
+            std::println(stderr, "Game Stage {}: {}", app::detail::kGameName, diagnostic);
+            return std::unexpected(startup.error());
+        }
+        const auto& mappings = startup->Mappings;
+        const auto& recipe = startup->Recipe;
+        auto assetRoot = std::move(startup->AssetRoot);
+        auto assets = std::move(startup->AssetFiles);
+#else
+        NSString* const directory = [resourceRoot stringByAppendingPathComponent:@"CompiledAssets"];
         const char* const path = directory.UTF8String;
         if (path == nullptr)
         {
             return project::SceneRecipeError();
         }
-        const std::string assetRoot{path};
+        std::string assetRoot{path};
         std::string diagnostic;
-        const auto mappings = project::ReadBundleInput(app::detail::GameInputSettings(), assetRoot, diagnostic);
-        if (!mappings)
+        const auto legacyMappings = project::ReadBundleInput(app::detail::GameInputSettings(), assetRoot, diagnostic);
+        if (!legacyMappings)
         {
             std::println(stderr, "Game input {}: {}", app::detail::kGameName, diagnostic);
-            return std::unexpected(mappings.error());
+            return std::unexpected(legacyMappings.error());
         }
+        const auto& mappings = *legacyMappings;
         auto assets = app::detail::GameAssets();
-        const auto recipe = project::ReadGameSceneRecipe(
+        const auto legacyRecipe = project::ReadGameSceneRecipe(
             assets, *selected, [&](const std::string& member)
             { return project::ReadGameSceneFile(std::filesystem::path{assetRoot} / member); });
-        if (!recipe)
+        if (!legacyRecipe)
         {
-            return std::unexpected(recipe.error());
+            return std::unexpected(legacyRecipe.error());
         }
+        const auto& recipe = *legacyRecipe;
+#endif
         std::vector<module::ModuleLoadCandidate> modules;
 #ifdef PG_PROJECT_STATIC_CATALOG
         for (const auto& entry : module::GeneratedStaticModuleCatalog().Entries)
@@ -133,7 +168,7 @@ public:
         {
             return status;
         }
-        if (const auto status = Inputs.Start(Host, *mappings); !status)
+        if (const auto status = Inputs.Start(Host, mappings); !status)
         {
             return status;
         }
@@ -147,7 +182,7 @@ public:
             return status;
         }
         Entry = std::move(*game);
-        const auto world = Entry->StartWorld(Host, app::detail::kGameModule, *recipe ? &recipe->value() : nullptr);
+        const auto world = Entry->StartWorld(Host, app::detail::kGameModule, recipe ? &recipe.value() : nullptr);
         if (!world)
         {
             return world;
@@ -167,7 +202,7 @@ public:
                                         .Quad = Entry->GetQuad(),
                                         .ProjectName = std::string{app::detail::kGameName},
                                         .ShaderFiles = app::detail::GameShaders(),
-                                        .AssetRoot = assetRoot,
+                                        .AssetRoot = std::move(assetRoot),
                                         .AssetFiles = std::move(assets),
                                     });
         Graphics->GetSurface().BindRequests(&Inputs.Game().Queue());

@@ -46,5 +46,5 @@ ReadSceneAssetManifest(const std::filesystem::path& manifest);
 
 [[nodiscard]] std::expected<std::string, std::string>
 DiscoverProjectsJson(const std::filesystem::path& engineRoot,
-                     const std::optional<std::filesystem::path>& projectSelection);
+                     const std::optional<std::filesystem::path>& projectSelection, bool assetStage = false);
 } // namespace pg::build::project

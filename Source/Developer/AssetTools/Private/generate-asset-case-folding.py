@@ -38,7 +38,7 @@ def write_case_folding(directory):
         "#include <array>",
         "#include <cstdint>",
         "",
-        "namespace pg::asset_tools",
+        "namespace pg::asset::detail",
         "{",
         "struct AssetCaseFoldRange",
         "{",
@@ -57,7 +57,7 @@ def write_case_folding(directory):
         f"    {{.First = 0x{first:04X}, .Last = 0x{last:04X}, .Stride = {stride}, .Delta = {delta}}},"
         for first, last, stride, delta in ranges
     )
-    lines.extend(["});", "// clang-format on", "} // namespace pg::asset_tools", ""])
+    lines.extend(["});", "// clang-format on", "} // namespace pg::asset::detail", ""])
     (directory / "AssetCaseFolding.h").write_text("\n".join(lines), encoding="utf-8", newline="\n")
 
 
@@ -90,7 +90,7 @@ def write_normalization(directory):
         "#include <array>",
         "#include <string_view>",
         "",
-        "namespace pg::asset_tools",
+        "namespace pg::asset::detail",
         "{",
         "struct AssetCombiningClass",
         "{",
@@ -119,12 +119,12 @@ def write_normalization(directory):
         f'    {{.Codepoint = 0x{code:04X}, .Mapping = U"{fully_decompose(code)}"}},'
         for code in decompositions
     )
-    lines.extend(["});", "// clang-format on", "} // namespace pg::asset_tools", ""])
+    lines.extend(["});", "// clang-format on", "} // namespace pg::asset::detail", ""])
     (directory / "AssetUnicodeNormalization.h").write_text("\n".join(lines), encoding="utf-8", newline="\n")
 
 
 def main():
-    directory = Path(__file__).resolve().parent
+    directory = Path(__file__).resolve().parents[3] / "Runtime/Foundation/Public/Detail"
     write_case_folding(directory)
     write_normalization(directory)
     with urlopen(LICENSE_URL, timeout=30) as license_source:

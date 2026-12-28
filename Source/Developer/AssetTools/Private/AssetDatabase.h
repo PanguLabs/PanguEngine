@@ -67,6 +67,7 @@ public:
     [[nodiscard]] const CacheWrite& WriteAccess() const { return InitialWrite; }
     [[nodiscard]] CacheWrite LockDestination(const std::filesystem::path& destination);
     [[nodiscard]] const std::filesystem::path& Destination() const { return DestinationRoot; }
+    [[nodiscard]] const std::filesystem::path& CacheDirectory() const { return Directory; }
     void BeginRefresh() { Pending.clear(); }
 
     [[nodiscard]] CacheRead ReadAnalysis() const;
@@ -83,7 +84,7 @@ private:
     std::uint64_t SceneConfiguration{};
     const std::function<void()>* BeforeReplace{};
     std::unique_ptr<WriterLock> Writer;
-    std::unique_ptr<WriterLock> DestinationWriter;
+    std::vector<std::unique_ptr<WriterLock>> DestinationWriters;
     std::filesystem::path DestinationRoot;
     CacheWrite InitialWrite;
     std::map<std::string, CachedAnalysis, std::less<>> Pending;

@@ -23,6 +23,7 @@ pangu_register_test(
         "-DPANGU_TEST_ROOT=${PANGU_TEST_ARTIFACT_ROOT}/AssetBatch/路径 空格"
         "-DPANGU_ENGINE_ROOT=${PANGU_ENGINE_ROOT}"
         "-DPANGU_TEST_NINJA=${CMAKE_MAKE_PROGRAM}"
+        "-DPANGU_TOOL_EXE=$<TARGET_FILE:PanguBuildTool>"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/AssetBatchTests.cmake"
     BOUNDARY system
     AREA build
@@ -78,18 +79,27 @@ pangu_register_gtest(TARGET PanguPluginManifestTests BOUNDARY unit AREA build TI
 pangu_register_gtest(TARGET PanguPluginDiscoveryTests BOUNDARY integration AREA build TIER precommit)
 pangu_register_gtest(TARGET PanguAssetToolsTests BOUNDARY integration AREA build TIER precommit REQUIRES subprocess)
 add_executable(PanguBuiltinCookTests AssetCookPlanTests.cpp BuiltinBuilderTests.cpp BuiltinRecipeTests.cpp CookCandidateTests.cpp BuiltinCookIntegrationTests.cpp)
-target_include_directories(PanguBuiltinCookTests PRIVATE
-    "${PANGU_ENGINE_ROOT}/Tests/Support"
-    "${PANGU_ENGINE_ROOT}/Source/Developer/AssetTools/Private"
-    "${PANGU_ENGINE_ROOT}/Source/Runtime/ECS/Private/Content")
-target_compile_options(PanguBuiltinCookTests PRIVATE -fno-exceptions)
-target_link_libraries(PanguBuiltinCookTests PRIVATE PanguBuiltinCook PanguInputCookCore ThirdParty::GoogleTestMain ThirdParty::NlohmannJson)
-add_dependencies(PanguBuiltinCookTests PanguAssetDatabaseWorker PanguBuildTool)
-target_compile_definitions(PanguBuiltinCookTests PRIVATE
-    "PANGU_ASSET_DATABASE_WORKER=\"$<TARGET_FILE:PanguAssetDatabaseWorker>\""
-    "PANGU_COOK_EXE=\"$<TARGET_FILE:PanguBuildTool>\""
-    "PANGU_COOK_CMAKE=\"${CMAKE_COMMAND}\"")
-pangu_register_gtest(TARGET PanguBuiltinCookTests BOUNDARY integration AREA build TIER precommit REQUIRES subprocess)
+add_executable(PanguAssetStageTests StageCookTests.cpp CatalogCodecTests.cpp CatalogSetTests.cpp DeploymentReadTests.cpp
+    StageManifestTests.cpp StageCommandTests.cpp DesktopPublishTests.cpp)
+add_executable(PanguStageWorker StageWorker.cpp)
+target_compile_options(PanguStageWorker PRIVATE -fno-exceptions)
+target_link_libraries(PanguStageWorker PRIVATE PanguBuiltinCook)
+add_dependencies(PanguAssetStageTests PanguStageWorker)
+target_compile_definitions(PanguAssetStageTests PRIVATE "PANGU_STAGE_WORKER=\"$<TARGET_FILE:PanguStageWorker>\"")
+foreach(target IN ITEMS PanguBuiltinCookTests PanguAssetStageTests)
+    target_include_directories("${target}" PRIVATE
+        "${PANGU_ENGINE_ROOT}/Tests/Support"
+        "${PANGU_ENGINE_ROOT}/Source/Developer/AssetTools/Private"
+        "${PANGU_ENGINE_ROOT}/Source/Runtime/ECS/Private/Content")
+    target_compile_options("${target}" PRIVATE -fno-exceptions)
+    target_link_libraries("${target}" PRIVATE PanguBuiltinCook PanguInputCookCore ThirdParty::GoogleTestMain ThirdParty::NlohmannJson)
+    add_dependencies("${target}" PanguAssetDatabaseWorker PanguBuildTool)
+    target_compile_definitions("${target}" PRIVATE
+        "PANGU_ASSET_DATABASE_WORKER=\"$<TARGET_FILE:PanguAssetDatabaseWorker>\""
+        "PANGU_COOK_EXE=\"$<TARGET_FILE:PanguBuildTool>\""
+        "PANGU_COOK_CMAKE=\"${CMAKE_COMMAND}\"")
+    pangu_register_gtest(TARGET "${target}" BOUNDARY integration AREA build TIER precommit REQUIRES subprocess)
+endforeach()
 add_executable(PanguDerivedDataCacheTests DerivedDataKeyTests.cpp DerivedDataCacheTests.cpp DerivedDataCleanupTests.cpp DerivedDataProcessTests.cpp)
 add_executable(PanguDerivedDataWorker DerivedDataWorker.cpp)
 target_include_directories(PanguDerivedDataWorker PRIVATE "${PANGU_ENGINE_ROOT}/Source/Developer/DerivedDataCache/Private")
@@ -141,15 +151,18 @@ pangu_register_test(
 )
 
 if(PANGU_BUILD_FORGE_ASSET_PIPELINE)
-    add_executable(PanguForgeCookTests ForgeCookTests.cpp BuiltinCookIntegrationTests.cpp BuiltinCookCostsTests.cpp)
+    add_executable(PanguForgeCookTests
+        ForgeCookTests.cpp BuiltinCookIntegrationTests.cpp BuiltinCookCostsTests.cpp StageForgeTests.cpp)
     add_executable(PanguForgeValidationWorker ForgeValidationWorker.cpp)
     target_include_directories(PanguForgeValidationWorker PRIVATE
         "${PANGU_ENGINE_ROOT}/BuildTools/ForgeAssetPipeline/Private")
     target_compile_options(PanguForgeValidationWorker PRIVATE -fno-exceptions)
-    add_dependencies(PanguForgeCookTests PanguRenderAssetTool ForgeAssetPipelineCmd PanguForgeValidationWorker)
+    add_dependencies(PanguForgeCookTests PanguBuildTool PanguRenderAssetTool ForgeAssetPipelineCmd PanguForgeValidationWorker)
     target_include_directories(PanguForgeCookTests PRIVATE "${PANGU_ENGINE_ROOT}/Tests/Support")
     target_compile_options(PanguForgeCookTests PRIVATE -fno-exceptions)
     target_compile_definitions(PanguForgeCookTests PRIVATE
+        "PANGU_COOK_EXE=\"$<TARGET_FILE:PanguBuildTool>\""
+        "PANGU_COOK_CMAKE=\"${CMAKE_COMMAND}\""
         "PANGU_FORGE_VALIDATION_WORKER=\"$<TARGET_FILE:PanguForgeValidationWorker>\""
         "PANGU_RENDER_ASSET_TOOL=\"$<TARGET_FILE:PanguRenderAssetTool>\""
         "PANGU_FORGE_CONVERTER=\"$<TARGET_FILE:ForgeAssetPipelineCmd>\""

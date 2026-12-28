@@ -1,10 +1,12 @@
 #pragma once
 
+#include "BuiltinBuilder.h"
 #include "CookCandidate.h"
 #include "ForgeCook.h"
 
 #include <AssetBuildTask.h>
 #include <AssetCookPlan.h>
+#include <AssetCookSession.h>
 #include <AssetRegistry.h>
 #include <AssetScan.h>
 #include <DerivedDataCache.h>
@@ -22,6 +24,11 @@
 #include <string>
 #include <string_view>
 
+namespace pg::asset_tools
+{
+class CookSession;
+}
+
 namespace pg::build
 {
 struct BuiltinCookRequest
@@ -35,8 +42,11 @@ struct BuiltinCookRequest
     std::filesystem::path ProjectRoot;
     std::filesystem::path BuildRoot;
     std::filesystem::path Destination;
+    // 非空时使用 BuildRoot 内独立的暂存根。传统 Cook 可以留空。
+    std::filesystem::path ScratchRoot;
     std::span<const asset_tools::FileRecord> PolicyInputs;
     bool RetainCandidate{};
+    asset_tools::PublicationIdentity Publication;
 };
 
 struct CookTaskId
@@ -89,7 +99,26 @@ struct CookDifference
 
 using CandidateSink = std::function<ddc::Result<void>(const Candidate&)>;
 
+// 仅在同步接收回调期间有效。会话继续持有数据库锁与部署根锁。
+struct StageView
+{
+    // 借用必需对象，禁止将视图保存到回调以外。
+    // NOLINTBEGIN(cppcoreguidelines-avoid-const-or-ref-data-members)
+    asset_tools::CookSession& Session;
+    const asset_tools::CookPlan& Plan;
+    const pg::build::Candidate& Candidate;
+    // NOLINTEND(cppcoreguidelines-avoid-const-or-ref-data-members)
+    std::span<const BoundProduct> Products;
+    // 包含策略文件和活跃 Forge 的原件，借用期内继续参与复核。
+    std::span<const asset_tools::FileRecord> PolicyInputs;
+    std::span<const asset_tools::AssetMount> Mounts;
+    std::span<const asset_tools::RawCookCandidate> RawCandidates;
+};
+
+using StageSink = std::function<ddc::Result<void>(const StageView&)>;
+
 [[nodiscard]] ddc::Result<CookReport> CookBuiltin(const BuiltinCookRequest& request, const CandidateSink& accept);
+[[nodiscard]] ddc::Result<CookReport> CookForStage(const BuiltinCookRequest& request, const StageSink& accept);
 [[nodiscard]] std::optional<CookDifference> FirstCookDifference(const CookReport& before, const CookReport& after);
 
 namespace detail

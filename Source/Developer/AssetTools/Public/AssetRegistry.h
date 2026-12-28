@@ -214,6 +214,7 @@ public:
     // 所有借用均在持有本快照期间有效。重复身份保留全部声明，
     // 产品的可用性仍须检查归属源的状态。
     [[nodiscard]] std::span<const FileRecord* const> FindFile(std::string_view key) const;
+    [[nodiscard]] std::span<const FileRecord> ObservedFiles() const { return Files; }
     [[nodiscard]] const RegistrySource* FindSourceAt(std::string_view key) const;
     [[nodiscard]] std::span<const RegistrySource* const> FindSource(AssetId id) const;
     [[nodiscard]] std::span<const RegistryProduct> FindProduct(ProductId id) const;

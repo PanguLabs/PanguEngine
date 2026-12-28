@@ -92,3 +92,15 @@ cmake -DappRoot="$app" -P Tests/Window/CheckIOSBundle.cmake
 ```
 
 脚本检查设备 Mach-O、UIKit 入口、渲染框架、实例方法定义与 App 内的场景和输入成员。设备安装、签名、触摸投递、Metal 着色器字节码和实际呈现均待真机验收。[第六阶段构建命令与结果](../../docs/superpowers/plans/2026-12-24-ios-window-input.md#第六阶段验收记录)
+
+显式设置 `PANGU_ASSET_STAGE_REQUEST` 的 iOS Game 每次构建都生产独立资源批次。通过终验后，项目把完整 App 原子交付到消费图的 `Bin/`，并在 `Generated/AssetStage/LatestReceipt.json` 记录 App、成功回执、批次、请求与宿主工具路径。
+
+如果辅助回执写入失败，可在清除该目录的写入障碍后运行 `"$tool" recover-ios-receipt "$app"`。宿主工具依据交付路径上实际 App 的目录身份重建辅助回执。
+
+在 Mac 上可将回执记录的 `appRoot`、`receipt`、`batch`、`request` 和 `tool` 分别传给以下入口。脚本核对 UIKit 入口、原生动态库以及同批清单中的全部包资源。
+
+```bash
+cmake -DappRoot="$app" -DstageReceipt="$receipt" -DexpectedBatch="$batch" \
+    -DstageRequest="$request" -Dtool="$tool" -P Tests/Window/CheckIOSBundle.cmake
+cmake -P Tests/BuildSystem/ProjectIntegration/iOS/AssetStageTests.cmake
+```

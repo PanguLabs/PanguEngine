@@ -32,11 +32,10 @@
 
 namespace pg::build
 {
-namespace
+namespace cook_request
 {
 namespace fs = std::filesystem;
 using namespace asset_tools;
-using Json = nlohmann::json;
 
 [[nodiscard]] fs::path Utf8Path(std::string_view value) { return fs::path{std::u8string(value.begin(), value.end())}; }
 
@@ -72,8 +71,18 @@ using Json = nlohmann::json;
     return value != nullptr && value->find('\0') == std::string::npos ? std::string_view(*value) : std::string_view{};
 }
 
-[[nodiscard]] fs::path Path(const Json& row, std::string_view key) { return Utf8Path(String(Field(row, key))); }
+fs::path Path(const Json& row, std::string_view key, const fs::path& base)
+{
+    auto path = Utf8Path(String(Field(row, key)));
+    if (base.empty() || path.empty() || path.is_absolute())
+    {
+        return path;
+    }
+    return path.has_root_path() ? fs::path{} : base / path;
+}
 
+namespace
+{
 [[nodiscard]] bool ReadStrings(const Json& row, std::string_view key, std::vector<std::string_view>& output)
 {
     if (!row.contains(key))
@@ -118,6 +127,7 @@ using Json = nlohmann::json;
     }
     return true;
 }
+} // namespace
 
 [[nodiscard]] bool ReadBool(const Json& row, std::string_view key, bool& output)
 {
@@ -181,7 +191,9 @@ using Json = nlohmann::json;
     return std::nullopt;
 }
 
-[[nodiscard]] bool ReadMounts(const Json& values, std::vector<AssetMount>& output)
+namespace
+{
+[[nodiscard]] bool ReadMounts(const Json& values, std::vector<AssetMount>& output, const fs::path& base)
 {
     if (!values.is_array() || values.empty())
     {
@@ -191,7 +203,7 @@ using Json = nlohmann::json;
     {
         const auto prefix = String(Field(row, "virtualPrefix"));
         const auto owner = String(Field(row, "owner"));
-        auto path = Path(row, "physicalRoot");
+        auto path = Path(row, "physicalRoot", base);
         const auto scope = ReadScope(row);
         if (prefix.empty() || owner.empty() || path.empty() || !scope)
         {
@@ -360,15 +372,15 @@ struct RuleStorage
     return ReadBool(row, "autoCleanup", options.AutoCleanup);
 }
 
-[[nodiscard]] ddc::Result<ForgeTools> ReadTools(const Json& row)
+[[nodiscard]] ddc::Result<ForgeTools> ReadTools(const Json& row, const fs::path& base)
 {
     if (row.is_object() && row.empty())
     {
         return ForgeTools{};
     }
-    const auto asset = Path(row, "assetTool");
-    const auto converter = Path(row, "converter");
-    const auto patch = Path(row, "patch");
+    const auto asset = Path(row, "assetTool", base);
+    const auto converter = Path(row, "converter", base);
+    const auto patch = Path(row, "patch", base);
     if (asset.empty() || converter.empty() || patch.empty())
     {
         return std::unexpected(ddc::Error{
@@ -390,7 +402,8 @@ struct RequestStorage
     RuleStorage Exclude;
 };
 
-[[nodiscard]] std::expected<BuiltinCookRequest, std::string> DecodeRequest(const Json& root, RequestStorage& storage)
+[[nodiscard]] std::expected<BuiltinCookRequest, std::string> DecodeRequest(const Json& root, RequestStorage& storage,
+                                                                           const fs::path& base = {})
 {
     const auto& version = Field(root, "version");
     if (!version.is_number_unsigned() || version.get<std::uint64_t>() != 1)
@@ -400,10 +413,10 @@ struct RequestStorage
     const auto target = String(Field(root, "target"));
     auto request = BuiltinCookRequest{
         .Settings = {.Target = std::string(target)},
-        .EngineRoot = Path(root, "engineRoot"),
-        .ProjectRoot = Path(root, "projectRoot"),
-        .BuildRoot = Path(root, "buildRoot"),
-        .Destination = Path(root, "destination"),
+        .EngineRoot = Path(root, "engineRoot", base),
+        .ProjectRoot = Path(root, "projectRoot", base),
+        .BuildRoot = Path(root, "buildRoot", base),
+        .Destination = Path(root, "destination", base),
         .RetainCandidate = true,
     };
     if (request.EngineRoot.empty() || request.ProjectRoot.empty() || request.BuildRoot.empty() ||
@@ -415,7 +428,7 @@ struct RequestStorage
     {
         return std::unexpected("/target 需要 Windows、Linux、macOS、Android 或 iOS");
     }
-    if (!ReadMounts(Field(root, "mounts"), storage.Mounts))
+    if (!ReadMounts(Field(root, "mounts"), storage.Mounts, base))
     {
         return std::unexpected("/mounts 需要有效的虚拟前缀、物理根及 Owner");
     }
@@ -445,7 +458,7 @@ struct RequestStorage
     {
         return std::unexpected("/projectRoot " + domain.error().Reason);
     }
-    auto database = Path(cache, "analysisDirectory");
+    auto database = Path(cache, "analysisDirectory", base);
     if (database.empty() && cache.contains("analysisDirectory"))
     {
         return std::unexpected("/cache/analysisDirectory 需要有效的路径");
@@ -453,6 +466,10 @@ struct RequestStorage
     if (database.empty())
     {
         database = request.BuildRoot / "AssetDatabase" / domain->Directory.filename();
+    }
+    else if (!base.empty())
+    {
+        database /= domain->Directory.filename();
     }
     storage.Domains.Owners = storage.Owners;
     request.Scan = {
@@ -464,7 +481,7 @@ struct RequestStorage
                          .AlwaysCook = storage.Always.View(),
                          .Exclude = storage.Exclude.View(),
                          .Mode = CookMode::kShipping};
-    auto tools = ReadTools(Field(root, "tools"));
+    auto tools = ReadTools(Field(root, "tools"), base);
     if (!tools)
     {
         return std::unexpected("/tools " + tools.error().Key + " " + plugin::PathToUtf8(tools.error().Path) + " " +
@@ -515,8 +532,25 @@ struct RequestStorage
 }
 } // namespace
 
+ddc::Result<void> WithCookRequest(const Json& root, const fs::path& source, const CookRequestSink& accept)
+{
+    RequestStorage storage;
+    auto request = DecodeRequest(root, storage, source.parent_path());
+    if (!request)
+    {
+        return std::unexpected(ddc::Error{
+            .Stage = ddc::ErrorStage::kValidate,
+            .Path = source,
+            .Reason = std::move(request.error()),
+        });
+    }
+    return accept(std::move(*request));
+}
+} // namespace cook_request
+
 int RunBuiltinCook(std::span<const std::string_view> args)
 {
+    using namespace cook_request;
     if (args.size() != 2 || args.front() != "--request" || args.back().empty())
     {
         std::cerr << "Usage: PanguBuildTool cook-builtin --request <request.json>\n";

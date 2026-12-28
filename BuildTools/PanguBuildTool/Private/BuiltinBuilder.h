@@ -21,6 +21,8 @@ struct BoundProduct
     std::vector<asset_tools::PlannedReference> References;
     std::string Member;
     std::string Purpose;
+    std::string Format;
+    std::uint32_t Version{};
     std::uint64_t Length{};
     ddc::ContentHash Hash;
     ddc::Bytes Bytes;

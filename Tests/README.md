@@ -226,3 +226,16 @@ ctest --preset windows-full -R '^BuildTools[.]PanguBuiltinForge[.]Cook$' --no-te
 ```
 
 `BuiltinCookCosts.OriginAndTexture1000` 对 OriginGame 同构场景和显式选中额外 1,000 对 PNG 与伴随文件的夹具，分别运行冷建、热建、单文件修改、禁用 DDC 的修改对照。扩充纹理有 999 张使用同一 PNG，另 1 张使用不同 PNG，所有伴随文件持有独立身份。测试断言热建转换为零、修改只转换一次、候选与对照逐字节一致，以实读数据校验候选字节，以独立生成观察核对重编码集合。耗时和进程峰值驻留内存作为基线。每次运行保存在 `<BuildRoot>/Tests/PanguForgeCookTests.BuiltinCookCosts.OriginAndTexture1000/Costs-<运行时间戳>/`，内含 `Origin/costs.json` 和 `Texture1000/costs.json`。[三桌面验收](../docs/superpowers/plans/2026-12-27-asset-stage-two.md#阶段验收记录)
+
+### 资产发布与平台暂存
+
+完成桌面 Full 构建后，用以下筛选验证本轮 Stage 批次、Catalog v1、固定块读取和启动适配。Ubuntu、macOS 使用各自的 `linux-full`、`macos-full`。
+
+```powershell
+ctest --preset windows-full -R '^BuildTools[.]PanguBuildTool[.](AssetStage|AssetBatch)$' --no-tests=error --output-on-failure
+ctest --preset windows-full -R 'StageStartup[.]|InputParity[.]|MobileInput[.]' --no-tests=error --output-on-failure
+```
+
+上述 Forge 组中的 `StageForge.PublishedBytes` 从实际桌面部署核对冷建、热建、单 PNG 变更、禁用 DDC 和搬移后的读取。`StageForge.PolicyParity` 对照 Development 与 Shipping，用等长错内容的包成员验证 `VerifyBundle` 和 `ReadBlock` 的拒收。各用例的 `result.xml` 记录目标、输入摘要、实际转换进程计数、产品和 Catalog 字节及暂存耗时。
+
+桌面双模式最终链接和搬移启动使用 `cmake -P Tests/BuildSystem/ProjectIntegration/Desktop/AssetStageTests.cmake`。Android 在 Windows、iOS 在 macOS 分别运行同级 `Android/AssetStageTests.cmake`、`iOS/AssetStageTests.cmake`，验证实际最终链接和包内字节。Android 有已获授权的设备时，另传入 `-DverifyDevice=ON` 执行设备读取检查。移动设备和 macOS Metal 呈现证据分别记录。[阶段 3 验收与交接](../docs/superpowers/plans/2026-12-27-asset-stage-three.md#验收记录与交接)

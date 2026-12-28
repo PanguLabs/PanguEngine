@@ -1,6 +1,7 @@
 #include <AssetCookSession.h>
 
 #include "AssetDatabase.h"
+#include "PublishedState.h"
 #include <AssetAnalysisTypes.h>
 #include <AssetBuildTask.h>
 #include <AssetCookPlan.h>
@@ -12,6 +13,7 @@
 #include <expected>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -34,14 +36,16 @@ namespace
 
 struct CookSession::State
 {
-    explicit State(ScanRequest request)
+    explicit State(ScanRequest request, PublicationIdentity identity)
         : Request(std::move(request))
         , Database(Request, nullptr)
+        , Identity(std::move(identity))
     {
     }
 
     ScanRequest Request;
     detail::AssetDatabase Database;
+    PublicationIdentity Identity;
     AssetRegistry Registry;
     std::shared_ptr<const RegistrySnapshot> Snapshot;
 };
@@ -54,13 +58,14 @@ CookSession::CookSession(CookSession&&) noexcept = default;
 CookSession& CookSession::operator=(CookSession&&) noexcept = default;
 CookSession::~CookSession() = default;
 
-Result<CookSession> BeginCook(const ScanRequest& scan, const std::filesystem::path& destination)
+Result<CookSession> BeginCook(const ScanRequest& scan, const std::filesystem::path& destination,
+                              PublicationIdentity identity)
 {
     if (scan.Cache.Access != AssetCacheAccess::kBuildToolWrite || scan.Cache.Directory.empty() || destination.empty())
     {
         return CookIssue(AssetIssueCategory::kInvalidPath, {}, "BeginCook", "Cook 会话需要数据库写入目录及交付根");
     }
-    auto state = std::make_unique<CookSession::State>(scan);
+    auto state = std::make_unique<CookSession::State>(scan, std::move(identity));
     const auto& database = state->Database.WriteAccess();
     if (database.Status != AssetCacheWrite::kSkipped)
     {
@@ -86,6 +91,26 @@ RefreshResult CookSession::Refresh()
 }
 
 const std::filesystem::path& CookSession::Destination() const { return Session->Database.Destination(); }
+
+Result<void> CookSession::LockPublicationDestination(const std::filesystem::path& destination)
+{
+    const auto access = Session->Database.LockDestination(destination);
+    if (access.Status != AssetCacheWrite::kSkipped)
+    {
+        return CookIssue(AssetIssueCategory::kUnreadable, {}, ".pangu-cook.lock", access.Reason);
+    }
+    return {};
+}
+
+Result<void> CookSession::RecordPublication(const PublishedPair& pair)
+{
+    return detail::WritePublishedState(Session->Database.CacheDirectory(), Destination(), Session->Identity, pair);
+}
+
+Result<std::optional<PublishedPair>> CookSession::ReadPublication(const PublishedPair& actual) const
+{
+    return detail::ReadPublishedState(Session->Database.CacheDirectory(), Destination(), Session->Identity, actual);
+}
 
 std::expected<CookPlan, CookError> CookSession::Plan(const RefreshResult& refreshed, CookSelection selection) const
 {

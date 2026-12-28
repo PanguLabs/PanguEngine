@@ -68,11 +68,14 @@ add_custom_command(OUTPUT "${parityAssets}/Input/index.json"
         --output "${parityAssets}/Input/index.json"
     DEPENDS ${parityRecipes} "${parityFixture}/Project.toml" "${inputCookTool}" VERBATIM)
 add_custom_target(PanguInputParityAssets DEPENDS "${parityAssets}/Input/index.json")
-add_executable(PanguInputIntegrationTests SessionTests.cpp ParityTests.cpp)
+add_executable(PanguInputIntegrationTests SessionTests.cpp ParityTests.cpp StageStartupTests.cpp
+    "${inputSourceDir}/../ProjectHost/GameInputAssets.cpp")
+_pangu_attach_stage_startup(PanguInputIntegrationTests)
 add_dependencies(PanguInputIntegrationTests PanguInputParityAssets)
 target_compile_definitions(PanguInputIntegrationTests PRIVATE PG_INPUT_PARITY_ROOT="${parityRoot}")
 target_link_libraries(PanguInputIntegrationTests PRIVATE PanguBuildOptions Pangu::Input Pangu::EngineHost ThirdParty::GoogleTestMain ThirdParty::NlohmannJson)
-target_include_directories(PanguInputIntegrationTests PRIVATE "${inputSourceDir}/Private")
+target_include_directories(PanguInputIntegrationTests PRIVATE "${inputSourceDir}/Private"
+    "${inputSourceDir}/../ProjectHost")
 if(PANGU_LINK_MODE STREQUAL "Modular")
     add_dependencies(PanguInputIntegrationTests PanguInputSessionPlugin PanguInputSessionReplacement)
     target_compile_definitions(PanguInputIntegrationTests PRIVATE

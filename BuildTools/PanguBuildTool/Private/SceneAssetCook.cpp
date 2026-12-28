@@ -1,4 +1,5 @@
 #include "BuiltinRecipes.h"
+#include "Deployment/RecipeEnvelope.h"
 #include <AssetAnalysisTypes.h>
 #include <AssetBuildTask.h>
 #include <AssetRegistry.h>
@@ -24,8 +25,8 @@ namespace
 using namespace asset_tools;
 using Json = nlohmann::json;
 
-constexpr std::string_view kMagic = "PGSCENE";
-constexpr unsigned kVersion = 1;
+constexpr auto kMagic = deployment::recipe::kSceneMagic;
+constexpr auto kVersion = deployment::recipe::kVersion;
 
 using SceneSites = std::map<scene::FieldKey, const PlannedReference*>;
 

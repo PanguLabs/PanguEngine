@@ -406,6 +406,10 @@ ddc::Result<void> Candidate::Verify() const
     {
         return Fail(Data->Root, "候选成员不完整");
     }
+    if (fs::canonical(Data->Manifest, error) != Data->Manifest || error)
+    {
+        return Fail(Data->Manifest, "候选输入清单路径身份变化");
+    }
     return VerifyFile(Data->Manifest, Data->ManifestLength, Data->ManifestHash);
 }
 

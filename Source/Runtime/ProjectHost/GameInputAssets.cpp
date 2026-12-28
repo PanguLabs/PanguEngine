@@ -1,24 +1,39 @@
 #include "GameInputAssets.h"
+#ifdef PG_PROJECT_DESKTOP_SETTINGS
 #include "DesktopLaunch.h"
-#include "InputAssets.h"
 #include "ProjectSelection.h"
+#endif
+#include "InputAssets.h"
 #include "Result.h"
+#ifdef PG_PROJECT_STAGE_STARTUP
+#include "Deployment/Catalog.h"
+#include "Deployment/CatalogSet.h"
+#include "Deployment/Entry.h"
+#include "Deployment/FileSource.h"
+#include <InputMapping.h>
+#include <MappingIdentity.h>
+#include <algorithm>
+#include <format>
+#endif
 #include <ModuleError.h>
-#include <cstddef>
 #include <expected>
+#ifdef PG_PROJECT_DESKTOP_SETTINGS
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <ios>
 #include <limits>
+#include <system_error>
+#include <vector>
+#endif
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <utility>
-#include <vector>
 
 namespace pg::project
 {
+#ifdef PG_PROJECT_DESKTOP_SETTINGS
 namespace
 {
 namespace fs = std::filesystem;
@@ -96,4 +111,76 @@ Result<input::MappingBundle> ReadGameInput(const ProjectSelection& selection, st
         },
         error);
 }
+#endif
+
+#ifdef PG_PROJECT_STAGE_STARTUP
+Result<input::MappingBundle> ReadGameInput(const deployment::DeploymentView& view, std::string& diagnostic)
+{
+    constexpr std::string_view kPrefix = "Input/";
+    constexpr std::string_view kSuffix = ".input.recipe";
+    const auto invalid = std::unexpected(module::MakeModuleError(module::ModuleError::kInvalidState));
+    const deployment::BlockKey indexKey{.Owner = deployment::Package{}, .Kind = deployment::BlockKind::kInputIndex};
+    const auto& startup = view.Entry.Startup;
+    const auto& products = view.Index.Products;
+    const auto isMapping = [](const auto& item) { return item.second.Product.Kind == "InputMapping"; };
+    const auto installed = std::ranges::count_if(products, isMapping);
+    const auto contains = [&](input::MappingId id)
+    {
+        const auto found = products.find({.Asset = input::content::FormatMappingId(id)});
+        return found != products.end() && isMapping(*found);
+    };
+    if (!std::cmp_equal(installed, startup.Mappings.size()) ||
+        view.Index.Blocks.contains(indexKey) != !startup.Mappings.empty() ||
+        !std::ranges::all_of(startup.Mappings, contains))
+    {
+        diagnostic = "Stage 启动映射与已安装目录或输入索引不一致";
+        return invalid;
+    }
+
+    std::string blockDiagnostic;
+    const auto read = [&](std::string_view member) -> Result<deployment::Bytes>
+    {
+        auto key = indexKey;
+        if (member != deployment::kInputIndexName)
+        {
+            if (!member.starts_with(kPrefix) || !member.ends_with(kSuffix) ||
+                member.size() <= kPrefix.size() + kSuffix.size())
+            {
+                return invalid;
+            }
+            const auto id = member.substr(kPrefix.size(), member.size() - kPrefix.size() - kSuffix.size());
+            deployment::ProductKey productKey{.Asset = std::string{id}};
+            const auto product = products.find(productKey);
+            if (product == products.end() || !isMapping(*product) ||
+                product->second.Product.Encoding != "input-recipe" || product->second.Product.EncodingVersion != 1 ||
+                product->second.Product.Member != member)
+            {
+                blockDiagnostic = "目录缺少与输入索引一致的 Recipe";
+                return invalid;
+            }
+            key = {.Owner = std::move(productKey), .Kind = deployment::BlockKind::kMain};
+        }
+        const auto block = view.Index.Blocks.find(key);
+        if (block == view.Index.Blocks.end() || block->second.Member.Size > deployment::kMaxDeploymentBytes)
+        {
+            blockDiagnostic = "目录缺少输入块或成员长度超限";
+            return invalid;
+        }
+        auto bytes = deployment::ReadBlock(view, key);
+        if (!bytes)
+        {
+            blockDiagnostic = std::format("{}: {} (reason={})", bytes.error().Field, bytes.error().Member,
+                                          std::to_underlying(bytes.error().Code));
+            return invalid;
+        }
+        return std::move(*bytes);
+    };
+    auto mappings = input::LoadCookedMappings(startup.Mappings, startup.InitialMappings, read, diagnostic);
+    if (!mappings && !blockDiagnostic.empty())
+    {
+        diagnostic += ": " + blockDiagnostic;
+    }
+    return mappings;
+}
+#endif
 } // namespace pg::project

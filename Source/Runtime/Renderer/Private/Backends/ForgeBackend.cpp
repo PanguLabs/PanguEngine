@@ -488,15 +488,16 @@ Status ForgeBackend::OpenRuntime(RendererOpenDesc desc) noexcept
     Runtime = RuntimeState::kLog;
 
     AssetRoot = std::move(desc.AssetRoot);
-    if (AssetRoot.size() + std::string_view{"/Textures/"}.size() >= FS_MAX_PATH)
+    if (AssetRoot.size() + 1U >= FS_MAX_PATH)
     {
         return Failure(RendererStage::kOpen);
     }
 #if !PG_PLATFORM_ANDROID
     if (!AssetRoot.empty())
     {
-        fsSetPathForResourceDir(pSystemFileIO, RD_MESHES, (AssetRoot + "/Meshes/").c_str());
-        fsSetPathForResourceDir(pSystemFileIO, RD_TEXTURES, (AssetRoot + "/Textures/").c_str());
+        const auto directory = AssetRoot + "/";
+        fsSetPathForResourceDir(pSystemFileIO, RD_MESHES, directory.c_str());
+        fsSetPathForResourceDir(pSystemFileIO, RD_TEXTURES, directory.c_str());
     }
 #endif
     ProjectName = std::move(desc.ProjectName);

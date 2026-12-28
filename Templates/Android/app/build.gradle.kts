@@ -1,11 +1,157 @@
 import com.android.build.api.artifact.SingleArtifact
+import com.android.build.api.artifact.impl.ArtifactsImpl
+import com.android.build.api.variant.BuiltArtifactsLoader
+import com.android.build.gradle.internal.scope.InternalArtifactType
+import com.android.build.gradle.internal.scope.InternalMultipleArtifactType
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
+import java.io.InputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
+import java.util.Locale
+import java.util.UUID
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
 import javax.inject.Inject
+import org.gradle.process.ExecOperations
 
 plugins {
     id("com.android.application") version "9.4.1"
 }
 
+data class BundleMember(val path: String, val size: Long, val sha256: String, val native: Boolean)
+
+class StageHandoff(file: File) {
+    private val metadata = AndroidStageIO.readObject(file)
+    val batch = (metadata["batch"] as String).also {
+        require(it.matches(Regex("[0-9a-f]{32}"))) { "Invalid Android Stage batch ID" }
+    }
+    val tool = File(metadata["tool"] as String)
+    val request = File(metadata["request"] as String)
+    val receipt = File(metadata["receipt"] as String)
+    val descriptor = File(AndroidStageIO.readObject(receipt)["manifestPath"] as String)
+    private val manifest = AndroidStageIO.readObject(descriptor)
+    private val payload = File(manifest["payload"] as String)
+    val members = (manifest["members"] as List<*>).map { value ->
+        val row = value as Map<*, *>
+        BundleMember(row["path"] as String, (row["size"] as Number).toLong(),
+            row["sha256"] as String, row["native"] as Boolean)
+    }
+    val inputs = listOf(tool, request, receipt, descriptor) + members.map { payload.resolve(it.path) }
+
+    fun verify(exec: ExecOperations, operation: String, root: File) {
+        exec.exec {
+            commandLine(tool, "verify-stage", "--receipt", receipt, "--batch", batch, "--request", request,
+                operation, root.canonicalFile)
+        }
+    }
+}
+
+abstract class ProduceAssetStage : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.ABSOLUTE)
+    abstract val policy: RegularFileProperty
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.ABSOLUTE)
+    abstract val graph: RegularFileProperty
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.ABSOLUTE)
+    abstract val nativeConfig: RegularFileProperty
+
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val forgeFiles: ConfigurableFileCollection
+
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val nativeLibraries: DirectoryProperty
+
+    @get:OutputFile
+    abstract val handoff: RegularFileProperty
+
+    @get:Inject
+    abstract val exec: ExecOperations
+
+    init {
+        // 策略的挂载可横跨外部目录。每轮在 Cook 锁内重读，禁止使用 Gradle 的旧批次输出。
+        outputs.upToDateWhen { false }
+        outputs.doNotCacheIf("Stage must validate the current Cook inputs") { true }
+    }
+
+    @TaskAction
+    fun produce() {
+        val handoffFile = handoff.get().asFile
+        Files.deleteIfExists(handoffFile.toPath())
+        val config = AndroidStageIO.readObject(nativeConfig.get().asFile)
+        val shaderRoot = File(config["shaderRoot"] as String)
+        val support = mutableListOf<Map<String, String>>()
+        fun add(file: File, path: String, role: String) {
+            require(file.isFile) { "Missing Stage support file: $file" }
+            val source = file.toPath().toRealPath().toFile().invariantSeparatorsPath
+            support += mapOf("source" to source, "path" to path, "role" to role)
+        }
+        for (file in forgeFiles.files) {
+            when (file.name) {
+                "PathStatement.txt" -> add(file, file.name, "pathStatement")
+                "android_gpu.data" -> add(file, "GPUCfg/gpu.data", "gpuConfig")
+                "gpu.cfg" -> add(file, "GPUCfg/gpu.cfg", "gpuConfig")
+                else -> error("Unknown Forge support file: $file")
+            }
+        }
+        for (value in config["shaders"] as List<*>) {
+            val shader = value as String
+            add(shaderRoot.resolve(shader), "CompiledShaders/$shader", "shader")
+        }
+        val libraries = nativeLibraries.get().asFile
+        for (file in libraries.walkTopDown().filter(File::isFile).sortedBy(File::getName)) {
+            val path = file.relativeTo(libraries).invariantSeparatorsPath
+            require(path.matches(Regex("lib/arm64-v8a/lib[^/]+[.]so"))) { "Unexpected JNI member: $path" }
+            val role = when {
+                file.name == "libPanguPackagedGame.so" -> "binary"
+                file.name.startsWith("libPanguGame-") -> "module"
+                else -> "supportLibrary"
+            }
+            add(file, path, role)
+        }
+        require(support.any { it["role"] == "binary" }) { "Missing ARM64 Game entry library" }
+
+        val batch = UUID.randomUUID().toString().replace("-", "")
+        val rounds = handoffFile.parentFile.resolve("Rounds")
+        Files.createDirectories(rounds.toPath())
+        val run = Files.createDirectory(rounds.resolve(batch).toPath()).toFile()
+        val request = run.resolve("request.json")
+        val receipt = run.resolve("receipt.json")
+        request.writeText(JsonOutput.toJson(mapOf("version" to 1,
+            "policy" to policy.get().asFile.invariantSeparatorsPath,
+            "buildGraph" to (AndroidStageIO.readObject(graph.get().asFile) + ("supportFiles" to support)))))
+        val tool = File(config["tool"] as String)
+        receipt.outputStream().use { output ->
+            exec.exec {
+                commandLine(tool, "stage-assets", "--request", request, "--batch", batch)
+                standardOutput = output
+            }
+        }
+        val stage = AndroidStageIO.readObject(receipt)
+        require(stage["batch"] == batch && stage["projectId"] == config["projectId"] &&
+            stage["targetId"] == config["targetId"]) { "Stage receipt does not match this Android build" }
+        handoffFile.writeText(JsonOutput.toJson(mapOf("batch" to batch, "tool" to tool.invariantSeparatorsPath,
+            "request" to request.invariantSeparatorsPath, "receipt" to receipt.invariantSeparatorsPath)))
+    }
+}
+
 abstract class StageForgeAssets : DefaultTask() {
+    @get:Optional
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.ABSOLUTE)
+    abstract val handoff: RegularFileProperty
+
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.ABSOLUTE)
+    abstract val bundleInputs: ConfigurableFileCollection
+
     @get:InputFile
     @get:PathSensitive(PathSensitivity.NONE)
     abstract val pathStatement: RegularFileProperty
@@ -48,11 +194,20 @@ abstract class StageForgeAssets : DefaultTask() {
     @get:Inject
     abstract val files: FileSystemOperations
 
+    @get:Inject
+    abstract val exec: ExecOperations
+
     @TaskAction
     fun stage() {
         // 同一 NTFS 目录项可有不同大小写拼写。变体的生成目录只在任务失效时重建，
         // 避免 Sync 清除旧拼写时同时移除刚写入的新目录项。
         files.delete { delete(outputDirectory) }
+        if (handoff.isPresent) {
+            val output = outputDirectory.get().asFile
+            Files.createDirectories(output.parentFile.toPath())
+            StageHandoff(handoff.get().asFile).verify(exec, "--materialize-bundle", output)
+            return
+        }
         files.sync {
             into(outputDirectory)
             from(pathStatement)
@@ -78,6 +233,217 @@ abstract class StageForgeAssets : DefaultTask() {
     }
 }
 
+object AndroidStageIO {
+    fun readObject(file: File): Map<*, *> = JsonSlurper().parse(file, "UTF-8") as Map<*, *>
+
+    fun archiveMembers(archive: ZipFile): Map<String, ZipEntry> {
+        val entries = linkedMapOf<String, ZipEntry>()
+        val folded = mutableMapOf<String, String>()
+        val directories = mutableSetOf<String>()
+        val parents = mutableSetOf<String>()
+        for (entry in archive.entries()) {
+            val name = entry.name
+            val parts = name.removeSuffix("/").split('/')
+            require(parts.all { part ->
+                part.isNotEmpty() && part != "." && part != ".." && !part.endsWith('.') && !part.endsWith(' ') &&
+                    part.none { it.code < 32 || it in "\\:<>|\"?*" }
+            }) { "Unsafe APK member: $name" }
+            var path = ""
+            for ((index, part) in parts.withIndex()) {
+                path += if (index == 0) part else "/$part"
+                val prior = folded.putIfAbsent(path.lowercase(Locale.ROOT), path)
+                require(prior == null || prior == path) { "Conflicting APK member spelling: $name" }
+                if (index < parts.lastIndex) {
+                    require(path !in entries) { "APK member is also a directory: $path" }
+                    parents.add(path)
+                }
+            }
+            if (entry.isDirectory) {
+                require(directories.add(path) && path !in entries) { "Duplicate APK member: $name" }
+            } else {
+                require(path !in directories && path !in parents && entries.putIfAbsent(path, entry) == null) {
+                    "Duplicate APK member: $name"
+                }
+            }
+        }
+        require(parents.containsAll(directories)) { "Unexpected APK directory" }
+        return entries
+    }
+
+    data class ApkContent(val size: Long, val sha256: String)
+
+    fun fingerprint(stream: InputStream, limit: Long = Long.MAX_VALUE): ApkContent {
+        val digest = MessageDigest.getInstance("SHA-256")
+        var length = 0L
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            val count = stream.read(buffer)
+            if (count < 0) break
+            length += count
+            require(length <= limit) { "Expanded APK member exceeds declared size" }
+            digest.update(buffer, 0, count)
+        }
+        return ApkContent(length, digest.digest().toHexString())
+    }
+}
+
+abstract class VerifyAssetStageApk : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.ABSOLUTE)
+    abstract val handoff: RegularFileProperty
+
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.ABSOLUTE)
+    abstract val bundleInputs: ConfigurableFileCollection
+
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val apkDirectory: DirectoryProperty
+
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val linkedResources: DirectoryProperty
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val javaResources: RegularFileProperty
+
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val dexSources: ConfigurableFileCollection
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val appMetadata: RegularFileProperty
+
+    @get:Optional
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val apkSigner: RegularFileProperty
+
+    @get:Internal
+    abstract val apkLoader: Property<BuiltArtifactsLoader>
+
+    @get:OutputFile
+    abstract val verified: RegularFileProperty
+
+    @get:Inject
+    abstract val exec: ExecOperations
+
+    @TaskAction
+    fun verify() {
+        val stage = StageHandoff(handoff.get().asFile)
+        val apkBuild = checkNotNull(apkLoader.get().load(apkDirectory.get()))
+        val apk = File(apkBuild.elements.single().outputFile)
+        val latest = verified.get().asFile
+        val delivered = latest.parentFile.resolve(stage.batch).resolve(apk.name)
+        Files.createDirectories(delivered.parentFile.toPath())
+        val pending = Files.createTempFile(delivered.parentFile.toPath(), "apk-", ".pending")
+        try {
+            // 验包和发布使用同一份字节。失败后，上一份通过验证的 APK 和入口保持可读。
+            Files.copy(apk.toPath(), pending, StandardCopyOption.REPLACE_EXISTING)
+            val extracted = Files.createTempDirectory(temporaryDir.toPath(), "assets-").toFile()
+            try {
+                checkApk(pending.toFile(), stage, extracted)
+                stage.verify(exec, "--check-bundle", extracted)
+                if (apkSigner.isPresent) {
+                    val java = File(System.getProperty("java.home"), "bin/java")
+                    exec.exec { commandLine(java, "-jar", apkSigner.get().asFile, "verify", pending.toFile()) }
+                }
+            } finally {
+                extracted.deleteRecursively()
+            }
+            Files.move(pending, delivered.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            val digest = delivered.inputStream().use { AndroidStageIO.fingerprint(it).sha256 }
+            val publication = Files.createTempFile(latest.parentFile.toPath(), "verified-", ".tmp")
+            try {
+                publication.toFile().writeText(JsonOutput.toJson(mapOf(
+                    "batch" to stage.batch, "receipt" to stage.receipt.invariantSeparatorsPath,
+                    "request" to stage.request.invariantSeparatorsPath, "tool" to stage.tool.invariantSeparatorsPath,
+                    "apk" to delivered.invariantSeparatorsPath, "apkSha256" to digest,
+                    "applicationId" to apkBuild.applicationId)))
+                Files.move(publication, latest.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } finally {
+                Files.deleteIfExists(publication)
+            }
+        } finally {
+            Files.deleteIfExists(pending)
+        }
+        logger.lifecycle("Android asset stage verified: $delivered")
+    }
+
+    private fun checkApk(apk: File, stage: StageHandoff, extracted: File) {
+        val platform = mutableMapOf<String, AndroidStageIO.ApkContent>()
+        val resource = linkedResources.get().asFile.listFiles { it.extension == "ap_" }!!.single()
+        for (source in listOf(resource, javaResources.get().asFile)) {
+            ZipFile(source).use { archive ->
+                for ((name, entry) in AndroidStageIO.archiveMembers(archive)) {
+                    require(platform.putIfAbsent(name, archive.getInputStream(entry).use { AndroidStageIO.fingerprint(it) }) == null) {
+                        "Duplicate Android platform input: $name"
+                    }
+                }
+            }
+        }
+        val metadata = appMetadata.get().asFile.inputStream().use { AndroidStageIO.fingerprint(it) }
+        platform["META-INF/com/android/build/gradle/app-metadata.properties"] = metadata
+        val dex = dexSources.files.flatMap { source ->
+            source.walkTopDown().filter { it.isFile && it.extension == "dex" }.toList()
+        }.map { file -> file.inputStream().use { AndroidStageIO.fingerprint(it) } }.groupingBy { it }.eachCount()
+
+        ZipFile(apk).use { archive ->
+            val entries = AndroidStageIO.archiveMembers(archive).toMutableMap()
+            val expectedAssets = stage.members.filterNot(BundleMember::native).mapTo(mutableSetOf()) { "assets/${it.path}" }
+            val actualAssets = entries.keys.filterTo(mutableSetOf()) { it.startsWith("assets/") }
+            val undeclared = actualAssets - expectedAssets
+            val missing = expectedAssets - actualAssets
+            require(undeclared.isEmpty() && missing.isEmpty()) {
+                "APK asset members differ from the Stage manifest: undeclared=$undeclared, missing=$missing"
+            }
+            for ((name, expected) in platform) {
+                val entry = requireNotNull(entries.remove(name)) { "Missing Android platform member: $name" }
+                require(archive.getInputStream(entry).use { AndroidStageIO.fingerprint(it, expected.size) } == expected) {
+                    "Wrong platform member: $name"
+                }
+            }
+            val packagedDex = (1..dex.values.sum()).map { index ->
+                val name = if (index == 1) "classes.dex" else "classes$index.dex"
+                val entry = requireNotNull(entries.remove(name)) { "Missing Android DEX member: $name" }
+                require(dex.keys.any { it.size == entry.size }) { "Wrong Android DEX member length: $name" }
+                archive.getInputStream(entry).use { AndroidStageIO.fingerprint(it, entry.size) }
+            }.groupingBy { it }.eachCount()
+            require(packagedDex == dex) { "Android DEX payload differs from the current variant" }
+            for (member in stage.members) {
+                val path = if (member.native) member.path else "assets/${member.path}"
+                val entry = requireNotNull(entries.remove(path)) { "Missing APK member: $path" }
+                require(entry.size == member.size) { "Wrong APK member length: $path" }
+                if (member.native) {
+                    require(archive.getInputStream(entry).use { AndroidStageIO.fingerprint(it, member.size) }
+                        == AndroidStageIO.ApkContent(member.size, member.sha256)) {
+                        "Wrong APK native library: $path"
+                    }
+                } else {
+                    val target = extracted.resolve(member.path).toPath()
+                    Files.createDirectories(target.parent)
+                    archive.getInputStream(entry).use { input ->
+                        Files.newOutputStream(target).use { output ->
+                            val buffer = ByteArray(64 * 1024)
+                            var remaining = member.size
+                            while (remaining > 0) {
+                                val count = input.read(buffer, 0, minOf(remaining, buffer.size.toLong()).toInt())
+                                require(count > 0) { "Truncated APK member: $path" }
+                                output.write(buffer, 0, count)
+                                remaining -= count
+                            }
+                            require(input.read() == -1) { "Expanded APK member exceeds declared size: $path" }
+                        }
+                    }
+                }
+            }
+            require(entries.isEmpty()) { "Undeclared APK members: ${entries.keys}" }
+        }
+    }
+}
+
 val panguLinkMode = providers.gradleProperty("panguLinkMode").orElse("Monolithic").get()
 require(panguLinkMode == "Monolithic" || panguLinkMode == "Modular") {
     "panguLinkMode must be Monolithic or Modular"
@@ -90,6 +456,13 @@ val selectedProject = providers.gradleProperty("panguProject").orNull?.let {
     val directory = if (input.name == "Project.toml") input.parentFile else input
     require(directory.resolve("Project.toml").isFile) { "Missing Project.toml in $directory" }
     directory
+}
+val panguAssetStageRequest = providers.gradleProperty("panguAssetStageRequest").orNull?.let {
+    val request = File(it)
+    require(selectedProject != null && request.isAbsolute && request.isFile) {
+        "panguAssetStageRequest requires panguProject and an absolute path to a Stage policy"
+    }
+    request.canonicalFile
 }
 val projectName = selectedProject?.let { directory ->
     val manifest = directory.resolve("Project.toml")
@@ -201,6 +574,26 @@ androidComponents.onVariants { variant ->
     val nativeShaderRoot = gradleBuildRoot.dir("NativeShaders/${variant.name}")
     if (selectedProject != null) {
         checkNotNull(variant.externalNativeBuild).arguments.add("-DPANGU_ANDROID_ASSET_ROOT:PATH=${nativeShaderRoot.asFile.invariantSeparatorsPath}")
+        checkNotNull(variant.externalNativeBuild).arguments.add(
+            "-DPANGU_ASSET_STAGE_REQUEST:FILEPATH=${panguAssetStageRequest?.invariantSeparatorsPath.orEmpty()}")
+    }
+    val producer = panguAssetStageRequest?.let { policy ->
+        val artifacts = variant.artifacts as ArtifactsImpl
+        tasks.register<ProduceAssetStage>(variant.computeTaskName("produce", "AssetStage")) {
+            dependsOn(variant.artifacts.get(SingleArtifact.MERGED_NATIVE_LIBS))
+            this.policy.fileValue(policy)
+            graph.set(nativeShaderRoot.file("Graph.json"))
+            nativeConfig.set(nativeShaderRoot.file("Android.json"))
+            forgeFiles.from(androidTemplate.file("PathStatement.txt"),
+                forge.file("Common_3/OS/Android/android_gpu.data"), androidTemplate.file("GPUCfg/gpu.cfg"))
+            nativeLibraries.set(artifacts.get(InternalArtifactType.STRIPPED_NATIVE_LIBS))
+            handoff.set(nativeShaderRoot.file("CurrentBatch.json"))
+        }
+    }
+    val handoffFile = producer?.flatMap { it.handoff }
+    val bundleInputs = handoffFile?.map { StageHandoff(it.asFile).inputs }
+    val bundleFingerprint = handoffFile?.map { file ->
+        StageHandoff(file.asFile).members.filterNot(BundleMember::native).map { "${it.path} ${it.size} ${it.sha256}" }
     }
     val stageForgeAssets = tasks.register<StageForgeAssets>(variant.computeTaskName("stage", "ForgeAssets")) {
         // 合并原生库的产物依赖该变体的 CMake 目标，后者同时生成着色器。
@@ -210,7 +603,10 @@ androidComponents.onVariants { variant ->
         gpuConfig.set(androidTemplate.file("GPUCfg/gpu.cfg"))
         compiledAssetFiles.convention(emptySet())
         inputSources.convention(emptySet())
-        if (selectedProject != null) {
+        if (handoffFile != null) {
+            handoff.set(handoffFile)
+            this.bundleInputs.from(bundleInputs)
+        } else if (selectedProject != null) {
             inputSources.set(providers.fileContents(nativeShaderRoot.file("InputSources.txt")).asText.map {
                 it.lineSequence().filter(String::isNotEmpty).toSet()
             })
@@ -234,9 +630,37 @@ androidComponents.onVariants { variant ->
             "package${variant.name.replaceFirstChar(Char::uppercaseChar)}",
         )
         tasks.matching { it.name in assetConsumers }.configureEach {
-            inputs.property("panguCompiledAssetFiles", stageForgeAssets.flatMap { it.compiledAssetFiles })
-            inputs.property("panguInputSourceFiles", stageForgeAssets.flatMap { it.inputSources })
+            if (bundleFingerprint != null) {
+                inputs.property("panguAssetStageFiles", bundleFingerprint)
+            } else {
+                inputs.property("panguCompiledAssetFiles", stageForgeAssets.flatMap { it.compiledAssetFiles })
+                inputs.property("panguInputSourceFiles", stageForgeAssets.flatMap { it.inputSources })
+            }
         }
+    }
+    if (handoffFile != null) {
+        val artifacts = variant.artifacts as ArtifactsImpl
+        val buildTools = android.buildToolsVersion
+        val verify = tasks.register<VerifyAssetStageApk>(variant.computeTaskName("verify", "AssetStageApk")) {
+            handoff.set(handoffFile)
+            this.bundleInputs.from(bundleInputs)
+            apkDirectory.set(variant.artifacts.get(SingleArtifact.APK))
+            apkLoader.set(variant.artifacts.getBuiltArtifactsLoader())
+            linkedResources.set(artifacts.get(InternalArtifactType.LINKED_RESOURCES_BINARY_FORMAT))
+            javaResources.set(artifacts.get(InternalArtifactType.MERGED_JAVA_RES))
+            dexSources.from(artifacts.getAll(InternalMultipleArtifactType.DEX),
+                artifacts.get(InternalArtifactType.DESUGAR_LIB_DEX).map { listOf(it.asFile) }.orElse(emptyList()),
+                artifacts.get(InternalArtifactType.GLOBAL_SYNTHETICS_DEX).map { listOf(it.asFile) }.orElse(emptyList()))
+            appMetadata.set(artifacts.get(InternalArtifactType.APP_METADATA))
+            if (variant.debuggable) {
+                apkSigner.set(androidComponents.sdkComponents.sdkDirectory.map {
+                    it.file("build-tools/$buildTools/lib/apksigner.jar")
+                })
+            }
+            verified.set(gradleBuildRoot.file("Verified/${variant.name}/LatestReceipt.json"))
+        }
+        val assemble = "assemble${variant.name.replaceFirstChar(Char::uppercaseChar)}"
+        tasks.matching { it.name == assemble }.configureEach { dependsOn(verify) }
     }
 }
 

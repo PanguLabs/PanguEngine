@@ -1,6 +1,6 @@
 # 正式发行
 
-> Partially Frozen · 2026-12-26 · 已确认下述职责，具体接口与文件编码仍为草案。尚未完成实施和验收。
+> Partially Frozen · 2026-12-28 · Game Stage 已实现。正式发行归档、签名、符号与差分仍按设计规格推进。
 
 [ADR-0045](../decisions/0045-shipping.md) · [设计规格](../../docs/superpowers/specs/2026-12-26-shipping-design.md)
 
@@ -9,6 +9,12 @@
 Project.toml 存项目永久非零 128 位 ProjectId、名称和 SemVer ProjectVersion。创建或从模板创建项目时分配新 ID。改名、移动、克隆和切换分支保留 ID。项目 ID 不决定工作区或编译 ABI。正式发行显式分配 ShippingId，跨平台同一次发行共用它；相同版本号允许多次独立发行。目标产物由 ShippingId、目标配置和 CatalogHash 共同确定。普通构建无需 ShippingId。
 
 Build 和 Cook 分别生成代码与内容，Stage 交付本次物理清单，Package 面向平台形成安装产物，Shipping 校验并归档，Patch 基于归档制作增量。CMake 编译配置 Release、产品策略 Shipping 和链接模式独立。仅构建 Release 不产生发行记录。CMake 接线，由 PanguBuildTool 编排资产及交付业务。[AssetTools](../../Source/Developer/AssetTools/) 生成资产交付集合，部署器补齐必需运行时与 Shader 成员。Shipping 按最终准入清单交付，原始文件必须显式选入。Gradle 和 Apple 工具继续承担原生打包。
+
+## Game 资产暂存
+
+桌面和 iOS 的 Project 消费图通过 `PANGU_ASSET_STAGE_REQUEST` 显式启用，Android Gradle 使用 `-PpanguAssetStageRequest=<request>`。桌面消费者按本次成功回执找到实际 `deploymentRoot`，Game 启动从该根的 `current.json` 绑定 `Versions/<batch>/CompiledAssets`。发布器复核完整版本后原子切换入口。持有旧版本视图的读者继续读取已绑定的目录。
+
+Android APK 与 iOS App 的资源根使用 `current.json` 和 `CompiledAssets`。PanguBuildTool 按本轮成功回执物化并校验非原生成员。平台打包器负责原生部分，Shader、GPUCfg 与 PathStatement 使用各平台的既有部署路径。`deployment.json`、`inputs.json`、Asset Database 和 DDC 保留在工具侧。[阶段 3 验收与交接](../../docs/superpowers/plans/2026-12-27-asset-stage-three.md#验收记录与交接)
 
 ## 目录和归属
 

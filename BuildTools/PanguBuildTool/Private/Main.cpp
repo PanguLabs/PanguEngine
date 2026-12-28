@@ -8,6 +8,7 @@
 #include "ProjectManifest.h"
 #include "RenderAssetDeployment.h"
 #include "SceneCook.h"
+#include "StageCommand.h"
 #include <PanguPlatform.h>
 
 #include <array>
@@ -29,6 +30,7 @@ int RunProjects(const std::vector<std::filesystem::path>& arguments)
     using pg::build::plugin::PathToUtf8;
     std::optional<std::filesystem::path> engineRoot;
     std::optional<std::filesystem::path> projectSelection;
+    bool assetStage = false;
     for (std::size_t index = 2; index < arguments.size(); index += 2)
     {
         const auto key = PathToUtf8(arguments.at(index));
@@ -45,18 +47,23 @@ int RunProjects(const std::vector<std::filesystem::path>& arguments)
         {
             projectSelection.emplace(arguments.at(index + 1));
         }
+        else if (key == "--asset-mode" && !assetStage && arguments.at(index + 1) == "stage")
+        {
+            assetStage = true;
+        }
         else
         {
             std::cerr << "Unknown or duplicate projects option: " << key << '\n';
             return 2;
         }
     }
-    if (!engineRoot)
+    if (!engineRoot || (assetStage && !projectSelection))
     {
-        std::cerr << "Usage: PanguBuildTool projects --engine-root <dir> [--project <dir-or-toml>]\n";
+        std::cerr
+            << "Usage: PanguBuildTool projects --engine-root <dir> [--project <dir-or-toml> [--asset-mode stage]]\n";
         return 2;
     }
-    const auto result = pg::build::project::DiscoverProjectsJson(*engineRoot, projectSelection);
+    const auto result = pg::build::project::DiscoverProjectsJson(*engineRoot, projectSelection, assetStage);
     if (!result)
     {
         std::cerr << result.error() << '\n';
@@ -229,6 +236,29 @@ int main(int argc, char** argv)
         const auto request = PathToUtf8(arguments.at(3));
         const std::array<std::string_view, 2> args{option, request};
         return pg::build::RunBuiltinCook(args);
+    }
+    if (argc >= 2)
+    {
+        const auto command = PathToUtf8(arguments.at(1));
+        if (command == "recover-ios-receipt")
+        {
+            if (argc != 3)
+            {
+                std::cerr << "Usage: PanguBuildTool recover-ios-receipt <app>\n";
+                return 2;
+            }
+            return pg::build::RunRecoverIosReceipt(arguments.at(2));
+        }
+        if (command == "stage-assets" || command == "verify-stage")
+        {
+            std::vector<std::string> encoded;
+            for (const auto& value : std::span(arguments).subspan(2))
+            {
+                encoded.push_back(PathToUtf8(value));
+            }
+            const std::vector<std::string_view> args(encoded.begin(), encoded.end());
+            return command == "stage-assets" ? pg::build::RunAssetStage(args) : pg::build::RunVerifyStage(args);
+        }
     }
     if (argc >= 2 && PathToUtf8(arguments.at(1)) == "input-index")
     {

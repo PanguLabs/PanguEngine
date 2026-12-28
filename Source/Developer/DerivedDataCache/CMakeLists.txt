@@ -13,6 +13,7 @@ add_library(PanguDerivedDataCache STATIC
     Private/Sha256.cpp
 )
 target_include_directories(PanguDerivedDataCache PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Public")
+target_include_directories(PanguDerivedDataCache PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Runtime/Foundation/Public")
 target_compile_features(PanguDerivedDataCache PUBLIC cxx_std_23)
 set_target_properties(PanguDerivedDataCache PROPERTIES
     CXX_STANDARD 23

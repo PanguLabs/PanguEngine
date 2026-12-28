@@ -1170,7 +1170,8 @@ CacheWrite AssetDatabase::LockDestination(const fs::path& destination)
     auto access = lock->Acquire(resolved / ".pangu-cook.lock");
     if (access.Status == AssetCacheWrite::kSkipped)
     {
-        DestinationWriter = std::move(lock);
+        // 支持文件变更时继续持有原根锁，直到独立部署根发布结束。
+        DestinationWriters.push_back(std::move(lock));
         DestinationRoot = std::move(resolved);
     }
     return access;

@@ -40,6 +40,7 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <thread>
+#include <unistd.h>
 #ifdef __APPLE__
 #include <crt_externs.h>
 #else
@@ -271,15 +272,20 @@ void AppendArgument(std::wstring& command, const fs::path& argument)
         return ChildOutcome::kStartFailed;
     }
     pid_t child{};
-    const auto change = posix_spawn_file_actions_addchdir_np(&actions, cwd.c_str());
+    auto setup = posix_spawn_file_actions_addchdir_np(&actions, cwd.c_str());
+    if (setup == 0)
+    {
+        // Forge 日志属于诊断，宿主 stdout 只承载命令的结构化结果。
+        setup = posix_spawn_file_actions_adddup2(&actions, STDERR_FILENO, STDOUT_FILENO);
+    }
 #ifdef __APPLE__
     auto* const environment = *_NSGetEnviron();
 #else
     auto* const environment = environ;
 #endif
-    const auto spawn = change == 0
+    const auto spawn = setup == 0
                            ? posix_spawn(&child, arguments.front().c_str(), &actions, nullptr, argv.data(), environment)
-                           : change;
+                           : setup;
     posix_spawn_file_actions_destroy(&actions);
     if (spawn != 0)
     {

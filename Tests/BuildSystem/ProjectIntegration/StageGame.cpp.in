@@ -1,0 +1,300 @@
+#include "@stageProjectName@Module.h"
+
+#include <ActionSet.h>
+#include <ApplicationModule.h>
+#include <Error.h>
+#include <GameEntry.h>
+#include <InputAction.h>
+#include <InputContext.h>
+#include <InputMapping.h>
+#include <ModuleDeclaration.h>
+#include <ModuleDescriptor.h>
+#include <PanguPlatform.h>
+#include <RegistrationContext.h>
+#include <Result.h>
+#include <ScopeBuildContext.h>
+#include <ScopeIdentity.h>
+#include <World.h>
+#include <WorldAccess.h>
+#include <WorldInput.h>
+
+#include <array>
+#include <cstddef>
+#include <expected>
+#include <flecs.h>
+#include <memory>
+#include <print>
+#include <string_view>
+
+#if PG_PLATFORM_WINDOWS
+#include <Windows.h> // IWYU pragma: keep
+#include <minwindef.h>
+#include <processthreadsapi.h>
+#include <windef.h>
+#include <winuser.h>
+#endif
+
+#ifdef PG_STAGE_TEST_REPLAY
+#include "ProjectSelection.h"
+#include "StageStartup.h"
+
+#include <Deployment/Entry.h>
+#include <InputEvent.h>
+#include <InputSession.h>
+#include <InputSystem.h>
+#include <chrono>
+#include <cstdlib>
+#include <string>
+#endif
+
+#ifdef PG_STAGE_TEST_FRAMEWORK
+extern "C" int StageFrameworkValue() noexcept;
+#endif
+
+namespace pg::project::@stageProjectName@
+{
+namespace
+{
+constexpr input::MappingId kGameplay{{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x30, 0}};
+constexpr input::MappingId kOverlay{{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x30, 1}};
+constexpr input::Action<bool, input::Behavior::kState> kGameplayAction{"Stage.Gameplay"};
+constexpr input::Action<bool, input::Behavior::kState> kOverlayAction{"Stage.Overlay"};
+constexpr module::DeclarationId kStageActions{.Bytes = {std::byte{0x91}, std::byte{0x1}}};
+constexpr Error kNoInput{ErrorDomainId::Constant<0x70672e7374616765ULL>(), 1};
+
+#ifdef PG_STAGE_TEST_REPLAY
+[[nodiscard]] Status ReplayStageInput(const engine::EngineHost& host) noexcept
+{
+    const auto* const root = std::getenv("PANGU_STAGE_TEST_ROOT");
+    if (root == nullptr)
+    {
+        return std::unexpected(kNoInput);
+    }
+    std::string diagnostic;
+    const DeploymentRequest request{
+        .Identity = {.ProjectId = PG_STAGE_TEST_PROJECT_ID, .Target = PG_STAGE_TEST_TARGET},
+        .Entry = "current.json",
+    };
+    const auto startup = OpenStageStartup(root, request, deployment::Layout::kDesktop, {}, diagnostic);
+    if (!startup)
+    {
+        std::println("stage replay could not read the package: {}", diagnostic);
+        return std::unexpected(startup.error());
+    }
+    input::InputSystem system;
+    const auto session =
+        input::OpenSession(host, system, startup->Mappings.Mappings, startup->Mappings.InitialMappings);
+    if (!session)
+    {
+        return std::unexpected(session.error());
+    }
+    const auto context = session->Context();
+    if (const auto focused = system.SetFocus(context); !focused)
+    {
+        return focused;
+    }
+    for (const auto key : {input::PhysicalKey::kW, input::PhysicalKey::kE})
+    {
+        if (const auto submitted =
+                system.Submit({.Timestamp = std::chrono::steady_clock::now(),
+                               .DeviceId = 1,
+                               .WindowId = {},
+                               .Payload = input::KeyEvent{.Physical = key, .Logical = {}, .Down = true}},
+                              context);
+            !submitted)
+        {
+            return submitted;
+        }
+    }
+    const auto step = system.BeginStep(context);
+    if (!step)
+    {
+        return std::unexpected(step.error());
+    }
+    const bool gameplay = step->IsMappingActive(kGameplay) && step->Pressed(kGameplayAction);
+    const bool overlay = step->IsMappingActive(kOverlay) && step->Pressed(kOverlayAction);
+    if (const auto ended = system.EndStep(context); !ended)
+    {
+        return ended;
+    }
+    if (gameplay == overlay)
+    {
+        return std::unexpected(kNoInput);
+    }
+    std::println("stage replay {} {}",
+                 gameplay ? "@stageGameplayId@" : "@stageOverlayId@",
+                 gameplay ? kGameplayAction.Key : kOverlayAction.Key);
+    return {};
+}
+#endif
+
+#if PG_PLATFORM_WINDOWS
+[[nodiscard]] HWND FindStageWindow() noexcept
+{
+    auto* window = FindWindowExW(nullptr, nullptr, nullptr, L"@stageWindowTitle@");
+    while (window != nullptr)
+    {
+        DWORD process{};
+        if (GetWindowThreadProcessId(window, &process) != 0 && process == GetCurrentProcessId())
+        {
+            return window;
+        }
+        window = FindWindowExW(nullptr, window, nullptr, L"@stageWindowTitle@");
+    }
+    return nullptr;
+}
+#endif
+
+class Game final
+{
+public:
+    [[nodiscard]] static Status Start(std::string_view project, std::string_view scene) noexcept
+    {
+        std::println("stage scene {} {}", project, scene);
+#ifdef PG_STAGE_TEST_FRAMEWORK
+        std::println("stage framework {}", StageFrameworkValue());
+#endif
+        return {};
+    }
+
+    [[nodiscard]] static bool UsesWorld() noexcept { return false; }
+
+    [[nodiscard]] Status BindWorld(const engine::EngineHost& host, module::ScopeHandle scope) noexcept
+    {
+#ifdef PG_STAGE_TEST_REPLAY
+        if (const auto replay = ReplayStageInput(host); !replay)
+        {
+            return replay;
+        }
+#endif
+        const auto access = ecs::AcquireWorld(host, scope);
+        if (!access)
+        {
+            return std::unexpected(access.error());
+        }
+        const auto world = access->TryBorrow();
+        if (!world)
+        {
+            return std::unexpected(world.error());
+        }
+        HasScene = true;
+        auto* const owner = &**world;
+        owner->Native().system("StageInput").kind(EcsOnUpdate).run([this, owner](auto&) { ReadInput(*owner); });
+        return {};
+    }
+
+    [[nodiscard]] Result<app::LoopControl> Frame(app::GraphicsContext& graphics) noexcept
+    {
+#if PG_PLATFORM_WINDOWS
+        if (HasScene && !InputObserved)
+        {
+            // 脚本启动的 Game 可能处于后台。只给本进程的窗口投递测试消息。
+            auto* const window = FindStageWindow();
+            if (window != nullptr)
+            {
+                constexpr auto kW = 0x110001U;
+                constexpr auto kE = 0x120001U;
+                constexpr auto kReleased = 0xc0000000U;
+                PostMessageW(window, WM_SETFOCUS, 0, 0);
+                PostMessageW(window, WM_KEYDOWN, 'W', static_cast<LPARAM>(kW));
+                PostMessageW(window, WM_KEYUP, 'W', static_cast<LPARAM>(kReleased | kW));
+                PostMessageW(window, WM_KEYDOWN, 'E', static_cast<LPARAM>(kE));
+                PostMessageW(window, WM_KEYUP, 'E', static_cast<LPARAM>(kReleased | kE));
+            }
+        }
+#endif
+        const auto frame = graphics.Present({});
+        if (!frame)
+        {
+            return std::unexpected(frame.error());
+        }
+        if (*frame == app::FrameResult::kPresentRequested && (!HasScene || InputObserved))
+        {
+            return app::LoopControl::kStop;
+        }
+        constexpr unsigned kFrameLimit = 480;
+        if (++Frames == kFrameLimit)
+        {
+            return std::unexpected(kNoInput);
+        }
+        return app::LoopControl::kContinue;
+    }
+
+    static void Stop() noexcept { std::println("stage stopped"); }
+
+private:
+    void ReadInput(ecs::World& world) noexcept
+    {
+        const auto snapshot = app::ReadSimulationInput(world);
+        if (!snapshot || !snapshot->Actions)
+        {
+            return;
+        }
+        const auto& step = *snapshot->Actions;
+        if (!MappingsObserved)
+        {
+            if (step.IsMappingActive(kGameplay))
+            {
+                std::println("stage active @stageGameplayId@");
+            }
+            if (step.IsMappingActive(kOverlay))
+            {
+                std::println("stage active @stageOverlayId@");
+            }
+            MappingsObserved = true;
+        }
+        for (const auto& change : step.Changes())
+        {
+            if (change.Kind == input::ChangeKind::kPressed)
+            {
+                std::println("stage input {}", change.Key);
+                InputObserved = true;
+            }
+        }
+#if !PG_PLATFORM_WINDOWS
+        InputObserved = MappingsObserved;
+#endif
+    }
+
+    unsigned Frames{};
+    bool HasScene{};
+    bool MappingsObserved{};
+    bool InputObserved{};
+};
+} // namespace
+
+const module::ModuleDefinition* QueryModule() noexcept
+{
+    static constexpr std::array kDependencies{
+        module::ModuleDependency{.Id = app::kApplicationModuleId, .Version = {.Major = 1}},
+    };
+    static constexpr module::ModuleDefinition kDefinition{
+        .Descriptor =
+            {
+                .Id = kModuleId,
+                .Version = {.Major = 1},
+                .Dependencies = kDependencies,
+                .DisplayName = "@stageProjectName@",
+                .BuildIdentity = {},
+            },
+        .RegisterModule = [](module::RegistrationContext& registration) noexcept -> Status
+        {
+            const std::array actions{Describe(kGameplayAction), Describe(kOverlayAction)};
+            if (const auto declared = input::DeclareActionSet(registration, kStageActions, actions); !declared)
+            {
+                return declared;
+            }
+            return registration.DeclareFactory(
+                app::kGameEntryDeclaration, service::Scope::kHost,
+                module::ScopeFactory{[](module::ScopeBuildContext& context) noexcept -> Status
+                                     {
+                                         const auto owned =
+                                             context.Own(std::make_unique<app::GameEntry>(std::make_unique<Game>()));
+                                         return owned ? Status{} : std::unexpected(owned.error());
+                                     }},
+                {}, "Stage Game entry");
+        },
+    };
+    return &kDefinition;
+}
+} // namespace pg::project::@stageProjectName@

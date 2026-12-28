@@ -10,6 +10,7 @@
 #include <AssetBuildTask.h>
 #include <AssetCookPlan.h>
 #include <AssetCookSession.h>
+#include <AssetFileSystem.h>
 #include <AssetIdentity.h>
 #include <AssetPath.h>
 #include <AssetRegistry.h>
@@ -222,7 +223,7 @@ namespace
 #endif
 }
 
-[[nodiscard]] ddc::Result<void> CheckWriteRoots(const BuiltinCookRequest& request)
+[[nodiscard]] ddc::Result<fs::path> CheckWriteRoots(const BuiltinCookRequest& request)
 {
     const auto resolve = [](const fs::path& path) -> ddc::Result<fs::path>
     {
@@ -243,7 +244,11 @@ namespace
         }
         return result;
     };
-    const std::array paths{request.BuildRoot / "DerivedDataCache", request.Destination, request.Scan.Cache.Directory};
+    std::vector paths{request.BuildRoot / "DerivedDataCache", request.Destination, request.Scan.Cache.Directory};
+    if (!request.ScratchRoot.empty())
+    {
+        paths.push_back(request.ScratchRoot);
+    }
     std::vector<fs::path> roots;
     roots.reserve(paths.size());
     const auto overlaps = [](const fs::path& first, const fs::path& second)
@@ -257,7 +262,7 @@ namespace
         }
         if (std::ranges::any_of(roots, [&](const auto& other) { return overlaps(*root, other); }))
         {
-            return Fail(ErrorStage::kResolveDomain, {}, "Cook 的缓存、候选和分析存储根必须独立", path);
+            return Fail(ErrorStage::kResolveDomain, {}, "Cook 的缓存、部署、分析存储和暂存根必须独立", path);
         }
         roots.push_back(std::move(*root));
     }
@@ -276,7 +281,21 @@ namespace
             }
         }
     }
-    return {};
+    if (request.ScratchRoot.empty())
+    {
+        return fs::path{};
+    }
+    const auto build = resolve(request.BuildRoot);
+    if (!build)
+    {
+        return std::unexpected(build.error());
+    }
+    auto& scratch = roots.back();
+    if (!Within(scratch, *build) || Within(*build, scratch))
+    {
+        return Fail(ErrorStage::kResolveDomain, {}, "Cook 暂存根必须是 BuildRoot 的子目录", request.ScratchRoot);
+    }
+    return std::move(scratch);
 }
 
 [[nodiscard]] bool IsForge(const BuildTask& task)
@@ -628,6 +647,56 @@ void ReadStats(const std::optional<ddc::Cache>& cache, CookReport& report,
     return {};
 }
 
+[[nodiscard]] ddc::Result<void> CaptureForgeInputs(ForgeTools& forge, std::span<const ddc::InputDigest> evidence,
+                                                   std::vector<FileRecord>& inputs)
+{
+    const std::array tools{
+        std::pair{"assetTool", &forge.AssetTool},
+        std::pair{"converter", &forge.Converter},
+        std::pair{"patch", &forge.Patch},
+    };
+    for (const auto& [role, tool] : tools)
+    {
+        const auto key = std::string{"Tools/"} + role;
+        std::error_code error;
+        auto path = fs::canonical(*tool, error);
+        if (error)
+        {
+            return Fail(ErrorStage::kValidate, key, error.message(), *tool);
+        }
+        const auto root = asset_tools::detail::OpenRoot(path.parent_path());
+        if (!root)
+        {
+            return Fail(ErrorStage::kValidate, key, root.error().message(), path);
+        }
+        const FileRecord parent{
+            .MountPrefix = "/StageTools",
+            .Root = path.parent_path(),
+            .RootIdentity = (*root)->Identity,
+        };
+        auto file = ReadAssetInput(parent, path.filename());
+        if (!file)
+        {
+            return Fail(ErrorStage::kValidate, file.error());
+        }
+        constexpr std::uint64_t kMaxToolBytes = std::uint64_t{2} * 1024U * 1024U * 1024U;
+        const auto bytes = ReadAssetInput(*file, kMaxToolBytes);
+        if (!bytes)
+        {
+            return Fail(ErrorStage::kValidate, bytes.error());
+        }
+        const auto expected = std::ranges::find(evidence, key, &ddc::InputDigest::Name);
+        if (expected == evidence.end() || ddc::HashBytes(std::as_bytes(std::span(*bytes))) != expected->Hash)
+        {
+            return Fail(ErrorStage::kValidate, key, "记录的 Forge 原件与本轮指纹不一致", path);
+        }
+        file->Key = "/Stage" + key;
+        inputs.push_back(std::move(*file));
+        *tool = std::move(path);
+    }
+    return {};
+}
+
 [[nodiscard]] std::string MemberName(const CookOwner& owner, std::string_view path)
 {
     return std::to_string(std::to_underlying(owner.Domain)) + "/" + owner.Id + "/" + std::string(path);
@@ -640,35 +709,39 @@ bool detail::IsBuiltinCookTarget(std::string_view target)
     return std::ranges::find(kTargets, target) != kTargets.end();
 }
 
-ddc::Result<CookReport> CookBuiltin(const BuiltinCookRequest& request, const CandidateSink& accept)
+namespace
 {
-    return detail::CookBuiltinWithGeneratedValueEdit(request, accept, {});
-}
+enum class CookHandoff : std::uint8_t
+{
+    kCandidate,
+    kStage,
+};
 
-ddc::Result<CookReport> detail::CookBuiltinWithGeneratedValueEdit(const BuiltinCookRequest& request,
-                                                                  const CandidateSink& accept,
-                                                                  const GeneratedValueEdit& edit)
+[[nodiscard]] ddc::Result<CookReport> CookWithStageView(const BuiltinCookRequest& request, const StageSink& accept,
+                                                        const detail::GeneratedValueEdit& edit, CookHandoff handoff)
 {
     const auto started = CookClock::now();
     if (edit && request.Cache.Mode != ddc::CacheMode::kDisabled)
     {
         return Fail(ErrorStage::kGenerate, {}, "注入生成值要求禁用 DDC");
     }
-    if (!accept || !IsBuiltinCookTarget(request.Settings.Target) || request.BuildRoot.empty() ||
+    if (!accept || !detail::IsBuiltinCookTarget(request.Settings.Target) || request.BuildRoot.empty() ||
         request.EngineRoot.empty() || request.ProjectRoot.empty() ||
         request.Settings.Target != request.Scan.Analysis.Target)
     {
         return Fail(ErrorStage::kResolveDomain, {}, "Cook 需要接收方、有效工作区及一致的目标");
     }
-    if (auto checked = CheckWriteRoots(request); !checked)
+    const auto scratchRoot = CheckWriteRoots(request);
+    if (!scratchRoot)
     {
-        return std::unexpected(std::move(checked.error()));
+        return std::unexpected(scratchRoot.error());
     }
-    auto session = BeginCook(request.Scan, request.Destination);
+    auto session = BeginCook(request.Scan, request.Destination, request.Publication);
     if (!session)
     {
         return Fail(ErrorStage::kValidate, session.error());
     }
+    const auto& scratch = scratchRoot->empty() ? session->Destination() : *scratchRoot;
     const auto refreshed = session->Refresh();
     const auto plan = session->Plan(refreshed, request.Selection);
     if (!plan)
@@ -685,6 +758,8 @@ ddc::Result<CookReport> detail::CookBuiltinWithGeneratedValueEdit(const BuiltinC
         request.Forge.Statistics == nullptr ? ForgeStatistics{} : *request.Forge.Statistics;
     auto settings = request.Settings;
     std::vector<ddc::InputDigest> additional;
+    auto inputs = request.PolicyInputs;
+    std::vector<FileRecord> stageInputs;
     if (auto recorded = AddPolicyEvidence(request.PolicyInputs, additional); !recorded)
     {
         return std::unexpected(std::move(recorded.error()));
@@ -695,13 +770,22 @@ ddc::Result<CookReport> detail::CookBuiltinWithGeneratedValueEdit(const BuiltinC
         {
             return std::unexpected(std::move(loaded.error()));
         }
-        forge.ValidationScratch = session->Destination();
+        forge.ValidationScratch = scratch;
         forge.Statistics = request.Forge.Statistics == nullptr ? &localForgeStats : request.Forge.Statistics;
         settings.MeshFingerprint = forge.Fingerprint;
         settings.TextureFingerprint = forge.Fingerprint;
         if (auto recorded = AddToolEvidence(forge.Fingerprint, additional); !recorded)
         {
             return std::unexpected(std::move(recorded.error()));
+        }
+        if (handoff == CookHandoff::kStage)
+        {
+            stageInputs.assign_range(inputs);
+            if (auto captured = CaptureForgeInputs(forge, additional, stageInputs); !captured)
+            {
+                return std::unexpected(std::move(captured.error()));
+            }
+            inputs = stageInputs;
         }
     }
     const auto tasks = PlanTasks(*plan, settings);
@@ -769,12 +853,12 @@ ddc::Result<CookReport> detail::CookBuiltinWithGeneratedValueEdit(const BuiltinC
         report.Validations = forge.Statistics->Validations - startStats.Validations;
     }
 
-    auto candidate = Materialize(*plan, products, inputIndex, session->Destination(), evidence);
+    auto candidate = Materialize(*plan, products, inputIndex, scratch, evidence);
     if (!candidate)
     {
         return std::unexpected(std::move(candidate.error()));
     }
-    if (auto verified = session->Revalidate(*plan, request.PolicyInputs); !verified)
+    if (auto verified = session->Revalidate(*plan, inputs); !verified)
     {
         return Fail(ErrorStage::kValidate, verified.error());
     }
@@ -812,7 +896,16 @@ ddc::Result<CookReport> detail::CookBuiltinWithGeneratedValueEdit(const BuiltinC
     {
         return std::unexpected(std::move(verified.error()));
     }
-    if (auto accepted = accept(*candidate); !accepted)
+    if (auto accepted = accept(StageView{
+            .Session = *session,
+            .Plan = *plan,
+            .Candidate = *candidate,
+            .Products = products,
+            .PolicyInputs = inputs,
+            .Mounts = request.Scan.Mounts,
+            .RawCandidates = request.Selection.RawCandidates,
+        });
+        !accepted)
     {
         return std::unexpected(std::move(accepted.error()));
     }
@@ -823,6 +916,32 @@ ddc::Result<CookReport> detail::CookBuiltinWithGeneratedValueEdit(const BuiltinC
     report.PeakProcessResidentBytes = PeakProcessResidentBytes();
     report.TotalTime = CookClock::now() - started;
     return report;
+}
+} // namespace
+
+ddc::Result<CookReport> CookBuiltin(const BuiltinCookRequest& request, const CandidateSink& accept)
+{
+    return detail::CookBuiltinWithGeneratedValueEdit(request, accept, {});
+}
+
+ddc::Result<CookReport> detail::CookBuiltinWithGeneratedValueEdit(const BuiltinCookRequest& request,
+                                                                  const CandidateSink& accept,
+                                                                  const GeneratedValueEdit& edit)
+{
+    const StageSink adapter =
+        accept ? StageSink{[&](const StageView& view) { return accept(view.Candidate); }} : StageSink{};
+    return CookWithStageView(request, adapter, edit, CookHandoff::kCandidate);
+}
+
+ddc::Result<CookReport> CookForStage(const BuiltinCookRequest& request, const StageSink& accept)
+{
+    if (request.ScratchRoot.empty())
+    {
+        return Fail(ErrorStage::kResolveDomain, {}, "Stage 需要独立的 Cook 暂存根");
+    }
+    auto stageRequest = request;
+    stageRequest.RetainCandidate = false;
+    return CookWithStageView(stageRequest, accept, {}, CookHandoff::kStage);
 }
 
 std::optional<CookDifference> FirstCookDifference(const CookReport& before, const CookReport& after)

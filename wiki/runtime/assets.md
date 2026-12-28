@@ -1,8 +1,8 @@
 # 资产系统
 
-> Partially Frozen · 2026-12-27 · [资产域与 Cook](../decisions/0041-asset-domains-and-cook.md)、[加载与驻留](../decisions/0042-asset-loading-and-residency.md)已确认。阶段 2 已验收到独立的内建 Cook 产品候选。下文的发布、加载与驻留契约仍按各节的设计状态执行。
+> Partially Frozen · 2026-12-28 · [资产域与 Cook](../decisions/0041-asset-domains-and-cook.md)、[加载与驻留](../decisions/0042-asset-loading-and-residency.md)已确认。阶段 3 提供 Catalog v1、原子发布、平台包和固定启动来源。
 
-阶段 1 的磁盘扫描、产品声明、域检查、依赖图、诊断和可重建分析缓存已接入宿主工具与桌面编辑器的内部适配。现有项目发现、编辑器索引及 Cook 默认入口保留原有格式。阶段 2 已接入通用 DDC 和显式内建 Cook，交接复核通过的分域产品候选、成员表和工具侧输入清单。阶段 3 接手 Catalog、原子发布与平台暂存，后续阶段验收运行时加载、设备恢复、编辑器未保存视图和项目迁移。[阶段 2 验收](../../docs/superpowers/plans/2026-12-27-asset-stage-two.md#阶段验收记录) · [AssetTools](../../Source/Developer/AssetTools/README.md) · [阶段 1 验收](../../docs/superpowers/plans/2026-12-26-asset-stage-one.md)
+阶段 1 的磁盘扫描、产品声明、域检查、依赖图、诊断和可重建分析缓存已接入宿主工具与桌面编辑器的内部适配。现有项目发现、编辑器索引及 Cook 默认入口保留原有格式。阶段 2 已接入通用 DDC 和显式内建 Cook，交接复核通过的分域产品候选、成员表和工具侧输入清单。阶段 3 将同轮校验后的候选分域发布，桌面 Game 和移动包共用固定启动来源。后续阶段依次接入运行时调度与加载、设备恢复、编辑器未保存视图和项目迁移。[阶段 3 验收与交接](../../docs/superpowers/plans/2026-12-27-asset-stage-three.md#验收记录与交接) · [阶段 2 验收](../../docs/superpowers/plans/2026-12-27-asset-stage-two.md#阶段验收记录) · [AssetTools](../../Source/Developer/AssetTools/README.md) · [阶段 1 验收](../../docs/superpowers/plans/2026-12-26-asset-stage-one.md)
 
 [设计规格](../../docs/superpowers/specs/2026-12-25-asset-system-design.md) · [编辑器](asset-editor.md) · [任务](../core/task-system.md) · [缓存](../foundation/derived-data-cache.md) · [I/O](io-system.md) · [发行](../foundation/shipping.md)
 
@@ -109,7 +109,7 @@ DLC 是交付角色。表中 DLC 一行仅表示交付时的额外限制，先�
 
 ## 构建缓存与内容存储
 
-[DerivedDataCache](../foundation/derived-data-cache.md) 统一查询和提交通用命名值。Asset Builder 按当前项目输出计划绑定身份，缓存库不认识 ProductId。Engine 产物按需构建，项目私有结果严格隔离。阶段 2 的 Asset Database 记录可重建分析，最近发布状态随阶段 3 的事务接入。
+[DerivedDataCache](../foundation/derived-data-cache.md) 统一查询和提交通用命名值。Asset Builder 按当前项目输出计划绑定身份，缓存库不认识 ProductId。Engine 产物按需构建，项目私有结果严格隔离。Asset Database 记录可重建分析，并随阶段 3 的桌面交付记录最近发布状态。
 
 | 标识 | 作用和范围 | 变化条件 |
 | --- | --- | --- |
@@ -190,6 +190,10 @@ flowchart LR
 ## 发布目录与产品包
 
 Cook 生成按域独立的产品表、依赖与块描述，宿主挂载前检查所有候选。每个 ProductId 只能有一个当前有效来源。基础包与 DLC 的冗余副本通过 [Shipping](../foundation/shipping.md) 规则消解。目录格式示例见[发布规格](../../docs/superpowers/specs/2026-12-25-asset-system-design.md#发布格式和兼容入口)。
+
+Catalog v1 按 Owner 从已复核的候选发布。`OpenDeployment` 核对入口身份、布局、Catalog 原始字节摘要、安装策略和跨域依赖，再返回持有固定来源的 `DeploymentView`。入口最多 4 MiB，每份 Catalog 最多 64 MiB。目录集合的 Product 和 Member 分别最多 262,144 条，依赖最多 1,048,576 条。JSON 字符串最多 4,096 字节，最大嵌套深度为 16，块存储为 `file`。
+
+阶段 4 可复用 `CatalogIndex` 及其固定来源。`ProductKey` 由 AssetId 和 SubId 组成。将产品键与 `BlockKind::kMain`、序号 `0` 组成 `BlockKey`，可定位产品主块。以 `Package{}`、`BlockKind::kInputIndex` 和序号 `0` 定位包级输入索引。`ReadBlock` 通过 Catalog 序号和绑定从相应 `Source` 有界读取，检查实际长度与 SHA-256，错误指向字段或成员。场景与启动输入共用这一视图。[阶段 3 验收与交接](../../docs/superpowers/plans/2026-12-27-asset-stage-three.md#验收记录与交接)
 
 ## 运行时资产管理
 

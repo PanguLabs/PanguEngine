@@ -75,7 +75,6 @@ target_sources(
     PanguBuildTool
     PRIVATE
         Private/BuildLayout.cpp
-        Private/BuiltinCookCommand.cpp
         Private/CookFiles.cpp
         Private/InputCook.cpp
         Private/ProjectManifest.cpp
@@ -130,20 +129,39 @@ add_subdirectory(
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Source/Developer/AssetTools"
     "${CMAKE_CURRENT_BINARY_DIR}/Developer/AssetTools"
 )
+set(projectHostSource "${CMAKE_CURRENT_SOURCE_DIR}/../../Source/Runtime/ProjectHost")
 add_library(PanguBuiltinCook STATIC
     Private/BuiltinBuilder.cpp
     Private/BuiltinCook.cpp
+    Private/BuiltinCookCommand.cpp
+    Private/CatalogPolicy.cpp
+    Private/CatalogWriter.cpp
     Private/CookCandidate.cpp
+    Private/DeploymentManifest.cpp
     Private/ForgeCook.cpp
     Private/BuiltinRecipes.h
     Private/SceneAssetCook.cpp
     Private/MaterialCook.cpp
     Private/MappingAssetCook.cpp
+    Private/StageBatch.cpp
+    Private/BundleStage.cpp
+    Private/DesktopPublish.cpp
+    Private/NativeFramework.cpp
+    Private/StageCommand.cpp
+    Private/StageDirectory.cpp
+    Private/StageRequest.cpp
+    "${projectHostSource}/Deployment/Catalog.cpp"
+    "${projectHostSource}/Deployment/CatalogSet.cpp"
+    "${projectHostSource}/Deployment/Entry.cpp"
+    "${projectHostSource}/Deployment/FileSource.cpp"
+    "${projectHostSource}/Deployment/MemberPath.cpp"
 )
-target_include_directories(PanguBuiltinCook PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Private"
-    PRIVATE "${sceneSource}/Private/Content" "${CMAKE_CURRENT_SOURCE_DIR}/../ForgeAssetPipeline/Private")
+target_include_directories(PanguBuiltinCook PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Private" "${projectHostSource}"
+    "${inputSource}/Public" "${projectHostSource}/../Window/Public"
+    PRIVATE "${sceneSource}/Private/Content" "${CMAKE_CURRENT_SOURCE_DIR}/../ForgeAssetPipeline/Private"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../Source/Developer/AssetTools/Private")
 target_link_libraries(PanguBuiltinCook PUBLIC PanguAssetTools PanguDerivedDataCache
-    PRIVATE PanguSceneCookCore PanguInputCookCore ThirdParty::NlohmannJson)
+    PRIVATE PanguSceneCookCore PanguInputCookCore ThirdParty::NlohmannJson ThirdParty::TomlPlusPlus)
 target_compile_options(PanguBuiltinCook PRIVATE -fno-exceptions)
 if(APPLE)
     find_library(panguCookCoreFoundation CoreFoundation REQUIRED)

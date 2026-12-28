@@ -76,6 +76,8 @@ function(pangu_discover_plugins)
     _pangu_build_tool_source_dir(toolRoot)
     file(REAL_PATH "${toolRoot}/../../Source/Runtime/Foundation/Public/PanguPlatform.h" platformHeader)
     file(REAL_PATH "${toolRoot}/../../Source/Runtime/Foundation/Public/PortableAssetPath.h" assetPathHeader)
+    get_filename_component(foundationPublic "${assetPathHeader}" DIRECTORY)
+    get_filename_component(deploymentSource "${toolRoot}/../../Source/Runtime/ProjectHost/Deployment" ABSOLUTE)
     get_filename_component(sceneSource "${toolRoot}/../../Source/Runtime/ECS" ABSOLUTE)
     get_filename_component(inputSource "${toolRoot}/../../Source/Runtime/Input" ABSOLUTE)
     get_filename_component(assetSource "${toolRoot}/../../Source/Developer/AssetTools" ABSOLUTE)
@@ -90,6 +92,9 @@ function(pangu_discover_plugins)
         "${toolRoot}/Private/BuildLayout.h"
         "${platformHeader}"
         "${assetPathHeader}"
+        "${foundationPublic}/AssetNameFolding.h"
+        "${foundationPublic}/Detail/AssetCaseFolding.h"
+        "${foundationPublic}/Detail/AssetUnicodeNormalization.h"
         "${assetSource}/CMakeLists.txt"
         "${assetSource}/Private/AssetFileSystem.cpp"
         "${assetSource}/Private/AssetFileSystem.h"
@@ -107,8 +112,12 @@ function(pangu_discover_plugins)
         "${assetSource}/Private/AssetAnalysisJson.h"
         "${assetSource}/Private/NativeAssets.cpp"
         "${assetSource}/Private/ExternalAssets.cpp"
-        "${assetSource}/Private/AssetCaseFolding.h"
-        "${assetSource}/Private/AssetUnicodeNormalization.h"
+        "${deploymentSource}/Catalog.cpp"
+        "${deploymentSource}/Catalog.h"
+        "${deploymentSource}/MemberPath.cpp"
+        "${deploymentSource}/MemberPath.h"
+        "${toolRoot}/Private/CatalogWriter.cpp"
+        "${toolRoot}/Private/CatalogWriter.h"
         "${assetSource}/Public/AssetAnalysisTypes.h"
         "${assetSource}/Public/AssetIdentity.h"
         "${assetSource}/Public/AssetPath.h"

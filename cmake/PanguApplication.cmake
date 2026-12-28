@@ -409,6 +409,21 @@ function(pangu_attach_desktop_adapter target)
     endif()
 endfunction()
 
+function(_pangu_attach_stage_startup target)
+    set(host "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../Source/Runtime/ProjectHost")
+    target_sources("${target}" PRIVATE
+        "${host}/StageStartup.cpp"
+        "${host}/Deployment/Catalog.cpp"
+        "${host}/Deployment/CatalogSet.cpp"
+        "${host}/Deployment/Entry.cpp"
+        "${host}/Deployment/FileSource.cpp"
+        "${host}/Deployment/MemberPath.cpp"
+    )
+    target_include_directories("${target}" PRIVATE "${host}/../Input/Private/Content" "${host}/../Window/Public")
+    target_compile_definitions("${target}" PRIVATE PG_PROJECT_STAGE_STARTUP)
+    target_link_libraries("${target}" PRIVATE Pangu::ECS Pangu::Input ThirdParty::NlohmannJson)
+endfunction()
+
 function(_pangu_attach_desktop_settings target)
     set(host "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../Source/Runtime/ProjectHost")
     target_sources("${target}" PRIVATE "${host}/DesktopLaunch.cpp")
@@ -422,6 +437,7 @@ function(pangu_add_monolithic_game_support)
     add_library(PanguGameHostSupport STATIC "${host}/Main.cpp" "${host}/ProjectLaunch.cpp")
     if(WIN32 OR LINUX OR (APPLE AND NOT IOS))
         _pangu_attach_desktop_settings(PanguGameHostSupport)
+        _pangu_attach_stage_startup(PanguGameHostSupport)
     endif()
     _pangu_attach_graphics_platform(PanguGameHostSupport ON OFF)
     target_link_libraries(PanguGameHostSupport PRIVATE PanguBuildOptions Pangu::EngineHost ThirdParty::NlohmannJson)

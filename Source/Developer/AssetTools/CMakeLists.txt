@@ -8,6 +8,7 @@ add_library(PanguAssetTools STATIC
     Private/AssetFileSystem.cpp Private/AssetIdentity.cpp Private/AssetPath.cpp Private/AssetScan.cpp
     Private/NativeAssets.cpp Private/ExternalAssets.cpp Private/AssetRegistry.cpp Private/AssetDomains.cpp
     Private/AssetGraphs.cpp Private/AssetDatabase.cpp Private/AssetCookPlan.cpp Private/AssetBuildTask.cpp Private/AssetCookSession.cpp
+    Private/PublishedState.cpp
 )
 target_include_directories(
     PanguAssetTools

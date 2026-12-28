@@ -100,6 +100,19 @@ template <typename Id, typename Resource>
 }
 bool ValidMember(std::string_view path, std::string_view prefix) noexcept
 {
+    constexpr std::string_view kDomains = "Domains/";
+    if (path.starts_with(kDomains))
+    {
+        path.remove_prefix(kDomains.size());
+        const auto separator = path.find('/');
+        const auto ordinal = path.substr(0, separator);
+        if (separator == std::string_view::npos || ordinal.empty() || (ordinal.size() > 1U && ordinal.front() == '0') ||
+            ordinal.find_first_not_of("0123456789") != std::string_view::npos)
+        {
+            return false;
+        }
+        path.remove_prefix(separator + 1);
+    }
     if (!path.starts_with(prefix))
     {
         return false;

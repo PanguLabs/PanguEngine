@@ -12,7 +12,11 @@ namespace pg::app::detail
 constexpr auto kGameModule = project::@game@::kModuleId;
 constexpr std::string_view kGameName{"@PANGU_PROJECT_NAME@"};
 
-#if PG_PLATFORM_ANDROID || PG_PLATFORM_IOS
+#ifdef PG_PROJECT_STAGE_STARTUP
+constexpr std::string_view kStageProjectId{"@stageProjectId@"};
+constexpr std::string_view kStageTarget{"@stageTarget@"};
+constexpr std::string_view kStageEntry{"current.json"};
+#elif PG_PLATFORM_ANDROID || PG_PLATFORM_IOS
 inline std::string_view GameInputSettings()
 {
     static constexpr unsigned char kSettings[]{@mobileSettingsBytes@};
@@ -22,10 +26,12 @@ inline std::string_view GameInputSettings()
 
 inline std::vector<std::string> GameShaders() { return {@mobileShaders@}; }
 
+#ifndef PG_PROJECT_STAGE_STARTUP
 inline std::map<std::string, std::string> GameAssets()
 {
     return {@assetInitializers@};
 }
+#endif
 
 #ifndef PG_PROJECT_STATIC_CATALOG
 inline void AppendSharedGameModules(std::vector<module::ModuleLoadCandidate>& modules, const auto& modulePath)

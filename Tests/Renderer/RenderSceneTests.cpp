@@ -27,6 +27,31 @@ void ExpectSceneError(const Result<T>& result, RendererError cause)
 static_assert(!std::convertible_to<MeshId, TextureId> && !std::convertible_to<MeshId, MaterialId> &&
               !std::convertible_to<InstanceId, MaterialId>);
 
+TEST(RenderSceneAssets, ChecksDomainMembers)
+{
+    RenderSceneStore store;
+    ASSERT_TRUE(store.SetAssetFiles({{"legacy", "Meshes/legacy.bin"},
+                                     {"mesh", "Domains/0/Meshes/cube.bin"},
+                                     {"texture", "Domains/12/Textures/paint.tex"},
+                                     {"leadingZero", "Domains/01/Meshes/cube.bin"},
+                                     {"negative", "Domains/-1/Meshes/cube.bin"},
+                                     {"escape", "Domains/0/Meshes/../Textures/paint.tex"},
+                                     {"emptyOrdinal", "Domains//Meshes/cube.bin"},
+                                     {"unrelated", "Assets/0/Meshes/cube.bin"}},
+                                    "CompiledAssets", "Fixture"));
+    ASSERT_NE(store.ResolveMember("legacy", "Meshes/"), nullptr);
+    ASSERT_NE(store.ResolveMember("mesh", "Meshes/"), nullptr);
+    ASSERT_NE(store.ResolveMember("texture", "Textures/"), nullptr);
+    EXPECT_EQ(*store.ResolveMember("mesh", "Meshes/"), "Domains/0/Meshes/cube.bin");
+    EXPECT_EQ(*store.ResolveMember("texture", "Textures/"), "Domains/12/Textures/paint.tex");
+    EXPECT_EQ(store.ResolveMember("texture", "Meshes/"), nullptr);
+    EXPECT_EQ(store.ResolveMember("leadingZero", "Meshes/"), nullptr);
+    EXPECT_EQ(store.ResolveMember("negative", "Meshes/"), nullptr);
+    EXPECT_EQ(store.ResolveMember("escape", "Meshes/"), nullptr);
+    EXPECT_EQ(store.ResolveMember("emptyOrdinal", "Meshes/"), nullptr);
+    EXPECT_EQ(store.ResolveMember("unrelated", "Meshes/"), nullptr);
+}
+
 class RenderSceneLifetime : public testing::Test
 {
 protected:

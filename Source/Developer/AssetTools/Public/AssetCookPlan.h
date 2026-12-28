@@ -50,6 +50,14 @@ struct RawCookCandidate
     std::string RuleLocation;
 };
 
+struct RawCookDecision
+{
+    std::string RuleLocation;
+    // 已准入的原件没有排除原因。
+    std::string Exclusion;
+    std::string RelatedLocation;
+};
+
 struct PlannedInitialMapping
 {
     ProductId Id;
@@ -97,6 +105,8 @@ struct CookPlan
     std::vector<AssetIssue> Diagnostics;
     std::map<std::string, CookOwner, std::less<>> RawOwners;
     std::optional<CookOwner> ProjectOwner;
+    std::map<std::string, RawCookDecision, std::less<>> RawDecisions;
+    CookMode Mode{};
 };
 
 struct CookError

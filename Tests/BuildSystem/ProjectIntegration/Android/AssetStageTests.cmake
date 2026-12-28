@@ -1,0 +1,362 @@
+cmake_minimum_required(VERSION 4.0)
+
+if(NOT CMAKE_HOST_WIN32)
+    message(FATAL_ERROR "The Android asset Stage fixture requires a Windows host")
+endif()
+
+file(REAL_PATH "${CMAKE_CURRENT_LIST_DIR}/../../../.." PANGU_ENGINE_SOURCE_DIR)
+set(PANGU_TEST_ROOT "${PANGU_ENGINE_SOURCE_DIR}/Build/Android/Tests/ProjectIntegration/Stage")
+set(helpers "${PANGU_ENGINE_SOURCE_DIR}/Tests/BuildSystem/Fixtures")
+include("${helpers}/ProjectTestHelpers.cmake")
+include("${helpers}/NativeEngineFixture.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/../StageProjectFixture.cmake")
+
+set(project "${PANGU_TEST_ROOT}/Game")
+function(verified_receipt mode out)
+    set("${out}" "${project}/Build/Android/Gradle/${mode}/Verified/agdkDebug/LatestReceipt.json" PARENT_SCOPE)
+endfunction()
+
+if(verifyDevice)
+    file(LOCK "${PANGU_TEST_ROOT}.run.lock" GUARD PROCESS TIMEOUT 900)
+    if(NOT ANDROID_SERIAL)
+        set(ANDROID_SERIAL "$ENV{ANDROID_SERIAL}")
+    endif()
+    if(NOT ANDROID_SERIAL)
+        message(FATAL_ERROR "verifyDevice requires ANDROID_SERIAL")
+    endif()
+    find_program(adb adb HINTS "$ENV{ANDROID_HOME}/platform-tools" REQUIRED)
+    verified_receipt(Modular latest)
+    file(READ "${latest}" verified)
+    string(JSON apk GET "${verified}" apk)
+    string(JSON expectedHash GET "${verified}" apkSha256)
+    string(JSON applicationId GET "${verified}" applicationId)
+    file(SHA256 "${apk}" actualHash)
+    if(NOT actualHash STREQUAL expectedHash)
+        message(FATAL_ERROR "The verified APK changed after publication: ${apk}")
+    endif()
+    set(device "${adb}" -s "${ANDROID_SERIAL}")
+    _pangu_run_project_command(PASS "Success" ${device} install -r "${apk}")
+    _pangu_run_project_command(PASS "" ${device} shell am force-stop "${applicationId}")
+    string(RANDOM LENGTH 24 ALPHABET 0123456789abcdef marker)
+    _pangu_run_project_command(PASS "Status: ok" ${device} shell am start -W
+        -n "${applicationId}/android.app.NativeActivity" --es scene /Game/Scenes/origin.scene --es panguStageRun "${marker}")
+    foreach(attempt RANGE 1 30)
+        _pangu_run_project_command(PASS "" ${device} logcat -d -v threadtime -s PanguApplication:I)
+        if(commandStdout MATCHES "[ ]([0-9]+)[ ]+[0-9]+[ ]+I PanguApplication[ ]*: stage-run ${marker} scene=/Game/Scenes/origin[.]scene")
+            set(pid "${CMAKE_MATCH_1}")
+            string(FIND "${commandStdout}" "${CMAKE_MATCH_0}" offset)
+            string(SUBSTRING "${commandStdout}" ${offset} -1 launch)
+            if(launch MATCHES "[ ]${pid}[ ]+[0-9]+[ ]+E PanguApplication[ ]*: host-failed")
+                message(FATAL_ERROR "The current Android Game process failed: ${launch}")
+            endif()
+            if(launch MATCHES "[ ]${pid}[ ]+[0-9]+[ ]+I PanguApplication[ ]*: stage-mapping ${stageGameplayId}" AND
+               launch MATCHES "[ ]${pid}[ ]+[0-9]+[ ]+I PanguApplication[ ]*: host-closed")
+                file(WRITE "${PANGU_TEST_ROOT}/Device.log" "${ANDROID_SERIAL} PID=${pid}\n${launch}")
+                message(STATUS "Android asset stage verified on ${ANDROID_SERIAL}")
+                return()
+            endif()
+        endif()
+        execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 1)
+    endforeach()
+    message(FATAL_ERROR "Unable to verify the current Android Stage process: ${launch}")
+endif()
+
+_pangu_begin_test_run("${PANGU_TEST_ROOT}")
+set(engine "${PANGU_TEST_ROOT}/Engine")
+_pangu_prepare_native_engine_fixture("${PANGU_ENGINE_SOURCE_DIR}" "${engine}" toolArgs Shaders)
+file(COPY "${PANGU_ENGINE_SOURCE_DIR}/Templates/Android" DESTINATION "${engine}/Templates"
+    PATTERN ".gradle" EXCLUDE PATTERN "build" EXCLUDE PATTERN "local.properties" EXCLUDE)
+set(template "${engine}/Templates/Android")
+_pangu_prepare_stage_project("${project}")
+file(MAKE_DIRECTORY "${engine}/Projects")
+_pangu_pin_integration_projects("${engine}" "${project}" Templates/Android)
+_pangu_run_project_command(PASS "" "${CMAKE_COMMAND}" -E chdir "${engine}" "${CMAKE_COMMAND}" --preset android-arm64)
+if(NOT commandStdout MATCHES "Build files have been written to: ([^\r\n]+)")
+    message(FATAL_ERROR "Cannot locate the configured Android producer")
+endif()
+_pangu_run_project_command(PASS "" "${CMAKE_COMMAND}" --build "${CMAKE_MATCH_1}" --target PanguMetaToolHost)
+set(policy "${PANGU_TEST_ROOT}/Stage.json")
+_pangu_write_stage_policy("${policy}" "${project}")
+set(aar)
+if(DEFINED ENV{PANGU_SWAPPY_AAR})
+    list(APPEND aar "-PpanguSwappyAar=$ENV{PANGU_SWAPPY_AAR}")
+endif()
+
+function(run_gradle mode result diagnostic)
+    _pangu_run_project_command("${result}" "${diagnostic}" "${template}/gradlew.bat" -p "${template}"
+        -I "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/NativeStaging.init.gradle"
+        "-DpanguIntegrationNativeRoot=${PANGU_TEST_ROOT}/Native/${mode}"
+        "-PpanguProject=${project}" "-PpanguLinkMode=${mode}" "-PpanguAssetStageRequest=${policy}"
+        ${aar} ${ARGN})
+endfunction()
+
+function(assemble mode result diagnostic)
+    run_gradle("${mode}" "${result}" "${diagnostic}" :app:assembleAgdkDebug)
+endfunction()
+
+function(check_package mode phase catalogs)
+    verified_receipt("${mode}" latest)
+    file(READ "${latest}" verified)
+    string(JSON apk GET "${verified}" apk)
+    string(JSON receipt GET "${verified}" receipt)
+    string(JSON batch GET "${verified}" batch)
+    string(JSON packageHash GET "${verified}" apkSha256)
+    file(SHA256 "${apk}" exact)
+    if(NOT exact STREQUAL packageHash)
+        message(FATAL_ERROR "Verified APK bytes differ from the published receipt: ${apk}")
+    endif()
+    file(READ "${receipt}" stage)
+    string(JSON descriptor GET "${stage}" manifestPath)
+    file(READ "${descriptor}" manifest)
+    string(JSON payload GET "${manifest}" payload)
+    _pangu_run_project_command(PASS "" "${CMAKE_COMMAND}" -E tar tf "${apk}")
+    string(REPLACE "\r" "" entries "${commandStdout}")
+    string(REPLACE "\n" ";" entries "${entries}")
+    list(FILTER entries EXCLUDE REGEX "^$")
+    set(unique "${entries}")
+    list(REMOVE_DUPLICATES unique)
+    if(NOT unique STREQUAL entries OR NOT "assets/current.json" IN_LIST entries)
+        message(FATAL_ERROR "Missing Stage entry or duplicate ZIP members: ${apk}")
+    endif()
+    set(catalogEntries "${entries}")
+    list(FILTER catalogEntries INCLUDE REGEX "^assets/CompiledAssets/(Domains/[0-9]+/)?catalog[.]json$")
+    list(LENGTH catalogEntries foundCatalogs)
+    if(NOT foundCatalogs EQUAL catalogs OR
+       (catalogs EQUAL 1 AND NOT "assets/CompiledAssets/catalog.json" IN_LIST catalogEntries) OR
+       (catalogs GREATER 1 AND "assets/CompiledAssets/catalog.json" IN_LIST catalogEntries) OR
+       entries MATCHES "assets/CompiledAssets/(CompiledAssets|/)|assets/(inputs|deployment)[.]json")
+        message(FATAL_ERROR "Incorrect APK catalog placement: ${entries}")
+    endif()
+
+    set(extracted "${PANGU_TEST_ROOT}/Extract/${mode}/${phase}")
+    file(ARCHIVE_EXTRACT INPUT "${apk}" DESTINATION "${extracted}")
+    string(JSON length LENGTH "${manifest}" members)
+    math(EXPR end "${length} - 1")
+    set(expectedAssets)
+    foreach(index RANGE 0 ${end})
+        string(JSON name GET "${manifest}" members ${index} path)
+        string(JSON native GET "${manifest}" members ${index} native)
+        if(native)
+            set(member "${name}")
+        else()
+            set(member "assets/${name}")
+            list(APPEND expectedAssets "${member}")
+        endif()
+        if(NOT "${member}" IN_LIST entries)
+            message(FATAL_ERROR "Missing raw APK entry: ${member}")
+        endif()
+        file(SHA256 "${payload}/${name}" produced)
+        file(SHA256 "${extracted}/${member}" packed)
+        string(JSON declared GET "${manifest}" members ${index} sha256)
+        if(NOT produced STREQUAL declared OR NOT packed STREQUAL declared)
+            message(FATAL_ERROR "APK member differs from this batch: ${member}")
+        endif()
+    endforeach()
+    set(actualAssets "${entries}")
+    list(FILTER actualAssets INCLUDE REGEX "^assets/[^\n]*[^/]$")
+    list(SORT actualAssets)
+    list(SORT expectedAssets)
+    if(NOT actualAssets STREQUAL expectedAssets)
+        message(FATAL_ERROR "APK resource members differ from the verified physical manifest: ${actualAssets}")
+    endif()
+    foreach(member IN ITEMS CompiledShaders/ANDROID_VULKAN/Graph.vert CompiledShaders/ANDROID_VULKAN/Graph.frag
+            GPUCfg/gpu.data GPUCfg/gpu.cfg PathStatement.txt)
+        if(NOT "assets/${member}" IN_LIST entries)
+            message(FATAL_ERROR "Missing Forge resource: ${member}")
+        endif()
+    endforeach()
+    file(READ "${extracted}/assets/PathStatement.txt" pathStatement)
+    _pangu_require_test_text("${pathStatement}" "RD_MESHES = CompiledAssets/")
+    _pangu_require_test_text("${pathStatement}" "RD_TEXTURES = CompiledAssets/")
+    set(entry "${extracted}/lib/arm64-v8a/libPanguPackagedGame.so")
+    _pangu_run_project_command(PASS "EM_AARCH64" "$ENV{LLVM_ROOT}/bin/llvm-readobj.exe"
+        --file-headers --dyn-symbols --needed-libs "${entry}")
+    _pangu_require_test_text("${commandOutput}" "ANativeActivity_onCreate")
+    set(business "lib/arm64-v8a/libPanguGame-${stageProjectName}.so")
+    if(mode STREQUAL Modular)
+        _pangu_require_test_text("${commandOutput}" "libPanguEngineHost.so")
+        if(NOT business IN_LIST entries)
+            message(FATAL_ERROR "Modular APK is missing its business library")
+        endif()
+        set(entry "${extracted}/${business}")
+    elseif(business IN_LIST entries)
+        message(FATAL_ERROR "Monolithic APK includes a separate business library")
+    endif()
+    file(STRINGS "${entry}" identity REGEX "FixtureStage")
+    _pangu_require_test_text("${identity}" "FixtureStage")
+    foreach(value IN ITEMS apk receipt batch entries)
+        set("${value}" "${${value}}" PARENT_SCOPE)
+    endforeach()
+endfunction()
+
+assemble(Monolithic PASS "Android asset stage verified")
+check_package(Monolithic Initial 1)
+file(READ "${policy}" initialPolicy)
+set(initialBatch "${batch}")
+set(initialReceipt "${receipt}")
+foreach(member IN ITEMS assets/Assets/Readme.txt assets/Assets/Retired.txt assets/CompiledAssets/Input/index.json)
+    if(NOT member IN_LIST entries)
+        message(FATAL_ERROR "Missing selected single-domain member: ${member}")
+    endif()
+endforeach()
+set(monoApk "${apk}")
+file(SHA256 "${monoApk}" monoHash)
+
+set(pluginSceneId 00000000000000000000000000001001)
+file(MAKE_DIRECTORY "${PANGU_TEST_ROOT}/Plugin")
+file(READ "${project}/Assets/Scenes/origin.scene" sceneJson)
+string(REPLACE "${stageSceneId}" "${pluginSceneId}" pluginScene "${sceneJson}")
+file(WRITE "${PANGU_TEST_ROOT}/Plugin/other.scene" "${pluginScene}")
+string(JSON crossPolicy SET "${initialPolicy}" mounts 1
+    [=[{"virtualPrefix":"/Plugins/neighbor","physicalRoot":"Plugin","owner":"neighbor"}]=])
+string(JSON crossPolicy SET "${crossPolicy}" owners 1 [=[{"domain":"ProjectPlugin","id":"neighbor"}]=])
+string(JSON crossPolicy SET "${crossPolicy}" cook roots 1 "\"${pluginSceneId}\"")
+file(WRITE "${policy}" "${crossPolicy}\n")
+assemble(Modular PASS "Android asset stage verified")
+check_package(Modular CrossDomain 2)
+set(modular "${apk}")
+file(SHA256 "${modular}" modularHash)
+file(SHA256 "${monoApk}" actualMono)
+if(NOT actualMono STREQUAL monoHash)
+    message(FATAL_ERROR "Modular packaging changed the retained Monolithic APK")
+endif()
+
+file(RENAME "${project}/Assets/Readme.txt" "${project}/Assets/renaming.tmp")
+file(RENAME "${project}/Assets/renaming.tmp" "${project}/Assets/README.txt")
+file(REMOVE "${project}/Assets/Retired.txt")
+file(WRITE "${project}/Assets/Added.txt" "added in this batch")
+string(JSON changedPolicy SET "${initialPolicy}" raw 1 [=[{"key":"/Game/Added.txt","ruleLocation":"/raw/1"}]=])
+file(WRITE "${policy}" "${changedPolicy}\n")
+assemble(Monolithic PASS "Android asset stage verified")
+check_package(Monolithic Rebuilt 1)
+set(workingApk "${apk}")
+file(SHA256 "${workingApk}" workingHash)
+if(batch STREQUAL initialBatch OR NOT "assets/Assets/README.txt" IN_LIST entries OR
+   "assets/Assets/Readme.txt" IN_LIST entries OR "assets/Assets/Retired.txt" IN_LIST entries OR
+   NOT "assets/Assets/Added.txt" IN_LIST entries)
+    message(FATAL_ERROR "Android incremental package did not preserve this batch's exact member names")
+endif()
+verified_receipt(Monolithic latest)
+file(READ "${latest}" lastGood)
+string(JSON tool GET "${lastGood}" tool)
+string(JSON request GET "${lastGood}" request)
+_pangu_run_project_command(FAIL "manifestPath" "${tool}" verify-stage --receipt "${initialReceipt}" --request "${request}"
+    --batch "${batch}" --check-bundle "${PANGU_TEST_ROOT}/Extract/Monolithic/Rebuilt/assets")
+
+function(check_failed_package)
+    file(READ "${latest}" retained)
+    file(SHA256 "${workingApk}" retainedHash)
+    file(SHA256 "${modular}" retainedModular)
+    if(NOT retained STREQUAL lastGood OR NOT retainedHash STREQUAL workingHash OR NOT retainedModular STREQUAL modularHash)
+        message(FATAL_ERROR "A failed package replaced its last verified APK or changed a neighboring variant")
+    endif()
+endfunction()
+
+find_program(python python REQUIRED)
+set(inject "${PANGU_TEST_ROOT}/MutateApk.py")
+file(WRITE "${inject}" [=[
+import sys
+import warnings
+from copy import copy
+from zipfile import ZipFile
+
+mode, original, damaged = sys.argv[1:]
+warnings.filterwarnings("ignore", message="Duplicate name:")
+with ZipFile(original) as source, ZipFile(damaged, "w") as target:
+    for member in source.infolist():
+        data = source.read(member)
+        if mode == "digest" and member.filename == "assets/PathStatement.txt":
+            data = bytes([data[0] ^ 1]) + data[1:]
+        target.writestr(copy(member), data)
+    if mode in ("extra", "platformExtra"):
+        target.writestr("assets/Unexpected.txt", b"unexpected")
+    elif mode == "duplicate":
+        target.writestr("assets/current.json", source.read("assets/current.json"))
+    elif mode == "escaping":
+        target.writestr("assets/../Unexpected.txt", b"unexpected")
+]=])
+set(workingGradle "${project}/Build/Android/Gradle/Monolithic")
+set(package "${workingGradle}/app/outputs/apk/agdk/debug/FixtureStage-Monolithic-Debug.apk")
+set(javaResources "${workingGradle}/app/intermediates/merged_java_res/agdkDebug/mergeAgdkDebugJavaResource/base.jar")
+set(injectedJavaResources "${PANGU_TEST_ROOT}/InjectedJavaResources.jar")
+set(injectGradle "${PANGU_TEST_ROOT}/MutateApk.init.gradle")
+file(WRITE "${injectGradle}" [=[
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+
+def args = gradle.startParameter.systemPropertiesArgs
+def mode = args["panguStageFault"]
+gradle.projectsEvaluated {
+    def app = gradle.rootProject.project(":app")
+    def root = new File(args["panguStageFaultDirectory"])
+    def packageTask = app.tasks.named("packageAgdkDebug")
+    packageTask.configure {
+        inputs.property("panguStageFault", mode)
+        outputs.upToDateWhen { false }
+        doLast {
+            def apk = new File(args["panguStageFaultApk"])
+            def candidate = new File(root, apk.name)
+            Files.createDirectories(root.toPath())
+            Files.copy(new File(apk.parentFile, "output-metadata.json").toPath(),
+                       new File(root, "output-metadata.json").toPath(), StandardCopyOption.REPLACE_EXISTING)
+            def command = [args["panguStageFaultPython"], "-B", args["panguStageFaultScript"], mode,
+                           apk.absolutePath, candidate.absolutePath]
+            def process = new ProcessBuilder(command).redirectErrorStream(true).start()
+            def output = process.inputStream.getText("UTF-8")
+            def status = process.waitFor()
+            if (status != 0) {
+                throw new GradleException("APK fixture mutation failed: " + output)
+            }
+        }
+    }
+    app.tasks.named("verifyAgdkDebugAssetStageApk").configure {
+        dependsOn(packageTask)
+        apkDirectory.fileValue(root)
+        if (mode == "platformExtra") {
+            javaResources.fileValue(new File(args["panguStageFaultJavaResources"]))
+        }
+    }
+}
+]=])
+_pangu_run_project_command(PASS "" "${python}" -B "${inject}" platformExtra "${javaResources}" "${injectedJavaResources}")
+foreach(fault IN ITEMS extra platformExtra duplicate escaping digest)
+    if(fault STREQUAL extra OR fault STREQUAL platformExtra)
+        set(diagnostic "APK asset members differ from the Stage manifest")
+    elseif(fault STREQUAL duplicate)
+        set(diagnostic "Duplicate APK member")
+    elseif(fault STREQUAL escaping)
+        set(diagnostic "Unsafe APK member")
+    else()
+        set(diagnostic "PathStatement.txt")
+    endif()
+    run_gradle(Monolithic FAIL "${diagnostic}" -I "${injectGradle}"
+        "-DpanguStageFault=${fault}" "-DpanguStageFaultApk=${package}"
+        "-DpanguStageFaultDirectory=${PANGU_TEST_ROOT}/Faults/${fault}"
+        "-DpanguStageFaultPython=${python}" "-DpanguStageFaultScript=${inject}"
+        "-DpanguStageFaultJavaResources=${injectedJavaResources}" :app:assembleAgdkDebug)
+    check_failed_package()
+endforeach()
+file(COPY_FILE "${workingApk}" "${package}")
+
+string(JSON failedPolicy SET "${changedPolicy}" raw 1 [=[{"key":"/Game/Absent.txt","ruleLocation":"/raw/1"}]=])
+file(WRITE "${policy}" "${failedPolicy}\n")
+assemble(Monolithic FAIL "/raw")
+check_failed_package()
+file(SHA256 "${package}" retained)
+if(NOT retained STREQUAL workingHash OR EXISTS "${workingGradle}/NativeShaders/agdkDebug/CurrentBatch.json")
+    message(FATAL_ERROR "Android packaging consumed a previous receipt after this round failed")
+endif()
+string(JSON empty SET "${changedPolicy}" raw "[]")
+string(JSON empty SET "${empty}" initialMappings "[]")
+string(JSON empty SET "${empty}" cook roots "[]")
+file(WRITE "${policy}" "${empty}\n")
+assemble(Monolithic PASS "Android asset stage verified")
+check_package(Monolithic EmptyRetry 1)
+if(entries MATCHES "assets/Assets/|assets/CompiledAssets/Input/")
+    message(FATAL_ERROR "Empty retry packaged old assets or mappings: ${entries}")
+endif()
+file(SHA256 "${modular}" retainedModular)
+if(NOT retainedModular STREQUAL modularHash)
+    message(FATAL_ERROR "Monolithic retries changed the Modular APK")
+endif()
+message(STATUS "Android asset stage verified")

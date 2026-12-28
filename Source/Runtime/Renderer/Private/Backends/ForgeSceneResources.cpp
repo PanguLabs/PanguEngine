@@ -412,7 +412,7 @@ void ForgeSceneResources::Remove::operator()(Texture* value) const noexcept { re
 
 Status ForgeSceneResources::LoadMesh(MeshId id, std::string_view member, Queue* queue, Renderer& device) noexcept
 {
-    const std::string filename(member.substr(std::string_view{"Meshes/"}.size()));
+    const std::string filename{member};
     FileStream stream{.pIO = nullptr, .mMode = FM_READ, .mUser = {}};
     if (!fsOpenStreamFromPath(RD_MESHES, filename.c_str(), FM_READ, &stream))
     {
@@ -531,7 +531,7 @@ Status ForgeSceneResources::LoadMesh(MeshId id, std::string_view member, Queue* 
 
 Status ForgeSceneResources::LoadTexture(TextureId id, std::string_view member, Queue* queue, Renderer& device) noexcept
 {
-    const std::string filename(member.substr(std::string_view{"Textures/"}.size()));
+    const std::string filename{member};
     FileStream stream{.pIO = nullptr, .mMode = FM_READ, .mUser = {}};
     if (!fsOpenStreamFromPath(RD_TEXTURES, filename.c_str(), FM_READ, &stream))
     {
