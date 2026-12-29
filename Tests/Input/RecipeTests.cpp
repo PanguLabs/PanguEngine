@@ -86,6 +86,30 @@ TEST(InputRecipe, RejectsMalformedRecipe)
     EXPECT_FALSE(DecodeRecipe(kId, *bytes));
 }
 
+TEST(InputRecipe, RejectsDenseContainersBeforeDom)
+{
+    // 空 map 在 CBOR 中只占一个字节，不能允许它先在 DOM 中展开。
+    const std::vector<nlohmann::json> emptyMaps(4096, nlohmann::json::object());
+    const auto expectPreflightRejection = [](const nlohmann::json& document, std::string_view field)
+    {
+        const auto wire = nlohmann::json::to_cbor(document);
+        EXPECT_FALSE(RecipeView::Inspect(std::as_bytes(std::span{wire})));
+        const auto result = DecodeRecipe(kId, std::as_bytes(std::span{wire}));
+        ASSERT_FALSE(result);
+        EXPECT_EQ(result.error().FieldPath, field);
+    };
+    expectPreflightRejection(emptyMaps, "$");
+    const auto source = DecodeSource(kId, kSource);
+    ASSERT_TRUE(source);
+    const auto bytes = EncodeRecipe(*source);
+    ASSERT_TRUE(bytes);
+    auto document = nlohmann::json::from_cbor(AsChars(*bytes));
+    document.at("bindings") = emptyMaps;
+    expectPreflightRejection(document, "bindings[0]");
+    document.at("bindings") = nlohmann::json::array({nlohmann::json::array()});
+    expectPreflightRejection(document, "bindings[0]");
+}
+
 TEST(InputRecipe, RejectsDuplicateFieldsAndInvalidBindings)
 {
     const auto source = DecodeSource(kId, kSource);

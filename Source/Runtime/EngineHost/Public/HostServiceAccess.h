@@ -1,6 +1,8 @@
 #pragma once
 
 #include <EngineHost.h>
+#include <ModuleCodePin.h>
+#include <ModuleHandle.h>
 #include <ScopeResourceAccess.h>
 #include <type_traits>
 
@@ -10,6 +12,13 @@ namespace pg::engine::detail
 class HostResourceAccess final
 {
 public:
+    [[nodiscard]] PG_ENGINE_HOST_API static Result<module::ModuleHandle> Find(const EngineHost& host,
+                                                                              module::ModuleId owner) noexcept;
+    [[nodiscard]] PG_ENGINE_HOST_API static Result<module::ModuleCodePin> TryPin(const EngineHost& host,
+                                                                                 module::ModuleId owner) noexcept;
+    [[nodiscard]] PG_ENGINE_HOST_API static Result<module::ModuleCodePin>
+    TryPin(const EngineHost& host, module::ModuleId owner, module::ModuleHandle expected) noexcept;
+
     template <class T>
         requires(std::is_object_v<T> && !std::is_const_v<T> && !std::is_array_v<T> && std::is_nothrow_destructible_v<T>)
     [[nodiscard]] static Result<module::ScopeAccess<T>>

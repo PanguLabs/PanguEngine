@@ -1,16 +1,15 @@
 #include <InputModule.h>
+#include <MappingAsset.h>
 
 #include <EngineHostModule.h>
 #include <ModuleBuiltin.h>
 #include <ModuleDescriptor.h>
-#include <Result.h>
 #include <array>
 
 namespace pg::input
 {
 namespace
 {
-Status Register(module::RegistrationContext& /*context*/) noexcept { return {}; }
 constexpr std::array kDependencies{
     module::ModuleDependency{.Id = module::kModuleRuntimeModuleId, .Version = {.Major = 1, .Minor = 0, .Patch = 0}},
     module::ModuleDependency{.Id = engine::kEngineHostModuleId, .Version = {.Major = 1, .Minor = 0, .Patch = 0}},
@@ -25,7 +24,7 @@ constexpr module::ModuleDefinition kDefinition{
             .DisplayName = "Input",
             .BuildIdentity = {},
         },
-    .RegisterModule = Register,
+    .RegisterModule = RegisterMappingLoader,
 };
 } // namespace
 const module::ModuleDefinition* QueryInputModule() noexcept { return &kDefinition; }

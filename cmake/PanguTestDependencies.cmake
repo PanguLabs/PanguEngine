@@ -62,6 +62,11 @@ function(pangu_require_googletest)
     endforeach()
     if(existing)
         # 不能仅信任父工程提供的版本字符串；同时核对来源、类型和实际编译契约。
+        set(expectedOptions)
+        if(CMAKE_SYSTEM_NAME STREQUAL "Windows" AND PANGU_TARGET_KIND STREQUAL "Game")
+            get_property(expectedOptions DIRECTORY "${CMAKE_SOURCE_DIR}" PROPERTY PANGU_GAME_PREFIX_OPTIONS)
+        endif()
+        list(APPEND expectedOptions -fno-exceptions -frtti)
         foreach(index RANGE 0 3)
             list(GET names ${index} name)
             list(GET sources ${index} source)
@@ -104,7 +109,7 @@ function(pangu_require_googletest)
                     "${root}/Repo/${source}"
                 OR NOT options
                     STREQUAL
-                    "-fno-exceptions;-frtti"
+                    expectedOptions
                 OR NOT definitions
                     STREQUAL
                     "GTEST_HAS_EXCEPTIONS=0;GTEST_HAS_RTTI=1"

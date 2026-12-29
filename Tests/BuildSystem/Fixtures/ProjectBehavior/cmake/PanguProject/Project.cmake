@@ -127,6 +127,13 @@ if(PANGU_FIXTURE_BUILD_HOSTS)
             add_executable(MobileHost ${fixtureSource}/Source/MobileHost.cpp)
         endif()
         _pangu_configure_mygame_host(MobileHost Gameplay kGameplayId)
+        target_link_libraries(MobileHost PRIVATE Pangu::Task Pangu::Asset)
+        _pangu_attach_deployment(MobileHost)
+        target_sources(MobileHost PRIVATE
+            "${PANGU_ENGINE_SOURCE_DIR}/Source/Runtime/ProjectHost/Deployment/AssetSourceAdapter.cpp")
+        target_include_directories(MobileHost PRIVATE
+            "${PANGU_ENGINE_SOURCE_DIR}/Source/Runtime/Asset/Private"
+            "${PANGU_ENGINE_SOURCE_DIR}/Tests/Asset")
     else()
         add_executable(MyGame ${fixtureSource}/Source/GameMain.cpp)
         _pangu_configure_mygame_host(MyGame Gameplay kGameplayId)

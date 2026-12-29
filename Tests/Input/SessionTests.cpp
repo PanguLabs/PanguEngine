@@ -1,3 +1,4 @@
+#include "ActionSetData.h"
 #include "Fixtures/SessionModules.h"
 #include "HostOperation.h"
 #include "HostStartupConfig.h"
@@ -32,6 +33,8 @@
 #include <cstdint>
 #include <expected>
 #include <gtest/gtest.h>
+#include <iterator>
+#include <ranges>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -150,7 +153,17 @@ TEST(InputSession, Ownership)
     ASSERT_NO_FATAL_FAILURE(Start(host, QueryGame<GameSet::kNormal>));
     auto declarations = host.InspectDeclarations();
     ASSERT_TRUE(declarations);
-    ASSERT_EQ(declarations->size(), 2U);
+    auto actionSets = std::views::filter(*declarations, [](const module::RegisteredDeclaration& declaration)
+                                         { return declaration.Kind == detail::kActionSetKind; });
+    ASSERT_EQ(std::ranges::distance(actionSets), 2);
+    constexpr module::DeclarationId kGameSetId{.Bytes = {std::byte{1}}};
+    constexpr module::DeclarationId kPluginSetId{.Bytes = {std::byte{2}}};
+    const auto gameSet = std::ranges::find(actionSets, kGameSetId, &module::RegisteredDeclaration::Id);
+    ASSERT_NE(gameSet, actionSets.end());
+    EXPECT_EQ(gameSet->Owner, kGameId);
+    const auto pluginSet = std::ranges::find(actionSets, kPluginSetId, &module::RegisteredDeclaration::Id);
+    ASSERT_NE(pluginSet, actionSets.end());
+    EXPECT_EQ(pluginSet->Owner, kPluginId);
     std::array mappings{PluginMapping()};
     mappings.front().Bindings.push_back(
         Bind(Describe(Action<bool, Behavior::kState>{"Game.Action299"}), DeviceKind::kKeyboard, PhysicalKey::kA));

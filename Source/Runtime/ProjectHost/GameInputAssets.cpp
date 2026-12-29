@@ -10,9 +10,15 @@
 #include "Deployment/CatalogSet.h"
 #include "Deployment/Entry.h"
 #include "Deployment/FileSource.h"
+#include "StageStartup.h"
+#include <AssetIdentityTypes.h>
+#include <AssetRef.h>
+#include <HostAssets.h>
 #include <InputMapping.h>
+#include <MappingAsset.h>
 #include <MappingIdentity.h>
 #include <algorithm>
+#include <bit>
 #include <format>
 #endif
 #include <ModuleError.h>
@@ -114,6 +120,39 @@ Result<input::MappingBundle> ReadGameInput(const ProjectSelection& selection, st
 #endif
 
 #ifdef PG_PROJECT_STAGE_STARTUP
+Status LoadStageMappings(app::HostAssets& assets, const deployment::Startup& startup, LoadedStage& loaded,
+                         std::string& diagnostic)
+{
+    const auto members =
+        input::SelectCookedMappings(assets.MappingIndex(), startup.Mappings, startup.InitialMappings, diagnostic);
+    if (!members)
+    {
+        return std::unexpected(members.error());
+    }
+    loaded.Mappings.InitialMappings = startup.InitialMappings;
+    loaded.MappingHandles.reserve(members->size());
+    loaded.Mappings.Mappings.reserve(members->size());
+    for (const auto& entry : *members)
+    {
+        const asset::ProductId id{.Asset = std::bit_cast<asset::AssetId>(entry.Id)};
+        auto handle = asset::AssetRef<input::MappingProduct>(id).LoadSynchronous(assets.Manager());
+        if (!handle)
+        {
+            diagnostic = std::format("{}: 映射加载失败 (code={})", entry.Path, handle.error().Code());
+            return std::unexpected(handle.error());
+        }
+        const auto mapping = handle->Borrow();
+        if (!mapping)
+        {
+            diagnostic = entry.Path + ": 无法借用输入映射";
+            return std::unexpected(mapping.error());
+        }
+        loaded.Mappings.Mappings.push_back((*mapping)->Mapping);
+        loaded.MappingHandles.push_back(std::move(*handle));
+    }
+    return {};
+}
+
 Result<input::MappingBundle> ReadGameInput(const deployment::DeploymentView& view, std::string& diagnostic)
 {
     constexpr std::string_view kPrefix = "Input/";

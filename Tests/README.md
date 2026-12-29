@@ -239,3 +239,17 @@ ctest --preset windows-full -R 'StageStartup[.]|InputParity[.]|MobileInput[.]' -
 上述 Forge 组中的 `StageForge.PublishedBytes` 从实际桌面部署核对冷建、热建、单 PNG 变更、禁用 DDC 和搬移后的读取。`StageForge.PolicyParity` 对照 Development 与 Shipping，用等长错内容的包成员验证 `VerifyBundle` 和 `ReadBlock` 的拒收。各用例的 `result.xml` 记录目标、输入摘要、实际转换进程计数、产品和 Catalog 字节及暂存耗时。
 
 桌面双模式最终链接和搬移启动使用 `cmake -P Tests/BuildSystem/ProjectIntegration/Desktop/AssetStageTests.cmake`。Android 在 Windows、iOS 在 macOS 分别运行同级 `Android/AssetStageTests.cmake`、`iOS/AssetStageTests.cmake`，验证实际最终链接和包内字节。Android 有已获授权的设备时，另传入 `-DverifyDevice=ON` 执行设备读取检查。移动设备和 macOS Metal 呈现证据分别记录。[阶段 3 验收与交接](../docs/superpowers/plans/2026-12-27-asset-stage-three.md#验收记录与交接)
+
+### 共享资产与领域加载
+
+完成对应的桌面 Full 构建后运行以下非空筛选。Ubuntu 和 macOS 换用各自的 preset。额外的 Stage 双模式脚本沿用上一节命令。
+
+```powershell
+ctest --preset windows-full -R 'TaskBackend[.]|TaskGraph[.]|TaskLifetime[.]' --no-tests=error --output-on-failure
+ctest --preset windows-full -R 'AssetSource[.]|AssetIo[.]' --no-tests=error --output-on-failure
+ctest --preset windows-full -R 'Asset(Loader|Record|Budget|Request|Sync|Batch|Domain|Update|Close|Host|Origin)[.]' --no-tests=error --output-on-failure
+```
+
+`PanguAssetHostTests` 通过 TEST_LAUNCHER 在独立用例目录执行生产 `stage-assets`。precommit 复用 PanguBuiltinForge 子图的两个转换工具，运行时目标不链接 Cook。移动目录并移除生产者后，`AssetOrigin.Interact` 对照 OriginGame 输入副本，`AssetHost.ForgeDds` 与 `ForgeKtx` 在桌面无窗口宿主读取真实 Windows 和 Android 格式的网格、材质与纹理。两 World 与预览先只加载同一纹理，核对物理读取、摘要、成功预留与解码各一次，再验证材质复用这份纹理。关停时检查阻塞持有和未交付回调的捕获，XML 中的 `peakBytes` 为管理器预算峰值。
+
+桌面迁移启动检查同一域与来源的四份快照，空场景选择仍须加载已登记输入。Android 与 iOS 的宿主检查只确认观察代码进入最终产物。Android 的设备专项另按本次启动标记和进程号核对运行计数。诊断通过夹具进程输出，不向交付目录写统计文件。[阶段 4 验收与交接](../docs/superpowers/plans/2026-12-28-asset-stage-four.md#验收记录与交接)

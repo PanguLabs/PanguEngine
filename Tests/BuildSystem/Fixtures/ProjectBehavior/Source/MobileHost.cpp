@@ -1,20 +1,31 @@
 #include "MobileHost.h"
 #include "HostCheck.h"
+#include <AssetFixture.h>
+#include <AssetIdentityTypes.h>
+#include <AssetModule.h>
 #include <Check.h>
+#include <Deployment/AssetSourceAdapter.h>
 #include <Error.h>
 #include <FailureContext.h>
 #include <FailureReport.h>
 #include <GameplayIdentity.h>
+#include <IoDispatcher.h>
 #include <Log.h>
 #include <LogConfig.h>
 #include <LogReports.h>
 #include <LogSystem.h>
 #include <LogTypes.h>
+#include <Result.h>
+#include <TaskModule.h>
+#include <TaskScheduler.h>
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdlib>
 #include <filesystem>
+#include <memory>
 #include <string_view>
+#include <utility>
 #ifdef PANGU_FIXTURE_MODULAR
 #include "ModuleCandidates.h"
 #else
@@ -49,9 +60,46 @@ namespace
     return started ? 0 : 13;
 }
 
+// 链接真实目录投影与整块校验。内存包只替换设备提供的字节源。
+[[nodiscard]] bool CheckMobileAsset(pg::task::TaskScheduler& scheduler)
+{
+    const auto* asset = pg::asset::QueryAssetModule();
+    auto view = pg::asset::test::Bundle{}.Open();
+    if (asset == nullptr || asset->Descriptor.Id != pg::asset::kAssetModuleId || !view)
+    {
+        return false;
+    }
+    const auto source =
+        pg::deployment::MakeAssetSource(std::make_shared<pg::deployment::DeploymentView>(std::move(*view)));
+    const auto io = pg::asset::IoDispatcher::Create(scheduler, {.Operations = 1, .Waiters = 1, .ByteLimit = 5});
+    if (!source || !io)
+    {
+        return false;
+    }
+    const auto ticket =
+        (*io)->Request(*source, {.Owner = pg::asset::Package{}, .Kind = pg::asset::ChunkKind::kInputIndex},
+                       pg::task::Priority::kCritical, [](pg::Result<pg::asset::BlockLease>) noexcept {});
+    if (!ticket)
+    {
+        return false;
+    }
+    const auto block = (*io)->Wait(*ticket, std::chrono::steady_clock::now() + std::chrono::seconds{5});
+    return block && std::ranges::equal(block->View(), pg::asset::test::AsBytes("index")) && (*io)->TryClose();
+}
+
 // 复用真实 EngineHost 启动、Context 服务访问和显式关闭，参与移动端最终链接。
 [[nodiscard]] int CheckMobileModules(const std::filesystem::path& directory)
 {
+    const auto* task = pg::task::QueryTaskModule();
+    if (task == nullptr || task->Descriptor.Id != pg::task::kTaskModuleId)
+    {
+        return 14;
+    }
+    auto scheduler = pg::task::TaskScheduler::Create({.Workers = 1, .Capacity = 1});
+    if (!scheduler || !CheckMobileAsset(**scheduler) || !(*scheduler)->TryClose())
+    {
+        return 15;
+    }
     if (const auto diagnostics = CheckMobileDiagnostics(); diagnostics != 0)
     {
         return diagnostics;

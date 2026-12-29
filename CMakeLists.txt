@@ -81,9 +81,12 @@ foreach(
         Source/ThirdParty/Fmt
         Source/ThirdParty/Spdlog
         Source/ThirdParty/Flecs
+        Source/ThirdParty/Taskflow
         Source/Runtime/Foundation
         Source/Runtime/Log
         Source/Runtime/Module
+        Source/Runtime/Task
+        Source/Runtime/Asset
         Source/Runtime/Input
         Source/Runtime/EngineHost
         Source/Runtime/ECS
@@ -176,7 +179,7 @@ endif()
 if(NOT (ANDROID OR IOS) OR PANGU_ENGINE_PRODUCER)
     include(cmake/PanguSharedHost.cmake)
     pangu_begin_engine_publication()
-    set(engineModules Foundation Log Module Input EngineHost ECS Renderer Application)
+    set(engineModules Foundation Log Module Task Asset Input EngineHost ECS Renderer Application)
     if(TARGET PanguWindow)
         list(APPEND engineModules Window)
     endif()

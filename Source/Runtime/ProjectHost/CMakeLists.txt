@@ -99,7 +99,7 @@ if(((WIN32 OR LINUX OR (APPLE AND NOT IOS)) AND projectGraphicsHost)
     OR (PANGU_TARGET_KIND STREQUAL Editor AND TARGET PanguSceneEditorFrontend))
     target_link_libraries("${projectHostTarget}" PRIVATE Pangu::Window)
     if(importedGameHost)
-        # 此目标只编译 LinkedGame.cpp，入口和解码器已经在 GameHostSupport 中。
+        # 此目标只编译 LinkedGame.cpp，入口和 Stage 宿主装配已经在 GameHostSupport 中。
         target_compile_definitions("${projectHostTarget}" PRIVATE PG_PROJECT_DESKTOP_SETTINGS)
         target_include_directories("${projectHostTarget}" PRIVATE "../Window/Public" "../Input/Public")
     else()

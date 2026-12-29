@@ -4,15 +4,14 @@
 #include "MappingJson.h"
 
 #include "MappingCodec.h"
+#include <AssetRecipeEnvelope.h>
 #include <InputMapping.h>
 #include <PortableAssetPath.h>
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <limits>
 #include <nlohmann/json.hpp>
-#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -23,87 +22,111 @@ namespace
 {
 using Json = nlohmann::json;
 
-// v1 只写定长 CBOR。先从字节验证容器长度、深度及文本边界，避免 DOM 按损坏的长度分配。
-// 记录所有 map 的原始字段总数，用于识别 DOM 合并的同名键。
-std::optional<std::size_t> CountRecipeFields(std::span<const std::byte> wire)
+namespace cbor = deployment::recipe;
+bool ConsumeScalar(cbor::Wire& wire)
 {
-    std::size_t fields = 0;
-    // 根对象、绑定数组、绑定对象；首项表示整个文档只能有一个值。
-    std::array<std::size_t, 4> remaining{1};
-    std::size_t depth = 1;
-    while (depth != 0)
+    if (wire.empty())
     {
-        auto& count = remaining.at(depth - 1);
-        if (count == 0)
+        return false;
+    }
+    const auto token = std::to_integer<unsigned>(wire.front());
+    const auto type = token >> 5U;
+    if (type == 3U)
+    {
+        return cbor::Text(wire).has_value();
+    }
+    if (type <= 1U)
+    {
+        const auto value = cbor::Argument(wire, type);
+        return value && (type == 0U || *value <= static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()));
+    }
+    if (type != 7U)
+    {
+        return false;
+    }
+    const auto info = token & 31U;
+    wire = wire.subspan(1);
+    if (info == 20U || info == 21U)
+    {
+        return true;
+    }
+    if (info < 25U || info > 27U)
+    {
+        return false;
+    }
+    const auto width = 1U << (info - 24U);
+    if (width > wire.size())
+    {
+        return false;
+    }
+    wire = wire.subspan(width);
+    return true;
+}
+} // namespace
+
+std::expected<RecipeView, RecipeIssue> RecipeView::Inspect(std::span<const std::byte> bytes)
+{
+    // 根仅有五个字段，只有 bindings 能包含数组，其每项只允许一层标量字段。
+    constexpr std::size_t kRootFields = 5;
+    constexpr std::size_t kRequiredFields = 6;
+    constexpr std::size_t kAllFields = 13;
+    RecipeView result{bytes};
+    if (cbor::Argument(bytes, 5) != kRootFields)
+    {
+        return std::unexpected(RecipeIssue{});
+    }
+    result.Fields = kRootFields;
+    bool seenBindings{};
+    for (std::size_t i = 0; i < kRootFields; ++i)
+    {
+        const auto key = cbor::Text(bytes);
+        if (!key)
         {
-            --depth;
+            return std::unexpected(RecipeIssue{});
+        }
+        if (*key != "bindings")
+        {
+            if (!ConsumeScalar(bytes))
+            {
+                return std::unexpected(RecipeIssue{});
+            }
             continue;
         }
-        --count;
-        if (wire.empty())
+        const auto count = cbor::Argument(bytes, 4);
+        if (seenBindings || !count || *count > bytes.size())
         {
-            return {};
+            return std::unexpected(RecipeIssue{});
         }
-        const auto token = std::to_integer<unsigned>(wire.front());
-        wire = wire.subspan(1);
-        const auto type = token >> 5U;
-        const auto info = token & 31U;
-        if (info > 27U)
+        seenBindings = true;
+        result.Bindings = static_cast<std::size_t>(*count);
+        for (std::size_t binding = 0; binding < result.Bindings; ++binding)
         {
-            return {};
-        }
-        std::uint64_t argument = info;
-        if (info >= 24U)
-        {
-            const auto width = 1U << (info - 24U);
-            if (width > wire.size())
+            const auto fields = cbor::Argument(bytes, 5);
+            if (!fields)
             {
-                return {};
+                return std::unexpected(RecipeIssue{.Binding = binding, .Reason = "expected a binding object"});
             }
-            argument = 0;
-            for (const auto byte : wire.first(width))
+            if (*fields < kRequiredFields || *fields > kAllFields)
             {
-                argument = (argument << 8U) | std::to_integer<unsigned>(byte);
+                return std::unexpected(RecipeIssue{.Binding = binding});
             }
-            wire = wire.subspan(width);
-        }
-        if (type == 3U)
-        {
-            if (argument > wire.size())
+            for (std::size_t field = 0; field < *fields; ++field)
             {
-                return {};
-            }
-            wire = wire.subspan(static_cast<std::size_t>(argument));
-        }
-        else if (type == 4U || type == 5U)
-        {
-            const unsigned itemsPerEntry = type == 5U ? 2U : 1U;
-            if (depth == remaining.size() || argument > wire.size() / itemsPerEntry)
-            {
-                return {};
-            }
-            const auto size = static_cast<std::size_t>(argument);
-            remaining.at(depth++) = size * itemsPerEntry;
-            if (type == 5U)
-            {
-                fields += size;
-            }
-        }
-        else
-        {
-            const bool integer =
-                type == 0U ||
-                (type == 1U && argument <= static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()));
-            const bool booleanOrFloat = type == 7U && (info == 20U || info == 21U || info >= 25U);
-            if (!integer && !booleanOrFloat)
-            {
-                return {};
+                if (!cbor::Text(bytes) || !ConsumeScalar(bytes))
+                {
+                    return std::unexpected(RecipeIssue{.Binding = binding});
+                }
+                // 每个字段至少消费一个键和一个标量，累计数不会超过输入长度。
+                ++result.Fields;
             }
         }
     }
-    return wire.empty() ? std::optional(fields) : std::nullopt;
+    if (!seenBindings || !bytes.empty())
+    {
+        return std::unexpected(RecipeIssue{});
+    }
+    return result;
 }
-} // namespace
 
 std::expected<std::vector<std::byte>, MappingError> EncodeRecipe(const MappingContext& mapping)
 {
@@ -133,12 +156,18 @@ std::expected<std::vector<std::byte>, MappingError> EncodeRecipe(const MappingCo
 
 std::expected<MappingContext, MappingError> DecodeRecipe(MappingId expected, std::span<const std::byte> bytes)
 {
-    const auto fields = CountRecipeFields(bytes);
-    if (!fields)
+    const auto recipe = RecipeView::Inspect(bytes);
+    if (!recipe)
     {
-        return std::unexpected(MakeMappingError(expected, {}, "$", "invalid or incomplete CBOR recipe"));
+        const auto& issue = recipe.error();
+        return std::unexpected(MakeMappingError(expected, issue.Binding, issue.Binding ? "" : "$", issue.Reason));
     }
-    const auto document = Json::from_cbor(AsChars(bytes), true, false);
+    return DecodeRecipe(expected, *recipe);
+}
+
+std::expected<MappingContext, MappingError> DecodeRecipe(MappingId expected, const RecipeView& recipe)
+{
+    const auto document = Json::from_cbor(AsChars(recipe.Bytes()), true, false);
     if (!document.is_object() || document.size() != 5 || !document.contains("magic") ||
         document.at("magic") != "PGINPUT")
     {
@@ -168,7 +197,7 @@ std::expected<MappingContext, MappingError> DecodeRecipe(MappingId expected, std
             return std::unexpected(MakeMappingError(expected, index, "action", "invalid UTF-8"));
         }
     }
-    if (uniqueFields != *fields)
+    if (uniqueFields != recipe.FieldCount())
     {
         return std::unexpected(MakeMappingError(expected, {}, "$", "duplicate recipe field"));
     }

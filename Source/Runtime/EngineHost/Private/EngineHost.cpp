@@ -4,8 +4,11 @@
 #include "Error.h"
 #include "HostError.h"
 #include "HostOperation.h"
+#include "HostServiceAccess.h"
 #include "HostStartupConfig.h"
+#include "ModuleCodePin.h"
 #include "ModuleDescriptor.h"
+#include "ModuleHandle.h"
 #include "ModuleIdentity.h"
 #include "ModuleManager.h"
 #include "ModuleOperation.h"
@@ -94,6 +97,47 @@ Result<std::vector<module::RegisteredDeclaration>> EngineHost::InspectDeclaratio
     return std::vector<module::RegisteredDeclaration>(published.begin(), published.end());
 }
 
+Result<module::ModuleHandle> detail::HostResourceAccess::Find(const EngineHost& host, module::ModuleId owner) noexcept
+{
+    const auto manager = CheckedManager(host);
+    if (!manager)
+    {
+        return std::unexpected(manager.error());
+    }
+    const auto handle = (*manager)->Find(owner);
+    if (!handle)
+    {
+        return std::unexpected(module::MakeModuleError(module::ModuleError::kNotFound));
+    }
+    return *handle;
+}
+
+Result<module::ModuleCodePin> detail::HostResourceAccess::TryPin(const EngineHost& host,
+                                                                 module::ModuleId owner) noexcept
+{
+    const auto handle = Find(host, owner);
+    if (!handle)
+    {
+        return std::unexpected(handle.error());
+    }
+    return TryPin(host, owner, *handle);
+}
+
+Result<module::ModuleCodePin> detail::HostResourceAccess::TryPin(const EngineHost& host, module::ModuleId owner,
+                                                                 module::ModuleHandle expected) noexcept
+{
+    const auto manager = CheckedManager(host);
+    if (!manager)
+    {
+        return std::unexpected(manager.error());
+    }
+    if ((*manager)->Find(owner) != expected)
+    {
+        return std::unexpected(module::MakeModuleError(module::ModuleError::kInvalidHandle));
+    }
+    return (*manager)->TryPinForBusiness(expected);
+}
+
 Result<module::ModuleUse> EngineHost::AcquireModuleUse(module::ModuleId owner) const noexcept
 {
     if (Data->Operating)
@@ -137,7 +181,8 @@ Status EngineHost::State::FailStartup(HostOperationReport& report, HostOperation
             .RemainingWaitReasons = moduleReport->RemainingWaitReasons,
             .WaitReasonsTruncated = moduleReport->WaitReasonsTruncated,
             .DetailsOmitted = moduleReport->Failure.EntryCount() != 0 || moduleReport->WaitReasonCount != 0 ||
-                              moduleReport->RemainingWaitReasons != 0 || moduleReport->Failure.Truncated()};
+                              moduleReport->RemainingWaitReasons != 0 || moduleReport->Failure.Truncated(),
+        };
         if (moduleReport->FailureOrigin != module::ModuleFailureOrigin::kUnknown)
         {
             const auto origin = moduleReport->Failure.PrimarySite();
@@ -214,13 +259,15 @@ Status EngineHost::Start(const HostStartupConfig& config, HostOperationReport& r
     {
         log::LogInitReport initialization;
         const auto initialized = Data->Log.Initialize(config.Logging, initialization);
-        Data->LogInitialization = {.Disposition = initialization.Disposition,
-                                   .Enabled = initialization.Enabled,
-                                   .Ready = initialization.Ready,
-                                   .Failed = initialization.Failed,
-                                   .Failure = initialization.Failure,
-                                   .Outputs = initialization.Outputs,
-                                   .CleanupPending = initialization.CleanupPending};
+        Data->LogInitialization = {
+            .Disposition = initialization.Disposition,
+            .Enabled = initialization.Enabled,
+            .Ready = initialization.Ready,
+            .Failed = initialization.Failed,
+            .Failure = initialization.Failure,
+            .Outputs = initialization.Outputs,
+            .CleanupPending = initialization.CleanupPending,
+        };
         Data->LogValue = initialization.CleanupPending ? log::LogState::kClosing : log::LogState::kClosed;
         if (initialized && initialization.Disposition != log::LogInitDisposition::kDisabled)
         {

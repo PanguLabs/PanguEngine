@@ -1,9 +1,12 @@
+#include "AssetLoaderBridge.h"
 #include <ApplicationModule.h>
+#include <RegistrationContext.h>
+#include <Result.h>
 
 #include <InputModule.h>
 #include <ModuleDescriptor.h>
+#include <RenderAssets.h>
 #include <RendererModule.h>
-#include <Result.h>
 
 #include <array>
 
@@ -11,6 +14,14 @@ namespace pg::app
 {
 namespace
 {
+Status Register(module::RegistrationContext& context) noexcept
+{
+    if (auto declared = RegisterHostAssets(context); !declared)
+    {
+        return declared;
+    }
+    return RegisterRenderLoaders(context);
+}
 constexpr std::array kDependencies{
     module::ModuleDependency{.Id = input::kInputModuleId, .Version = {.Major = 1}},
     module::ModuleDependency{.Id = renderer::kRendererModuleId, .Version = {.Major = 1}},
@@ -24,7 +35,7 @@ constexpr module::ModuleDefinition kDefinition{
             .DisplayName = "Application",
             .BuildIdentity = {},
         },
-    .RegisterModule = [](module::RegistrationContext& /*context*/) noexcept -> Status { return {}; },
+    .RegisterModule = Register,
 };
 } // namespace
 

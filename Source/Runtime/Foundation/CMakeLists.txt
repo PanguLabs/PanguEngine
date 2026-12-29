@@ -1,10 +1,16 @@
 cmake_minimum_required(VERSION 4.0)
 
+if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    message(FATAL_ERROR "PanguFoundation requires Clang.")
+endif()
+
 pangu_module_library_type(moduleType)
 add_library(
     PanguFoundation
     ${moduleType}
     Private/FoundationModule.cpp
+    Public/AssetRecipeEnvelope.h
+    Public/AssetTextureFormat.h
     Private/Error.cpp
     Private/FailureReport.cpp
 )

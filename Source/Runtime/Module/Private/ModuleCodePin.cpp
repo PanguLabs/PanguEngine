@@ -1,5 +1,6 @@
 #include "ModuleCodeControl.h"
 #include <ModuleCodePin.h>
+#include <ModuleIdentity.h>
 
 #include <atomic>
 #include <memory>
@@ -29,6 +30,7 @@ ModuleCodePin& ModuleCodePin::operator=(ModuleCodePin&& other) noexcept
     return *this;
 }
 ModuleCodePin::operator bool() const noexcept { return Control != nullptr; }
+ModuleId ModuleCodePin::Owner() const noexcept { return Control ? Control->Owner : ModuleId{}; }
 void ModuleCodePin::Release() noexcept
 {
     if (Control)

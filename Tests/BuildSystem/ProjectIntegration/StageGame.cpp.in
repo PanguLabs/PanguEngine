@@ -4,6 +4,7 @@
 #include <ApplicationModule.h>
 #include <Error.h>
 #include <GameEntry.h>
+#include <HostAssets.h>
 #include <InputAction.h>
 #include <InputContext.h>
 #include <InputMapping.h>
@@ -22,6 +23,7 @@
 #include <cstddef>
 #include <expected>
 #include <flecs.h>
+#include <format>
 #include <memory>
 #include <print>
 #include <string_view>
@@ -32,6 +34,9 @@
 #include <processthreadsapi.h>
 #include <windef.h>
 #include <winuser.h>
+#endif
+#if PG_PLATFORM_ANDROID
+#include <android/log.h>
 #endif
 
 #ifdef PG_STAGE_TEST_REPLAY
@@ -61,6 +66,33 @@ constexpr input::Action<bool, input::Behavior::kState> kGameplayAction{"Stage.Ga
 constexpr input::Action<bool, input::Behavior::kState> kOverlayAction{"Stage.Overlay"};
 constexpr module::DeclarationId kStageActions{.Bytes = {std::byte{0x91}, std::byte{0x1}}};
 constexpr Error kNoInput{ErrorDomainId::Constant<0x70672e7374616765ULL>(), 1};
+
+void ObserveAssets(const app::HostAssetObservation& observation) noexcept
+{
+    const auto& [opened, loaded, draining, closed] = observation;
+    for (const auto* stats : {&opened, &draining, &closed})
+    {
+        if (stats->Domain != loaded.Domain || stats->InitialBatch != loaded.InitialBatch)
+        {
+            return;
+        }
+    }
+    const bool drained = opened.PhysicalReads == 0 && opened.HashChecks == 0 && opened.CpuReservations == 0 &&
+                         opened.Decodes == 0 && opened.ResidentBytes == 0 && loaded.ResidentBytes > 0 &&
+                         draining.External == 0 && draining.Borrows == 0 && draining.Requests == 0 &&
+                         closed.Holders.empty() && closed.ResidentBytes == 0 && closed.ReservedBytes == 0 &&
+                         closed.PhysicalReads == loaded.PhysicalReads && closed.HashChecks == loaded.HashChecks &&
+                         closed.CpuReservations == loaded.CpuReservations && closed.Decodes == loaded.Decodes;
+    const auto message = std::format(
+        "stage assets domain={} batch={} reads={} checks={} reservations={} decodes={} handles={} drained={}",
+        loaded.Domain, loaded.InitialBatch, loaded.PhysicalReads, loaded.HashChecks, loaded.CpuReservations,
+        loaded.Decodes, loaded.External, static_cast<unsigned>(drained));
+#if PG_PLATFORM_ANDROID
+    __android_log_write(ANDROID_LOG_INFO, "PanguApplication", message.c_str());
+#else
+    std::println("{}", message);
+#endif
+}
 
 #ifdef PG_STAGE_TEST_REPLAY
 [[nodiscard]] Status ReplayStageInput(const engine::EngineHost& host) noexcept
@@ -280,6 +312,10 @@ const module::ModuleDefinition* QueryModule() noexcept
         .RegisterModule = [](module::RegistrationContext& registration) noexcept -> Status
         {
             const std::array actions{Describe(kGameplayAction), Describe(kOverlayAction)};
+            if (const auto observed = app::DeclareHostAssetObserver(registration, ObserveAssets); !observed)
+            {
+                return observed;
+            }
             if (const auto declared = input::DeclareActionSet(registration, kStageActions, actions); !declared)
             {
                 return declared;

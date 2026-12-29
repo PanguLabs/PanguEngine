@@ -31,3 +31,6 @@
 [submodule "Source/ThirdParty/ImGui/Repo"]
 	path = Source/ThirdParty/ImGui/Repo
 	url = https://github.com/ocornut/imgui.git
+[submodule "Source/ThirdParty/Taskflow/Repo"]
+	path = Source/ThirdParty/Taskflow/Repo
+	url = https://github.com/taskflow/taskflow.git

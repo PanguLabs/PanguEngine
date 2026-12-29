@@ -136,8 +136,7 @@ namespace
     return std::move(*bytes);
 }
 
-[[nodiscard]] Result<project::StageStartup> ReadActivityStage(AAssetManager* manager, std::string_view scene,
-                                                              std::string_view run)
+[[nodiscard]] Result<deployment::DeploymentView> ReadActivityStage(AAssetManager* manager)
 {
     constexpr const char* kLogTag = "PanguApplication";
     if (kStageEntry != deployment::kEntryName)
@@ -154,13 +153,12 @@ namespace
         __android_log_write(ANDROID_LOG_ERROR, kLogTag, message.c_str());
         return std::unexpected(module::MakeModuleError(module::ModuleError::kInvalidState));
     }
-    std::string diagnostic;
-    auto startup = project::ReadStageStartup(std::move(*view), scene, diagnostic);
-    if (!startup)
-    {
-        __android_log_write(ANDROID_LOG_ERROR, kLogTag, diagnostic.c_str());
-        return startup;
-    }
+    return std::move(*view);
+}
+
+void LogStage(const project::LoadedStage& loaded, std::string_view scene, std::string_view run)
+{
+    constexpr const char* kLogTag = "PanguApplication";
     const auto key = std::format("stage-scene {}", scene);
     __android_log_write(ANDROID_LOG_INFO, kLogTag, key.c_str());
     constexpr std::size_t kRunLength = 24;
@@ -171,12 +169,11 @@ namespace
         const auto evidence = std::format("stage-run {} scene={}", run, scene);
         __android_log_write(ANDROID_LOG_INFO, kLogTag, evidence.c_str());
     }
-    for (const auto& activation : startup->Mappings.InitialMappings)
+    for (const auto& activation : loaded.Mappings.InitialMappings)
     {
         const auto mapping = "stage-mapping " + input::content::FormatMappingId(activation.Id);
         __android_log_write(ANDROID_LOG_INFO, kLogTag, mapping.c_str());
     }
-    return startup;
 }
 #else
 [[nodiscard]] Result<std::string> ReadActivitySceneFile(AAssetManager* manager, const std::string& member)
@@ -257,15 +254,11 @@ Status RunAndroidProject(const ANativeActivity& activity, GraphicsApplicationPla
     {
         return std::unexpected(runId.error());
     }
-    auto startup = ReadActivityStage(activity.assetManager, *scene, *runId);
-    if (!startup)
+    auto stageView = ReadActivityStage(activity.assetManager);
+    if (!stageView)
     {
-        return std::unexpected(startup.error());
+        return std::unexpected(stageView.error());
     }
-    auto assets = std::move(startup->AssetFiles);
-    auto assetRoot = std::move(startup->AssetRoot);
-    const auto& recipe = startup->Recipe;
-    const auto& mappings = startup->Mappings;
 #else
     auto assets = GameAssets();
     std::string assetRoot{"CompiledAssets"};
@@ -305,12 +298,31 @@ Status RunAndroidProject(const ANativeActivity& activity, GraphicsApplicationPla
     const auto directory = std::filesystem::path{image.dli_fname}.parent_path();
     AppendSharedGameModules(modules, [&](const char* name) { return directory / name; });
 #endif
-    constexpr std::array kQueries{
+    constexpr std::array kBaseQueries{
         renderer::QueryRendererModule, window::QueryWindowModule, input::QueryInputModule,
         QueryApplicationModule,        ecs::QueryEcsModule,
     };
-    const auto run = [&](engine::EngineHost& host)
+#ifdef PG_PROJECT_STAGE_STARTUP
+    constexpr auto kQueries = project::StageQueries(kBaseQueries);
+#else
+    constexpr auto kQueries = kBaseQueries;
+#endif
+    const auto run = [&](engine::EngineHost& host) -> Status
     {
+#ifdef PG_PROJECT_STAGE_STARTUP
+        std::string diagnostic;
+        auto stage = project::StartStageSession(host, std::move(*stageView), *scene, {}, diagnostic);
+        if (!stage)
+        {
+            __android_log_write(ANDROID_LOG_ERROR, "PanguApplication", diagnostic.c_str());
+            return std::unexpected(stage.error());
+        }
+        LogStage(stage->Loaded, *scene, *runId);
+        auto assets = std::move(stage->AssetFiles);
+        auto assetRoot = std::move(stage->AssetRoot);
+        const auto& recipe = stage->Loaded.Recipe;
+        const auto& mappings = stage->Loaded.Mappings;
+#endif
         return RunActivityEntry(host, kGameModule, kGameName, *scene, platform,
                                 {
                                     .ProjectName = std::string{kGameName},

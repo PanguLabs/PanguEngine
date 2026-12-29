@@ -2,19 +2,60 @@
 
 #include "Deployment/Entry.h"
 
+#include <AssetHandle.h>
+#include <HostAssets.h>
 #include <InputAssets.h>
+#include <MappingAsset.h>
 #include <Result.h>
+#include <SceneAsset.h>
 #include <SceneContentTypes.h>
 #include <WindowTypes.h>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace pg::project
 {
 struct DeploymentRequest;
+
+struct LoadedStage
+{
+    asset::AssetHandle<ecs::SceneAsset> Scene;
+    std::vector<asset::AssetHandle<input::MappingProduct>> MappingHandles;
+    std::optional<scene::SceneRecipe> Recipe;
+    input::MappingBundle Mappings;
+};
+
+// 按声明逆序释放。游戏和输入会话先归还借用，再释放句柄、管理器和固定来源。
+struct StageSession
+{
+    StageSession() = default;
+    ~StageSession() = default;
+    StageSession(const StageSession&) = delete;
+    StageSession& operator=(const StageSession&) = delete;
+    StageSession(StageSession&&) noexcept = default;
+    // 逐成员赋值会先销毁旧管理器，此时 Loaded 还持有旧句柄。
+    StageSession& operator=(StageSession&&) = delete;
+    std::shared_ptr<const deployment::DeploymentView> View;
+    std::unique_ptr<app::HostAssets> Assets;
+    LoadedStage Loaded;
+    std::string AssetRoot;
+    std::map<std::string, std::string> AssetFiles;
+};
+
+[[nodiscard]] Result<deployment::DeploymentView> OpenStageView(const std::filesystem::path& root,
+                                                               const DeploymentRequest& request,
+                                                               deployment::Layout layout, std::string& diagnostic);
+[[nodiscard]] Result<LoadedStage> LoadStageStartup(app::HostAssets& assets, const deployment::Startup& startup,
+                                                   std::string_view scene, std::string& diagnostic);
+// 空根表示 Android 包回调。文件部署使用打开视图时的同一目录。
+[[nodiscard]] Result<StageSession> StartStageSession(engine::EngineHost& host, deployment::DeploymentView view,
+                                                     std::string_view scene, const std::filesystem::path& root,
+                                                     std::string& diagnostic);
 
 struct StageStartup
 {

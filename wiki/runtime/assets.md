@@ -2,7 +2,7 @@
 
 > Partially Frozen · 2026-12-28 · [资产域与 Cook](../decisions/0041-asset-domains-and-cook.md)、[加载与驻留](../decisions/0042-asset-loading-and-residency.md)已确认。阶段 3 提供 Catalog v1、原子发布、平台包和固定启动来源。
 
-阶段 1 的磁盘扫描、产品声明、域检查、依赖图、诊断和可重建分析缓存已接入宿主工具与桌面编辑器的内部适配。现有项目发现、编辑器索引及 Cook 默认入口保留原有格式。阶段 2 已接入通用 DDC 和显式内建 Cook，交接复核通过的分域产品候选、成员表和工具侧输入清单。阶段 3 将同轮校验后的候选分域发布，桌面 Game 和移动包共用固定启动来源。后续阶段依次接入运行时调度与加载、设备恢复、编辑器未保存视图和项目迁移。[阶段 3 验收与交接](../../docs/superpowers/plans/2026-12-27-asset-stage-three.md#验收记录与交接) · [阶段 2 验收](../../docs/superpowers/plans/2026-12-27-asset-stage-two.md#阶段验收记录) · [AssetTools](../../Source/Developer/AssetTools/README.md) · [阶段 1 验收](../../docs/superpowers/plans/2026-12-26-asset-stage-one.md)
+阶段 1 的磁盘扫描、产品声明、域检查、依赖图、诊断和可重建分析缓存已接入宿主工具与桌面编辑器的内部适配。现有项目发现、编辑器索引及 Cook 默认入口保留原有格式。阶段 2 已接入通用 DDC 和显式内建 Cook，交接复核通过的分域产品候选、成员表和工具侧输入清单。阶段 3 将同轮校验后的候选分域发布，桌面 Game 和移动包共用固定启动来源。阶段 4 已接入共享 CPU 产品、整块调度与宿主安全点更新。Renderer 上传与恢复、编辑器未保存视图和项目迁移仍待后续阶段完成。[阶段 4 验收与交接](../../docs/superpowers/plans/2026-12-28-asset-stage-four.md#验收记录与交接) · [阶段 3 验收与交接](../../docs/superpowers/plans/2026-12-27-asset-stage-three.md#验收记录与交接) · [阶段 2 验收](../../docs/superpowers/plans/2026-12-27-asset-stage-two.md#阶段验收记录) · [AssetTools](../../Source/Developer/AssetTools/README.md) · [阶段 1 验收](../../docs/superpowers/plans/2026-12-26-asset-stage-one.md)
 
 [设计规格](../../docs/superpowers/specs/2026-12-25-asset-system-design.md) · [编辑器](asset-editor.md) · [任务](../core/task-system.md) · [缓存](../foundation/derived-data-cache.md) · [I/O](io-system.md) · [发行](../foundation/shipping.md)
 
@@ -10,7 +10,7 @@
 
 [设计规格与迁移验收](../../docs/superpowers/specs/2026-12-25-asset-system-design.md) · [ADR-0029](../decisions/0029-asset-identity-and-catalog.md)
 
-## 当前边界
+## 旧入口的边界
 
 | 领域 | 已有能力 | 需要衔接的地方 |
 | --- | --- | --- |
@@ -193,7 +193,7 @@ Cook 生成按域独立的产品表、依赖与块描述，宿主挂载前检查
 
 Catalog v1 按 Owner 从已复核的候选发布。`OpenDeployment` 核对入口身份、布局、Catalog 原始字节摘要、安装策略和跨域依赖，再返回持有固定来源的 `DeploymentView`。入口最多 4 MiB，每份 Catalog 最多 64 MiB。目录集合的 Product 和 Member 分别最多 262,144 条，依赖最多 1,048,576 条。JSON 字符串最多 4,096 字节，最大嵌套深度为 16，块存储为 `file`。
 
-阶段 4 可复用 `CatalogIndex` 及其固定来源。`ProductKey` 由 AssetId 和 SubId 组成。将产品键与 `BlockKind::kMain`、序号 `0` 组成 `BlockKey`，可定位产品主块。以 `Package{}`、`BlockKind::kInputIndex` 和序号 `0` 定位包级输入索引。`ReadBlock` 通过 Catalog 序号和绑定从相应 `Source` 有界读取，检查实际长度与 SHA-256，错误指向字段或成员。场景与启动输入共用这一视图。[阶段 3 验收与交接](../../docs/superpowers/plans/2026-12-27-asset-stage-three.md#验收记录与交接)
+阶段 4 通过 `MakeAssetSource` 投影 `CatalogIndex` 及其固定读取能力。`ProductKey` 由 AssetId 和 SubId 组成。将产品键与 `BlockKind::kMain`、序号 `0` 组成 `BlockKey`，可定位产品主块。以 `Package{}`、`BlockKind::kInputIndex` 和序号 `0` 定位包级输入索引。旧 `ReadBlock` 保留独立的有界读取与长度、SHA-256 校验。Stage 宿主使用[整块调度](io-system.md#宿主统计)处理场景和输入。[阶段 3 验收与交接](../../docs/superpowers/plans/2026-12-27-asset-stage-three.md#验收记录与交接)
 
 ## 运行时资产管理
 
@@ -213,6 +213,16 @@ flowchart TD
 同一宿主内，World 独立持有实体、游戏状态和材质实例参数。共享的网格、纹理和材质描述只读。修改某扇门的实例颜色只改该实例。编辑共享材质源并成功重建后，管理器在安全点统一更新记录。跨 EngineHost 的运行时状态各自独立。
 
 按 [ADR-0037](../decisions/0037-soft-asset-references-and-load-handles.md) 使用加载句柄控制请求，按 [ADR-0038](../decisions/0038-stable-asset-records.md) 维持稳定资产记录。Editor、PIE 和预览均解析同一个当前产品，不向调用方提供固定 Catalog 或历史版本参数。
+
+### 阶段 4 实现和阶段 5 接入点
+
+[StageSession](../../Source/Runtime/ProjectHost/StageStartup.h) 固定部署视图并持有 [HostAssets](../../Source/Runtime/Application/Public/HostAssets.h) 和启动产品句柄。宿主的同一槽位只允许一个管理器。启动预算的常驻和硬上限均为 512 MiB。应用可选登记只读观察者，在管理器排空后获得装配、启动交付、释放消费者和完成关闭四份快照。`Domain` 和 `InitialBatch` 标识创建时的宿主和来源，分组更新后按实际产品的 `LoadReport::Batch` 追踪。成功预留一次计入 `CpuReservations`，扩大、复查和拆出块不重复计数。`Decodes` 包括执行后失败的解码。
+
+[渲染 CPU 载荷](../../Source/Runtime/Application/Public/RenderAssets.h) 仅在对应的 `AssetBorrow` 有效期间可读。网格提供 Draw、索引、小端 float3 位置和 half2 UV 字节视图。纹理提供宽高和单层 RGBA8 sRGB 像素。材质保留 BaseColor 身份，Hard 子纹理受父版本保护，Soft 只保留引用。场景的内建渲染字段由启动适配器显式加载材质并取得纹理键。当前正式 Forge 入口仍按文件键消费。上传使用借用时，需让保护覆盖最后一次 CPU 读取。
+
+桌面与 iOS 的固定文件根、Android 的包成员读取回调可在来源和提供方仍存活时重开。Stage 的入口视图只表示启动批次。阶段 5 须将每组最近成功提交的来源与设备绑定一起保存，覆盖移动端提供方寿命、GPU 完成和设备恢复。完整 OriginGame 副本、移动设备实测及编辑器迁移尚未由本阶段覆盖。
+
+[UpdateParticipant](../../Source/Runtime/Asset/Public/AssetUpdate.h) 只在 Prepare 期间借用候选。失败方自行清理，成功准备的参与方只能得到一次 Commit 或 Abort。组回滚按准备逆序撤销。Commit 不可失败或回调管理器，整组可见后才 Notify，通知失败单独报告。旧借用继续使用旧子版本，提交时复查预算。
 
 ### 调度和事务归属
 
@@ -252,6 +262,10 @@ T 表达产品类型契约。例如材质句柄可读取材质描述，不能直
 - **回收**。强句柄保活记录，数据借用保护一次读取的实际字节。提交后只允许新借用访问当前载荷。旧载荷、该载荷访问所需的 Hard 依赖保护及 GPU 对象仅为完成既有借用、上传和在途命令保留，保护解除后立即进入回收。不得将内部过渡数据作为业务可选历史。
 
 ### 请求归属与回收
+
+每个 `ClientId` 和可重试的失败报告都绑定签发它的管理器实例。宿主释放管理器后可以用同一来源重新装配，宿主域保持不变。即使客户端序号、读取批次和尝试号全部重合，旧客户端也不能在新实例提交或关闭请求，旧报告不能用于新实例的 `Retry`。保存这些值不会延长管理器寿命。
+
+阶段 4 的管理器共享 256 个整块读取槽。单项异步加载也会在同轮推进中提交整个 Hard 闭包的冷读。根与依赖合计需要 257 个不同冷读时，即使没有其他请求，仍会收到 `kCapacityExhausted`。该错误不进入可重试失败缓存，原样再次提交同一冷闭包也无法完成。调用方可分批预载并持有依赖，减少同轮冷读数。实际可用槽位还受其他在途读取影响。
 
 新请求只能读取已接纳的依赖组。候选发布后若热更新失败，仍按旧组装配，新组独有的产品须拒绝或延后，不能拼接两批来源。共享记录的键为管理器域与完整 ProductId。Kind 是校验条件，World、Catalog、Revision 和请求归属都不参与记录身份。同一产品按一份当前载荷统计，另计更新期间的暂存和待回收内存。不能仅凭内容摘要合并逻辑记录。GPU 对象是否共享仍由 Renderer 按场景、用途和设备代次决定。
 

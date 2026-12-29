@@ -1,5 +1,6 @@
 #include "StageStartup.h"
 
+#include "Deployment/AssetSourceAdapter.h"
 #include "Deployment/Catalog.h"
 #include "Deployment/CatalogSet.h"
 #include "Deployment/Entry.h"
@@ -9,6 +10,13 @@
 #include "GameInputAssets.h"
 #include "GameSceneRecipe.h"
 #include "ProjectSelection.h"
+#include <AssetIdentityTypes.h>
+#include <AssetRef.h>
+#include <AssetSource.h>
+#include <HostAssets.h>
+#include <RenderAssets.h>
+#include <SceneAsset.h>
+#include <memory>
 
 #include <Error.h>
 #include <ModuleError.h>
@@ -16,27 +24,25 @@
 #include <SceneBuiltinSchema.h>
 #include <SceneContent.h>
 #include <SceneContentTypes.h>
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
 #include <format>
 #include <map>
-#include <nlohmann/json.hpp>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <tuple>
 #include <utility>
-#include <variant>
 
 namespace pg::project
 {
 namespace
 {
 using namespace deployment;
-using Json = nlohmann::json;
 namespace fs = std::filesystem;
 
 constexpr std::string_view kGameMount = "/Game/";
@@ -59,9 +65,8 @@ constexpr std::string_view kLegacySceneExtension = ".json";
     return product.Key ? *product.Key : "asset:" + product.Id.Asset + "/" + std::to_string(product.Id.SubId);
 }
 
-[[nodiscard]] Result<Json> ReadEnvelope(const DeploymentView& view, const CatalogProduct& product,
-                                        std::string_view magic, std::size_t depth, std::uint64_t maxBytes,
-                                        std::string& diagnostic)
+[[nodiscard]] Result<Bytes> ReadEnvelope(const DeploymentView& view, const CatalogProduct& product,
+                                         std::uint64_t maxBytes, std::string& diagnostic)
 {
     const BlockKey key{.Owner = product.Id, .Kind = BlockKind::kMain};
     const auto block = view.Index.Blocks.find(key);
@@ -69,68 +74,21 @@ constexpr std::string_view kLegacySceneExtension = ".json";
     {
         return Fail(diagnostic, product.Member + ": Recipe 成员缺失或超过长度上限");
     }
-    const auto bytes = ReadBlock(view, key);
+    auto bytes = ReadBlock(view, key);
     if (!bytes)
     {
         return Fail(diagnostic, product.Member + ": " + Describe(bytes.error()));
     }
-    if (!recipe::HasRecipeEnvelope(*bytes, depth))
-    {
-        return Fail(diagnostic, product.Member + ": 无效的 Recipe 封套");
-    }
-    // CBOR 解析器从 char 视图读取二进制内容，避免依赖 std::byte 的 char_traits。
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
-    const std::string_view binary{reinterpret_cast<const char*>(bytes->data()), bytes->size()};
-    auto wire = Json::from_cbor(binary, true, false);
-    if (!wire.is_array() || wire.size() != 4U || !wire.at(0).is_string() ||
-        wire.at(0).get_ref<const std::string&>() != magic || !wire.at(1).is_number_unsigned() ||
-        wire.at(1) != recipe::kVersion)
-    {
-        return Fail(diagnostic, product.Member + ": 无效的 Recipe 封套或版本");
-    }
-    return wire;
+    return std::move(*bytes);
 }
 
 using Resource = std::tuple<ProductKey, std::string_view, std::string_view, std::string_view>;
 using Resources = std::map<Resource, std::size_t>;
 
-[[nodiscard]] std::string_view KindName(recipe::ResourceKind kind)
+[[nodiscard]] Resource Reference(const recipe::Resource& resource)
 {
-    switch (kind)
-    {
-    case recipe::ResourceKind::kMaterial:
-        return "Material";
-    case recipe::ResourceKind::kMesh:
-        return "Mesh";
-    case recipe::ResourceKind::kTexture:
-        return "Texture";
-    }
-    return {};
-}
-
-[[nodiscard]] std::optional<Resource> ReadResource(const Json& row)
-{
-    if (!row.is_array() || row.size() != 6U || !row.at(0).is_string() || !row.at(1).is_number_unsigned() ||
-        !row.at(2).is_number_unsigned() || !row.at(3).is_number_unsigned() || !row.at(4).is_number_unsigned() ||
-        !row.at(5).is_number_unsigned() || row.at(5) != 0U)
-    {
-        return {};
-    }
-    const auto subId = row.at(1).get<std::uint64_t>();
-    const auto kindValue = row.at(2).get<std::uint64_t>();
-    if (!std::in_range<std::uint32_t>(subId) || !std::in_range<std::uint8_t>(kindValue) || row.at(3) > 1U ||
-        row.at(4) > 1U)
-    {
-        return {};
-    }
-    const auto kind = KindName(static_cast<recipe::ResourceKind>(kindValue));
-    if (kind.empty())
-    {
-        return {};
-    }
-    return Resource{
-        ProductKey{.Asset = row.at(0).get_ref<const std::string&>(), .SubId = static_cast<std::uint32_t>(subId)}, kind,
-        row.at(3) == 0U ? "Hard" : "Soft", row.at(4) == 0U ? "Local" : "External"};
+    return {ProductKey{.Asset = std::string{resource.Asset}, .SubId = resource.SubId}, resource.Kind,
+            resource.Soft ? "Soft" : "Hard", resource.External ? "External" : "Local"};
 }
 
 [[nodiscard]] Resource Reference(const CatalogDependency& edge)
@@ -146,15 +104,14 @@ using Resources = std::map<Resource, std::size_t>;
     {
         return Fail(diagnostic, material.Member + ": Game 启动需要 v1 单纹理材质");
     }
-    constexpr std::uint64_t kMaxMaterialBytes = 256;
-    const auto wire = ReadEnvelope(view, material, recipe::kMaterialMagic, 2, kMaxMaterialBytes, diagnostic);
-    if (!wire)
+    const auto bytes = ReadEnvelope(view, material, recipe::kMaxMaterialBytes, diagnostic);
+    if (!bytes)
     {
-        return std::unexpected(wire.error());
+        return std::unexpected(bytes.error());
     }
-    const auto texture = ReadResource(wire->at(3));
+    const auto texture = recipe::ReadMaterial(*bytes, material.Id.Asset);
     const auto& edge = material.Dependencies.front();
-    if (wire->at(2) != material.Id.Asset || !texture || edge.Kind != "Texture" || *texture != Reference(edge))
+    if (!texture || Reference(*texture) != Reference(edge))
     {
         return Fail(diagnostic, material.Member + ": 材质纹理与目录依赖不一致");
     }
@@ -200,7 +157,7 @@ using Resources = std::map<Resource, std::size_t>;
     return AssetKey(found->second.Product);
 }
 
-[[nodiscard]] Status BindResources(const DeploymentView& view, const CatalogProduct& product, const Json& rows,
+[[nodiscard]] Status BindResources(const DeploymentView& view, const CatalogProduct& product, recipe::Wire rows,
                                    scene::SceneRecipe& decoded, std::string& diagnostic)
 {
     Resources dependencies;
@@ -209,46 +166,27 @@ using Resources = std::map<Resource, std::size_t>;
         ++dependencies[Reference(edge)];
     }
     std::map<ProductKey, std::string> materialKeys;
-    std::size_t next{};
-    for (auto& instance : decoded.Instances)
-    {
-        for (auto& node : instance.Nodes)
+    const bool matched = scene::VisitSceneResources(
+        decoded,
+        [&](scene::ResourceKey& token, std::string_view expected)
         {
-            for (auto& component : node.Components)
+            const auto resource = recipe::ReadResource(rows);
+            if (!resource || (!expected.empty() && resource->Kind != expected))
             {
-                for (auto& field : component.Fields)
-                {
-                    auto* token = std::get_if<scene::ResourceKey>(&field.Data);
-                    if (token == nullptr)
-                    {
-                        continue;
-                    }
-                    if (next >= rows.size() || token->Value != std::to_string(next))
-                    {
-                        return Fail(diagnostic, "场景资源令牌与 Recipe 不一致");
-                    }
-                    const auto& row = rows.at(next++);
-                    const auto resource = ReadResource(row);
-                    if (!resource ||
-                        (component.Id == scene::kSceneRenderableComponent &&
-                         ((field.Id == scene::kSceneMeshField && std::get<1>(*resource) != "Mesh") ||
-                          (field.Id == scene::kSceneMaterialField && std::get<1>(*resource) != "Material"))))
-                    {
-                        return Fail(diagnostic, "场景资源种类与字段不一致");
-                    }
-                    auto key = FindResource(view, *resource, dependencies, materialKeys, diagnostic);
-                    if (!key)
-                    {
-                        return std::unexpected(key.error());
-                    }
-                    token->Value = std::move(*key);
-                }
+                return false;
             }
-        }
-    }
-    if (next != rows.size())
+            auto key = FindResource(view, Reference(*resource), dependencies, materialKeys, diagnostic);
+            if (!key)
+            {
+                return false;
+            }
+            token.Value = std::move(*key);
+            return true;
+        });
+    if (!matched || !rows.empty() ||
+        !std::ranges::all_of(dependencies, [](const auto& item) { return item.second == 0; }))
     {
-        return Fail(diagnostic, "场景 Recipe 包含未绑定的资源");
+        return Fail(diagnostic, diagnostic.empty() ? "场景资源令牌、字段类型或目录依赖不一致" : diagnostic);
     }
     return {};
 }
@@ -293,56 +231,46 @@ using Resources = std::map<Resource, std::size_t>;
     {
         return Fail(diagnostic, product.Member + ": 无效的场景 Recipe 格式或版本");
     }
-    constexpr std::uint64_t kEnvelopeBytes = 128;
-    constexpr std::uint64_t kResourceRowBytes = 128;
-    auto wire = ReadEnvelope(
-        view, product, recipe::kSceneMagic, 3,
-        scene::kMaxSceneRecipeBytes + kEnvelopeBytes + (kResourceRowBytes * product.Dependencies.size()), diagnostic);
-    if (!wire)
+    const auto limit = recipe::SceneLimit(scene::kMaxSceneRecipeBytes, product.Dependencies.size());
+    if (!limit)
     {
-        return std::unexpected(wire.error());
+        return Fail(diagnostic, product.Member + ": 场景封套上限溢出");
     }
-    if (!wire->at(2).is_string() || !wire->at(3).is_array() || wire->at(3).size() != product.Dependencies.size())
+    const auto bytes = ReadEnvelope(view, product, *limit, diagnostic);
+    if (!bytes)
     {
-        return Fail(diagnostic, product.Member + ": 场景 Recipe 与目录依赖数量不一致");
+        return std::unexpected(bytes.error());
+    }
+    recipe::Wire rows = *bytes;
+    const auto body = recipe::ReadScene(rows, scene::kMaxSceneRecipeBytes, product.Dependencies.size());
+    if (!body)
+    {
+        return Fail(diagnostic, product.Member + ": 无效的场景封套或依赖数量");
     }
     const std::map<std::string, std::string> sceneFile{
         {std::string{selected}, BlockMemberPath(view.Entry.Catalogs.at(indexed.CatalogOrdinal), product.Member)},
     };
-    auto decoded = ReadGameSceneRecipe(sceneFile, selected, [&](const std::string&) -> Result<std::string>
-                                       { return std::move(wire->at(2).get_ref<std::string&>()); });
+    auto decoded = ReadGameSceneRecipe(sceneFile, selected,
+                                       [&](const std::string&) -> Result<std::string> { return std::string{*body}; });
     if (!decoded)
     {
         diagnostic = product.Member + ": 无法解码场景 Recipe";
         return std::unexpected(decoded.error());
     }
     const auto root = scene::ParseAssetId(product.Id.Asset);
-    if (!*decoded || (*decoded)->Instances.empty() || !root || (*decoded)->Instances.front().Asset != *root)
+    if (!*decoded || !root || scene::SceneRootAsset(**decoded) != *root)
     {
         return Fail(diagnostic, product.Member + ": 场景 Recipe 与目录的根身份不一致");
     }
-    if (const auto bound = BindResources(view, product, wire->at(3), **decoded, diagnostic); !bound)
+    if (const auto bound = BindResources(view, product, rows, **decoded, diagnostic); !bound)
     {
         diagnostic = product.Member + ": " + diagnostic;
         return std::unexpected(bound.error());
     }
     return decoded;
 }
-} // namespace
-
-Result<StageStartup> ReadStageStartup(DeploymentView view, std::string_view scene, std::string& diagnostic)
+[[nodiscard]] std::map<std::string, std::string> ForgeFiles(const DeploymentView& view)
 {
-    diagnostic.clear();
-    auto recipe = ReadScene(view, scene, diagnostic);
-    if (!recipe)
-    {
-        return std::unexpected(recipe.error());
-    }
-    auto mappings = ReadGameInput(view, diagnostic);
-    if (!mappings)
-    {
-        return std::unexpected(mappings.error());
-    }
     std::map<std::string, std::string> files;
     for (const auto& [id, indexed] : view.Index.Products)
     {
@@ -365,6 +293,204 @@ Result<StageStartup> ReadStageStartup(DeploymentView view, std::string_view scen
         }
         files.emplace(AssetKey(product), std::move(member));
     }
+    return files;
+}
+
+[[nodiscard]] const asset::ProductInfo* FindScene(const asset::AssetSource& source, std::string_view selected)
+{
+    if (selected.empty())
+    {
+        return nullptr;
+    }
+    const bool absolute = selected.starts_with('/');
+    std::string key = absolute ? std::string{selected} : std::string{kGameMount} + std::string{selected};
+    const auto* found = source.FindKey(key);
+    if (found == nullptr && !absolute)
+    {
+        found = source.FindKey("/" + std::string{selected});
+    }
+    if (found == nullptr)
+    {
+        const auto folded = MemberKey(std::string_view{key}.substr(1));
+        if (folded && folded->ends_with(kLegacySceneSuffix))
+        {
+            key.resize(key.size() - kLegacySceneExtension.size());
+            found = source.FindKey(key);
+        }
+    }
+    return found != nullptr && found->Kind == "Scene" ? found : nullptr;
+}
+
+// Scene 不主动加载 Soft 引用。Forge 消费材质时才向管理器取得经 Loader 校验的纹理身份。
+[[nodiscard]] Result<asset::ProductId> LoadBaseColor(app::HostAssets& assets, asset::ProductId material)
+{
+    const auto handle = asset::AssetRef<app::MaterialAsset>(material).LoadSynchronous(assets.Manager());
+    if (!handle)
+    {
+        return std::unexpected(handle.error());
+    }
+    const auto value = handle->Borrow();
+    if (!value)
+    {
+        return std::unexpected(value.error());
+    }
+    return (*value)->BaseColor.GetProductId();
+}
+
+// 旧 Forge 入口消费文件键，产品的引用表和令牌保持不可变。这里只重写交给 Game 的副本。
+[[nodiscard]] Status BindForgeKeys(app::HostAssets& assets, const ecs::SceneAsset& sceneAsset,
+                                   scene::SceneRecipe& recipe, std::string& diagnostic)
+{
+    std::size_t next{};
+    Status status;
+    const auto bound = scene::VisitSceneResources(
+        recipe,
+        [&](scene::ResourceKey& token, std::string_view expected)
+        {
+            if (next >= sceneAsset.Resources.size())
+            {
+                return false;
+            }
+            const auto& resource = sceneAsset.Resources.at(next++);
+            const auto* product = assets.Source().FindProduct(resource.Id);
+            if (product != nullptr && expected == "Material")
+            {
+                const auto texture = LoadBaseColor(assets, resource.Id);
+                if (!texture)
+                {
+                    diagnostic = std::format("{}: 材质加载失败 (code={})", product->Member, texture.error().Code());
+                    status = std::unexpected(texture.error());
+                    return false;
+                }
+                product = assets.Source().FindProduct(*texture);
+            }
+            if (product == nullptr)
+            {
+                return false;
+            }
+            token.Value = product->Key ? *product->Key
+                                       : "asset:" + deployment::recipe::IdText(product->Id.Asset.Bytes) + "/" +
+                                             std::to_string(product->Id.SubId);
+            return true;
+        });
+    if (!bound && status)
+    {
+        return Fail(diagnostic, "无法解析场景资源");
+    }
+    return status;
+}
+
+[[nodiscard]] Result<std::string> ForgeRoot(const fs::path& root, const DeploymentView& view, std::string& diagnostic)
+{
+    if (root.empty())
+    {
+        return view.Entry.Root;
+    }
+    std::error_code error;
+    const auto absolute = fs::absolute(root, error);
+    if (error)
+    {
+        return Fail(diagnostic, "无法定位 Stage 部署根: " + error.message());
+    }
+    const auto& name = view.Entry.Root;
+    const auto path = (absolute / fs::path{std::u8string{name.begin(), name.end()}}).generic_u8string();
+    return std::string{path.begin(), path.end()};
+}
+} // namespace
+
+Result<LoadedStage> LoadStageStartup(app::HostAssets& assets, const Startup& startup, std::string_view scene,
+                                     std::string& diagnostic)
+{
+    LoadedStage loaded;
+    if (auto status = LoadStageMappings(assets, startup, loaded, diagnostic); !status)
+    {
+        return std::unexpected(status.error());
+    }
+    const auto* selected = FindScene(assets.Source(), scene);
+    if (selected == nullptr)
+    {
+        return loaded;
+    }
+    if (!selected->Member.ends_with(".recipe"))
+    {
+        return Fail(diagnostic, selected->Member + ": 无效的场景 Recipe 成员");
+    }
+    auto handle = asset::AssetRef<ecs::SceneAsset>(selected->Id).LoadSynchronous(assets.Manager());
+    if (!handle)
+    {
+        diagnostic = std::format("{}: 场景加载失败 (code={})", selected->Member, handle.error().Code());
+        return std::unexpected(handle.error());
+    }
+    const auto decoded = handle->Borrow();
+    if (!decoded)
+    {
+        diagnostic = selected->Member + ": 无法借用场景";
+        return std::unexpected(decoded.error());
+    }
+    loaded.Recipe = (*decoded)->Recipe;
+    if (const auto bound = BindForgeKeys(assets, **decoded, *loaded.Recipe, diagnostic); !bound)
+    {
+        diagnostic = selected->Member + ": " + diagnostic;
+        return std::unexpected(bound.error());
+    }
+    loaded.Scene = std::move(*handle);
+    return loaded;
+}
+
+Result<StageSession> StartStageSession(engine::EngineHost& host, DeploymentView view, std::string_view scene,
+                                       const fs::path& root, std::string& diagnostic)
+{
+    auto fixed = std::make_shared<const DeploymentView>(std::move(view));
+    auto source = MakeAssetSource(fixed);
+    if (!source)
+    {
+        diagnostic = "Stage 资产目录接纳失败";
+        return std::unexpected(source.error());
+    }
+    constexpr auto kStageBudget = 512ULL * 1024U * 1024U;
+    auto assets = app::OpenHostAssets(host, std::move(*source), {.Resident = kStageBudget, .Soft = {}}, &diagnostic);
+    if (!assets)
+    {
+        if (diagnostic.empty())
+        {
+            diagnostic = std::format("Stage 资产装配或输入索引校验失败 (code={})", assets.error().Code());
+        }
+        return std::unexpected(assets.error());
+    }
+    auto loaded = LoadStageStartup(**assets, fixed->Entry.Startup, scene, diagnostic);
+    if (!loaded)
+    {
+        return std::unexpected(loaded.error());
+    }
+    auto rendererRoot = ForgeRoot(root, *fixed, diagnostic);
+    if (!rendererRoot)
+    {
+        return std::unexpected(rendererRoot.error());
+    }
+    StageSession session;
+    session.View = std::move(fixed);
+    session.Assets = std::move(*assets);
+    session.Loaded = std::move(*loaded);
+    session.AssetRoot = std::move(*rendererRoot);
+    session.AssetFiles = ForgeFiles(*session.View);
+    session.Assets->RecordStartup();
+    return session;
+}
+
+Result<StageStartup> ReadStageStartup(DeploymentView view, std::string_view scene, std::string& diagnostic)
+{
+    diagnostic.clear();
+    auto recipe = ReadScene(view, scene, diagnostic);
+    if (!recipe)
+    {
+        return std::unexpected(recipe.error());
+    }
+    auto mappings = ReadGameInput(view, diagnostic);
+    if (!mappings)
+    {
+        return std::unexpected(mappings.error());
+    }
+    auto files = ForgeFiles(view);
     auto assetRoot = view.Entry.Root;
     auto window = view.Entry.Startup.Window;
     return StageStartup{
@@ -377,9 +503,10 @@ Result<StageStartup> ReadStageStartup(DeploymentView view, std::string_view scen
     };
 }
 
-Result<StageStartup> OpenStageStartup(const fs::path& root, const DeploymentRequest& request, Layout layout,
-                                      std::string_view scene, std::string& diagnostic)
+Result<DeploymentView> OpenStageView(const fs::path& root, const DeploymentRequest& request, Layout layout,
+                                     std::string& diagnostic)
 {
+    diagnostic.clear();
     if (request.Entry != kEntryName)
     {
         return Fail(diagnostic, "不支持的 Stage 入口: " + request.Entry);
@@ -400,12 +527,26 @@ Result<StageStartup> OpenStageStartup(const fs::path& root, const DeploymentRequ
     {
         return Fail(diagnostic, Describe(view.error()));
     }
+    return std::move(*view);
+}
+
+Result<StageStartup> OpenStageStartup(const fs::path& root, const DeploymentRequest& request, Layout layout,
+                                      std::string_view scene, std::string& diagnostic)
+{
+    auto view = OpenStageView(root, request, layout, diagnostic);
+    if (!view)
+    {
+        return std::unexpected(view.error());
+    }
+    auto rendererRoot = ForgeRoot(root, *view, diagnostic);
+    if (!rendererRoot)
+    {
+        return std::unexpected(rendererRoot.error());
+    }
     auto startup = ReadStageStartup(std::move(*view), scene, diagnostic);
     if (startup)
     {
-        const auto relative = fs::path{std::u8string{startup->AssetRoot.begin(), startup->AssetRoot.end()}};
-        const auto rendererRoot = (absolute / relative).generic_u8string();
-        startup->AssetRoot.assign(rendererRoot.begin(), rendererRoot.end());
+        startup->AssetRoot = std::move(*rendererRoot);
     }
     return startup;
 }

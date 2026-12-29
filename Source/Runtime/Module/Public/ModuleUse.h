@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ModuleIdentity.h>
 #include <PanguModuleExport.h>
 
 namespace pg::module
@@ -20,6 +21,7 @@ public:
     ModuleUse(ModuleUse&& other) noexcept;
     ModuleUse& operator=(ModuleUse&& other) noexcept;
     [[nodiscard]] explicit operator bool() const noexcept { return Record != nullptr; }
+    [[nodiscard]] ModuleId Owner() const noexcept;
     void Release() noexcept;
 
 private:

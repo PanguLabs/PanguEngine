@@ -472,6 +472,8 @@ struct ModuleManager::State
             record->Delivered = true;
             {
                 const std::scoped_lock lock(AdmissionMutex);
+                // 在发布前固定代码所属模块，查询归属不续租，也不回查已撤销的句柄。
+                record->Code->Owner = record->Descriptor.Id;
                 Slots.at(record->Handle.Slot - 1).PublishedCode = record->Code;
             }
             result.Modules.push_back(record->Handle);
@@ -661,6 +663,7 @@ ModuleUse::ModuleUse(detail::ModuleRecord& record) noexcept
     }
 }
 ModuleUse::~ModuleUse() noexcept { Release(); }
+ModuleId ModuleUse::Owner() const noexcept { return Record != nullptr ? Record->Descriptor.Id : ModuleId{}; }
 ModuleUse::ModuleUse(ModuleUse&& other) noexcept
     : Record(std::exchange(other.Record, nullptr))
 {

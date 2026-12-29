@@ -10,6 +10,9 @@ if(PANGU_TARGET_KIND STREQUAL "Game")
     foreach(root IN ITEMS "${CMAKE_SOURCE_DIR}" "${CMAKE_BINARY_DIR}" "${PANGU_ENGINE_SOURCE_DIR}" "${PANGU_ENGINE_BUILD_ROOT}")
         if(root)
             add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-fmacro-prefix-map=${root}=.>")
+            # 依赖契约校验只接受平台在这里实际注入的选项。
+            set_property(DIRECTORY APPEND PROPERTY PANGU_GAME_PREFIX_OPTIONS
+                "$<$<COMPILE_LANGUAGE:C,CXX>:-fmacro-prefix-map=${root}=.>")
         endif()
     endforeach()
 endif()

@@ -754,7 +754,7 @@ void ReportEditorScene(const scene::SceneReport& report, const std::map<scene::A
 [[nodiscard]] Status RunSelectedGame(engine::EngineHost& host, const ProjectSelection& selection, const fs::path& scene
 #ifdef PG_PROJECT_STAGE_STARTUP
                                      ,
-                                     const StageStartup* startup
+                                     const StageSession* startup
 #endif
 )
 {
@@ -792,7 +792,7 @@ void ReportEditorScene(const scene::SceneReport& report, const std::map<scene::A
 #ifdef PG_PROJECT_STAGE_STARTUP
     if (startup != nullptr)
     {
-        game = run(startup->Recipe, startup->AssetRoot, startup->AssetFiles, startup->Mappings);
+        game = run(startup->Loaded.Recipe, startup->AssetRoot, startup->AssetFiles, startup->Loaded.Mappings);
     }
     else
 #endif
@@ -837,7 +837,7 @@ int LaunchProject(const fs::path& manifest, [[maybe_unused]] const fs::path& sce
     std::vector<module::ModuleLoadCandidate> modules;
 #ifdef PG_PROJECT_STAGE_STARTUP
     fs::path deploymentRoot;
-    std::optional<StageStartup> startup;
+    std::optional<deployment::DeploymentView> stageView;
 #endif
 #ifdef PG_PROJECT_STATIC_CATALOG
     if (!manifest.empty())
@@ -924,15 +924,14 @@ int LaunchProject(const fs::path& manifest, [[maybe_unused]] const fs::path& sce
     if (selection.Deployment)
     {
         std::string diagnostic;
-        auto opened = OpenStageStartup(deploymentRoot, *selection.Deployment, deployment::Layout::kDesktop, Utf8(scene),
-                                       diagnostic);
+        auto opened = OpenStageView(deploymentRoot, *selection.Deployment, deployment::Layout::kDesktop, diagnostic);
         if (!opened)
         {
             std::println(stderr, "Game Stage {}: {}", selection.Name, diagnostic);
             return EXIT_FAILURE;
         }
-        startup = std::move(*opened);
-        selection.Window = startup->Window;
+        stageView = std::move(*opened);
+        selection.Window = stageView->Entry.Startup.Window;
     }
 #endif
 #if defined(PG_PROJECT_DESKTOP_SETTINGS) && defined(PG_PROJECT_GRAPHICS_HOST)
@@ -960,6 +959,13 @@ int LaunchProject(const fs::path& manifest, [[maybe_unused]] const fs::path& sce
     {
         residentQueries = queries;
     }
+#ifdef PG_PROJECT_STAGE_STARTUP
+    const auto stageQueries = StageQueries(queries);
+    if (stageView)
+    {
+        residentQueries = stageQueries;
+    }
+#endif
 #ifdef PG_PROJECT_DESKTOP_EDITOR
     const std::array editorQueries{
         renderer::QueryRendererModule, input::QueryInputModule,        app::QueryApplicationModule,
@@ -993,6 +999,18 @@ int LaunchProject(const fs::path& manifest, [[maybe_unused]] const fs::path& sce
         }
 #ifdef PG_PROJECT_GRAPHICS_HOST
 #ifdef PG_PROJECT_STAGE_STARTUP
+        std::optional<StageSession> startup;
+        if (stageView)
+        {
+            std::string diagnostic;
+            auto loaded = StartStageSession(host, std::move(*stageView), Utf8(scene), deploymentRoot, diagnostic);
+            if (!loaded)
+            {
+                std::println(stderr, "Game Stage {}: {}", selection.Name, diagnostic);
+                return std::unexpected(loaded.error());
+            }
+            startup.emplace(std::move(*loaded));
+        }
         const auto game = RunSelectedGame(host, selection, scene, startup ? &*startup : nullptr);
 #else
         const auto game = RunSelectedGame(host, selection, scene);

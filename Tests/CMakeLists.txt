@@ -59,6 +59,8 @@ add_subdirectory(Log)
 add_subdirectory(Meta/Fixtures)
 add_subdirectory(Module)
 add_subdirectory(EngineHost)
+add_subdirectory(Task)
+add_subdirectory(Asset)
 add_subdirectory(ECS)
 if(TARGET Pangu::Window)
     add_subdirectory(Window)
@@ -244,3 +246,4 @@ pangu_add_build_tools_tests(
     BUILD_TARGETS PanguForgeCookTests PanguRenderAssetTool ForgeAssetPipelineCmd
     TEST_REGEX "^PanguForgeCookTests[.]"
 )
+add_dependencies(PanguBuiltinForgeTestsFull PanguAssetForgeTools)

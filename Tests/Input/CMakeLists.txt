@@ -84,8 +84,9 @@ if(PANGU_LINK_MODE STREQUAL "Modular")
 else()
     target_link_libraries(PanguInputIntegrationTests PRIVATE PanguInputSessionPlugin PanguInputSessionReplacement)
 endif()
+_pangu_set_platform_graphics_runtime_files(PanguInputIntegrationTests)
 pangu_stage_host_runtime(TARGET PanguInputIntegrationTests)
-pangu_register_gtest(TARGET PanguInputIntegrationTests AREA input BOUNDARY integration TIER precommit)
+pangu_register_gtest(TARGET PanguInputIntegrationTests AREA input BOUNDARY integration TIER precommit REQUIRES threads)
 
 pangu_register_test(NAME Input.IndependentProject
     COMMAND "${CMAKE_COMMAND}" "-DPANGU_ENGINE_SOURCE_DIR=${PROJECT_SOURCE_DIR}"

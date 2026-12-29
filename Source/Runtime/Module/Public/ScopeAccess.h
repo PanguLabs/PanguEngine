@@ -3,6 +3,7 @@
 #include <PanguModuleExport.h>
 
 #include <ModuleError.h>
+#include <ModuleIdentity.h>
 #include <Result.h>
 
 #include <atomic>
@@ -66,6 +67,7 @@ private:
 
 struct ScopeObjectControl
 {
+    ModuleId Owner;
     std::shared_ptr<ScopeGate> Module;
     std::shared_ptr<ScopeGate> Scope;
     ScopeGate Gate;
@@ -124,6 +126,7 @@ public:
         return *this;
     }
     [[nodiscard]] explicit operator bool() const noexcept { return Object != nullptr; }
+    [[nodiscard]] ModuleId Owner() const noexcept { return Control ? Control->Owner : ModuleId{}; }
     [[nodiscard]] T* Get() const noexcept { return Object; }
     [[nodiscard]] T* operator->() const noexcept { return Object; }
     [[nodiscard]] T& operator*() const noexcept { return *Object; }

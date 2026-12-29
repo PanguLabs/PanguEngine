@@ -1,10 +1,15 @@
 cmake_minimum_required(VERSION 4.0)
 
+if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    message(FATAL_ERROR "PanguBenchmarks requires Clang.")
+endif()
+
 add_custom_target(PanguBenchmarks)
 if(PANGU_BUILD_BENCHMARKS)
     add_subdirectory(Module)
     add_subdirectory(Log)
-    add_dependencies(PanguBenchmarks PanguModuleBenchmarks PanguLogBenchmarks)
+    add_subdirectory(Task)
+    add_dependencies(PanguBenchmarks PanguModuleBenchmarks PanguLogBenchmarks PanguTaskBenchmarks)
     if(flecsAssertBenchmarks)
         add_subdirectory(ECS)
         add_dependencies(PanguBenchmarks PanguFlecsAssertBenchOn PanguFlecsAssertBenchOff)

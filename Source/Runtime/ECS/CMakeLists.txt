@@ -1,10 +1,16 @@
 cmake_minimum_required(VERSION 4.0)
 
+if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    message(FATAL_ERROR "PanguECS requires Clang.")
+endif()
+
 pangu_module_library_type(moduleType)
 add_library(
     PanguECS
     ${moduleType}
     Private/EcsModule.cpp
+    Public/SceneAsset.h
+    Private/Content/SceneAssetLoader.cpp
     Private/Content/PrefabComposition.cpp
     Private/Content/SceneDocumentCodec.cpp
     Private/Content/SceneRecipeCodec.cpp
@@ -23,6 +29,7 @@ target_link_libraries(
     PanguECS
     PUBLIC
         Pangu::EngineHost
+        Pangu::Asset
         ThirdParty::Flecs
     PRIVATE
         ThirdParty::NlohmannJson

@@ -115,16 +115,12 @@ public:
             .Entry = std::string{app::detail::kStageEntry},
         };
         std::string diagnostic;
-        auto startup = project::OpenStageStartup(path, request, deployment::Layout::kBundle, *selected, diagnostic);
+        auto startup = project::OpenStageView(path, request, deployment::Layout::kBundle, diagnostic);
         if (!startup)
         {
             std::println(stderr, "Game Stage {}: {}", app::detail::kGameName, diagnostic);
             return std::unexpected(startup.error());
         }
-        const auto& mappings = startup->Mappings;
-        const auto& recipe = startup->Recipe;
-        auto assetRoot = std::move(startup->AssetRoot);
-        auto assets = std::move(startup->AssetFiles);
 #else
         NSString* const directory = [resourceRoot stringByAppendingPathComponent:@"CompiledAssets"];
         const char* const path = directory.UTF8String;
@@ -160,14 +156,32 @@ public:
 #else
         app::detail::AppendSharedGameModules(modules, ModuleImagePath);
 #endif
-        const std::array queries{
+        const std::array baseQueries{
             renderer::QueryRendererModule, input::QueryInputModule,   app::QueryApplicationModule,
             ecs::QueryEcsModule,           window::QueryWindowModule,
         };
+#ifdef PG_PROJECT_STAGE_STARTUP
+        const auto queries = project::StageQueries(baseQueries);
+#else
+        const auto& queries = baseQueries;
+#endif
         if (auto status = project::StartProjectHost(Host, modules, queries); !status)
         {
             return status;
         }
+#ifdef PG_PROJECT_STAGE_STARTUP
+        auto loaded = project::StartStageSession(Host, std::move(*startup), *selected, path, diagnostic);
+        if (!loaded)
+        {
+            std::println(stderr, "Game Stage {}: {}", app::detail::kGameName, diagnostic);
+            return std::unexpected(loaded.error());
+        }
+        Stage.emplace(std::move(*loaded));
+        const auto& mappings = Stage->Loaded.Mappings;
+        const auto& recipe = Stage->Loaded.Recipe;
+        auto assetRoot = std::move(Stage->AssetRoot);
+        auto assets = std::move(Stage->AssetFiles);
+#endif
         if (const auto status = Inputs.Start(Host, mappings); !status)
         {
             return status;
@@ -309,6 +323,9 @@ public:
             Entry.Release();
         }
         Inputs.FinishStop();
+#ifdef PG_PROJECT_STAGE_STARTUP
+        Stage.reset();
+#endif
         const auto stopped = Host.GetState() == engine::HostState::kReady ? project::CloseProjectHost(Host) : Status{};
         if (!retired)
         {
@@ -319,6 +336,9 @@ public:
 
 private:
     engine::EngineHost Host;
+#ifdef PG_PROJECT_STAGE_STARTUP
+    std::optional<project::StageSession> Stage;
+#endif
     app::detail::MobileInputSession Inputs;
     IOSFrameLoop Loop{Inputs};
     window::ios::TouchStream Touches;

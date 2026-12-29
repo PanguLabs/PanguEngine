@@ -409,19 +409,26 @@ function(pangu_attach_desktop_adapter target)
     endif()
 endfunction()
 
-function(_pangu_attach_stage_startup target)
+function(_pangu_attach_deployment target)
     set(host "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../Source/Runtime/ProjectHost")
     target_sources("${target}" PRIVATE
-        "${host}/StageStartup.cpp"
         "${host}/Deployment/Catalog.cpp"
         "${host}/Deployment/CatalogSet.cpp"
         "${host}/Deployment/Entry.cpp"
         "${host}/Deployment/FileSource.cpp"
         "${host}/Deployment/MemberPath.cpp"
     )
-    target_include_directories("${target}" PRIVATE "${host}/../Input/Private/Content" "${host}/../Window/Public")
+    target_include_directories("${target}" PRIVATE "${host}" "${host}/../Input/Public"
+        "${host}/../Input/Private/Content" "${host}/../Window/Public")
+    target_link_libraries("${target}" PRIVATE ThirdParty::NlohmannJson)
+endfunction()
+
+function(_pangu_attach_stage_startup target)
+    _pangu_attach_deployment("${target}")
+    set(host "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../Source/Runtime/ProjectHost")
+    target_sources("${target}" PRIVATE "${host}/StageStartup.cpp" "${host}/Deployment/AssetSourceAdapter.cpp")
     target_compile_definitions("${target}" PRIVATE PG_PROJECT_STAGE_STARTUP)
-    target_link_libraries("${target}" PRIVATE Pangu::ECS Pangu::Input ThirdParty::NlohmannJson)
+    target_link_libraries("${target}" PRIVATE Pangu::ECS Pangu::Input Pangu::Application Pangu::Asset Pangu::Task)
 endfunction()
 
 function(_pangu_attach_desktop_settings target)

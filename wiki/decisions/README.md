@@ -1,7 +1,7 @@
 # Architecture Decision Records (ADR)
 
 > 状态：规范性索引
-> 更新：2026-12-26
+> 更新：2026-12-29
 
 本目录记录影响架构长期演化的重要决策，包括备选方案、选择原因、后果及被替代关系。**ADR 不是子系统的第二份详细规范**；日常实施以相应 Foundation/Core/Runtime 文档为准。
 
@@ -47,7 +47,7 @@
 | [0036](0036-host-shared-asset-manager.md) | EngineHost 内共享资产，World 独立运行 | Accepted（待实施） | [资产系统](../runtime/assets.md#运行时资产管理) |
 | [0037](0037-soft-asset-references-and-load-handles.md) | 软资产引用与加载请求句柄 | Accepted（职责和名称，待实施） | [资产系统](../runtime/assets.md#身份所有权和借用) |
 | [0038](0038-stable-asset-records.md) | 稳定资产记录与内容热重载 | Accepted（待实施） | [资产系统](../runtime/assets.md#稳定记录与内容更新) |
-| [0039](0039-task-execution.md) | 统一任务调度与 Taskflow 验证 | Accepted（待实施） | [规范](../core/task-system.md) |
+| [0039](0039-task-execution.md) | 统一任务调度与 Taskflow 验证 | Superseded（由 [0047](0047-adopt-taskflow.md) 替代） | [规范](../core/task-system.md) |
 | [0040](0040-derived-data-cache.md) | 通用派生缓存与缓存域隔离 | Accepted（待实施） | [规范](../foundation/derived-data-cache.md) |
 | [0041](0041-asset-domains-and-cook.md) | 多根资产域与选择性 Cook | Accepted（待实施） | [规范](../runtime/assets.md) |
 | [0042](0042-asset-loading-and-residency.md) | 领域加载、持有与闲置回收 | Accepted（待实施） | [规范](../runtime/assets.md) |
@@ -55,6 +55,7 @@
 | [0044](0044-asset-editing.md) | 资产自动导入与领域更新 | Accepted（待实施） | [规范](../runtime/asset-editor.md) |
 | [0045](0045-shipping.md) | 独立目录、Plugin 交付与 Shipping | Accepted（待实施） | [规范](../foundation/shipping.md) |
 | [0046](0046-developer-libraries.md) | 开发期共享库归属 | Accepted（待接线） | [构建系统](../foundation/build-system.md#developer-共享开发库) |
+| [0047](0047-adopt-taskflow.md) | 长期采用 Taskflow 作为 CPU 任务执行后端 | Accepted | [任务调度](../core/task-system.md) |
 
 ## 推荐格式
 

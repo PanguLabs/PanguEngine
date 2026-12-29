@@ -1,7 +1,7 @@
 # PanguEngine 设计文档索引
 
 > 状态：维护中（Index）
-> 更新：2026-12-26
+> 更新：2026-12-29
 > 约定：文档文件名使用英文 kebab-case，正文中文优先，专业术语可使用英文。
 
 [六个专项规格与验收范围](../docs/superpowers/specs/2026-12-25-asset-system-design.md#专项导航与交付目标) · 2026-12-26 完成决策整理，尚未实施。
@@ -59,7 +59,7 @@
 | [内存管理](core/memory-management.md) | Pangu Memory Ownership Contract v1 | Frozen（规范 v1） |
 | [反射 / 元数据与 PanguMetaTool](core/reflection-meta.md) | 独立 Build Tool、统一语义/MetaIR、强类型访问与受保护描述、按头登记及按需生成 | Partially Frozen（首版行为经 grilling 确认；具体 API/ABI、框架及生产集成待完成） |
 | [Service / Context](core/service.md) | No Subsystem、Host/Context/World 与 Concrete / Contract / Registry Service 三模式 | Frozen（设计语义）；API PoC |
-| [任务调度](core/task-system.md) | CPU 任务契约、取消和排空，Taskflow 待验证 | Partially Frozen |
+| [任务调度](core/task-system.md) | CPU 任务契约、取消和排空，长期采用 Taskflow 作为执行后端 | Partially Frozen（后端选型已冻结） |
 
 ## Runtime
 
@@ -85,7 +85,7 @@
 - [ADR-0036 EngineHost 内共享资产，World 独立运行（Accepted）](decisions/0036-host-shared-asset-manager.md)
 - [ADR-0037 软资产引用与加载请求句柄（Accepted，接口细节待评审）](decisions/0037-soft-asset-references-and-load-handles.md)
 - [ADR-0038 稳定资产记录与内容热重载（Accepted）](decisions/0038-stable-asset-records.md)
-- [ADR-0039 统一任务调度与 Taskflow 验证（Accepted，待实施）](decisions/0039-task-execution.md)
+- [ADR-0039 统一任务调度与 Taskflow 验证（Superseded，由 ADR-0047 替代）](decisions/0039-task-execution.md)
 - [ADR-0040 通用派生缓存与缓存域隔离（Accepted，待实施）](decisions/0040-derived-data-cache.md)
 - [ADR-0041 多根资产域与选择性 Cook（Accepted，待实施）](decisions/0041-asset-domains-and-cook.md)
 - [ADR-0042 领域加载、持有与闲置回收（Accepted，待实施）](decisions/0042-asset-loading-and-residency.md)
@@ -93,6 +93,7 @@
 - [ADR-0044 资产自动导入与领域更新（Accepted，待实施）](decisions/0044-asset-editing.md)
 - [ADR-0045 独立目录、Plugin 交付与 Shipping（Accepted，待实施）](decisions/0045-shipping.md)
 - [ADR-0046 开发期共享库归属（Accepted，待接线）](decisions/0046-developer-libraries.md)
+- [ADR-0047 长期采用 Taskflow 作为 CPU 任务执行后端（Accepted）](decisions/0047-adopt-taskflow.md)
 - [ADR-0001：采用 CMake](decisions/0001-adopt-cmake.md)
 - [ADR-0002：采用 EngineHost](decisions/0002-name-engine-host.md)
 - [ADR-0003：采用 Service + Context，不使用 Subsystem](decisions/0003-no-subsystem-service-context.md)

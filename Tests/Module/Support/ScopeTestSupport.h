@@ -34,6 +34,8 @@ enum class Event : std::uint8_t
     kDeleterDestroy,
     kPrivateDestroy,
     kProviderDestroy,
+    kDecodeAllocate,
+    kFinalizeAllocate,
 };
 
 struct SharedFixtureOptions
@@ -49,6 +51,10 @@ struct SharedFixtureOptions
     unsigned FailContextStartAt{};
     bool WrongScopeDependencyType{};
     std::optional<pg::Error> DiagnosticPollError = std::nullopt;
+    // 真实 Loader 的阶段同步点。夹具持有上下文直到管理器排空。
+    void* LoaderContext{};
+    void (*LoaderEvent)(void*, Event) noexcept {};
+    bool FailDecode{};
 };
 
 struct ProviderPrivateState;

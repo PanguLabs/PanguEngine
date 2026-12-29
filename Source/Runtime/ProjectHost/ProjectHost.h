@@ -1,5 +1,11 @@
 #pragma once
 
+#ifdef PG_PROJECT_STAGE_STARTUP
+#include <AssetModule.h>
+#include <TaskModule.h>
+#include <array>
+#include <cstddef>
+#endif
 #include <EngineHost.h>
 #include <HostError.h>
 #include <HostOperation.h>
@@ -14,6 +20,20 @@
 
 namespace pg::project
 {
+#ifdef PG_PROJECT_STAGE_STARTUP
+// 只有选择 Stage 的 Game 才向 Host 加入这两个常驻模块。
+template <std::size_t Size>
+[[nodiscard]] constexpr auto StageQueries(const std::array<module::QueryModuleFn, Size>& queries)
+{
+    std::array<module::QueryModuleFn, Size + 2> result{task::QueryTaskModule, asset::QueryAssetModule};
+    for (std::size_t i = 0; i < Size; ++i)
+    {
+        result.at(i + 2) = queries.at(i);
+    }
+    return result;
+}
+#endif
+
 enum class ProjectHostStage : std::uint8_t
 {
     kStartupFailed,
@@ -63,6 +83,7 @@ struct ProjectHostResult
     {
         return {.Stage = ProjectHostStage::kStartupFailed, .Outcome = started};
     }
+    // run 在自身作用域内先释放消费者和 StageSession，资产 Busy 时由会话继续泵清理。
     const Status project = run(host);
     const auto shutdown = CloseProjectHost(host);
     return {

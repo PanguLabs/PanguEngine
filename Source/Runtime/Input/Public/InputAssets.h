@@ -1,6 +1,7 @@
 #pragma once
 
 #include <InputManifest.h>
+#include <MappingAsset.h>
 #include <PanguInputExport.h>
 #include <Result.h>
 
@@ -13,6 +14,17 @@
 
 namespace pg::input
 {
+// 目录装配与启动选择分离，索引在同一来源只解析一次。
+struct CookedMappingIndex
+{
+    std::vector<MappingMember> Members;
+    std::vector<MappingActivation> InitialMappings;
+};
+[[nodiscard]] PG_INPUT_API Result<CookedMappingIndex> ParseCookedIndex(asset::ByteView index, std::string& diagnostic);
+[[nodiscard]] PG_INPUT_API Result<std::vector<MappingMember>>
+SelectCookedMappings(const CookedMappingIndex& index, std::span<const MappingId> selected,
+                     std::span<const MappingActivation> initial, std::string& diagnostic);
+
 struct MappingBundle
 {
     std::vector<MappingContext> Mappings;

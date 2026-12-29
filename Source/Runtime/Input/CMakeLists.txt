@@ -7,6 +7,8 @@ endif()
 pangu_module_library_type(moduleType)
 add_library(PanguInput ${moduleType}
     Private/InputModule.cpp
+    Public/MappingAsset.h
+    Private/Content/MappingAssetLoader.cpp
     Private/ActionSet.cpp
     Private/InputSession.cpp
     Private/InputAssets.cpp
@@ -23,7 +25,7 @@ add_library(PanguInput ${moduleType}
 )
 add_library(Pangu::Input ALIAS PanguInput)
 pangu_configure_module(PanguInput EXPORT_MACRO PG_INPUT_API)
-target_link_libraries(PanguInput PUBLIC Pangu::Module Pangu::EngineHost PRIVATE ThirdParty::NlohmannJson)
+target_link_libraries(PanguInput PUBLIC Pangu::Module Pangu::EngineHost Pangu::Asset PRIVATE ThirdParty::NlohmannJson)
 target_include_directories(PanguInput PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Public")
 pangu_export_module_query(
     TARGET PanguInput

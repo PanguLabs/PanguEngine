@@ -548,6 +548,7 @@ struct ScopeRuntime::State
             resource->Dependencies = Providers;
             resource->Control = MakeScopeObjectControl(Runtime->Find(Definition->Owner)->Gate, TargetScope->Gate,
                                                        resource->Object->Get());
+            resource->Control->Owner = resource->Owner;
             Owned = resource.get();
             auto control = resource->Control;
             TargetScope->Resources.push_back(std::move(resource));

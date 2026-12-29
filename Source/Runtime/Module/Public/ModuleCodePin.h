@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ModuleIdentity.h>
 #include <PanguModuleExport.h>
 #include <memory>
 
@@ -22,6 +23,7 @@ public:
     ModuleCodePin(ModuleCodePin&& other) noexcept;
     ModuleCodePin& operator=(ModuleCodePin&& other) noexcept;
     [[nodiscard]] explicit operator bool() const noexcept;
+    [[nodiscard]] ModuleId Owner() const noexcept;
     void Release() noexcept;
 
 private:

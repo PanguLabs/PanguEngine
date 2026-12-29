@@ -1,4 +1,5 @@
 #include <EcsModule.h>
+#include <SceneAsset.h>
 
 #include <EngineHostModule.h>
 #include <FailureContext.h>
@@ -47,6 +48,10 @@ namespace
 {
 [[nodiscard]] Status Register(module::RegistrationContext& context) noexcept
 {
+    if (auto status = RegisterSceneLoader(context); !status)
+    {
+        return status;
+    }
     return context.DeclareFactory(kEcsWorldDeclaration, service::Scope::kWorld,
                                   module::ScopeFactory(detail::WorldFactory::Build), {}, "ECS World");
 }
