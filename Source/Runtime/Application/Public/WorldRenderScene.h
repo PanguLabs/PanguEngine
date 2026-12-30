@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AssetLoadHandle.h>
 #include <Error.h>
 #include <ModuleDeclaration.h>
 #include <ModuleIdentity.h>
@@ -51,6 +52,7 @@ enum class SceneResourceKind : std::uint8_t
 {
     kMesh,
     kTexture,
+    kMaterial,
 };
 
 struct SceneResourceFailure
@@ -58,6 +60,8 @@ struct SceneResourceFailure
     SceneResourceKind Kind{};
     std::string Key;
     Error Cause;
+    // 管理器凭证为弱引用。保留原始入口与依赖链，不延长资产或装配寿命。
+    std::optional<asset::LoadReport> Report = std::nullopt;
 };
 
 // 一个 World/场景绑定。同步和退休均在 Renderer 会话线程执行。
@@ -79,9 +83,11 @@ public:
     // 每个场景应只绑定一个桥接。访问令牌不延长资源生命周期。
     [[nodiscard]] Status Bind(const engine::EngineHost& host, renderer::SceneId scene) noexcept;
     [[nodiscard]] Status Sync(ecs::World& world, renderer::RendererSession& session) noexcept;
-    // 每次同步清空上次诊断，并保留首个失败资源的逻辑键和原始错误。
+    // 每次同步清空上次诊断，优先保留首个阻断失败。同步成功时可返回首个已替代资源的原始错误。
     [[nodiscard]] Status SyncWithDiagnostics(ecs::World& world, renderer::RendererSession& session,
                                              std::optional<SceneResourceFailure>& resourceFailure) noexcept;
+    // 仅宿主安全点。仅当前仍需该成员且失败尝试相同时，显式重试同一来源的读取。
+    [[nodiscard]] Status RetryAsset(const asset::LoadReport& failure) noexcept;
     [[nodiscard]] Status Detach(renderer::RendererSession& session) noexcept;
 
 private:

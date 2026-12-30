@@ -80,7 +80,9 @@ pangu_register_gtest(TARGET PanguPluginDiscoveryTests BOUNDARY integration AREA 
 pangu_register_gtest(TARGET PanguAssetToolsTests BOUNDARY integration AREA build TIER precommit REQUIRES subprocess)
 add_executable(PanguBuiltinCookTests AssetCookPlanTests.cpp BuiltinBuilderTests.cpp BuiltinRecipeTests.cpp CookCandidateTests.cpp BuiltinCookIntegrationTests.cpp)
 add_executable(PanguAssetStageTests StageCookTests.cpp CatalogCodecTests.cpp CatalogSetTests.cpp DeploymentReadTests.cpp
-    StageManifestTests.cpp StageCommandTests.cpp DesktopPublishTests.cpp)
+    RenderDefaultsTests.cpp StageManifestTests.cpp StageCommandTests.cpp DesktopPublishTests.cpp AssetMigrationTests.cpp)
+target_compile_definitions(PanguAssetStageTests PRIVATE
+    "PANGU_MIGRATION_ORIGIN=\"${PANGU_ENGINE_ROOT}/Projects/OriginGame\"")
 add_executable(PanguStageWorker StageWorker.cpp)
 target_compile_options(PanguStageWorker PRIVATE -fno-exceptions)
 target_link_libraries(PanguStageWorker PRIVATE PanguBuiltinCook)
@@ -152,7 +154,12 @@ pangu_register_test(
 
 if(PANGU_BUILD_FORGE_ASSET_PIPELINE)
     add_executable(PanguForgeCookTests
-        ForgeCookTests.cpp BuiltinCookIntegrationTests.cpp BuiltinCookCostsTests.cpp StageForgeTests.cpp)
+        ForgeCookTests.cpp BuiltinCookIntegrationTests.cpp BuiltinCookCostsTests.cpp StageForgeTests.cpp
+        OriginMigrationCookTests.cpp MigrationRecoveryTests.cpp)
+    add_executable(PanguMigrationWorker MigrationWorker.cpp)
+    target_compile_options(PanguMigrationWorker PRIVATE -fno-exceptions)
+    target_link_libraries(PanguMigrationWorker PRIVATE PanguBuiltinCook)
+    add_dependencies(PanguForgeCookTests PanguMigrationWorker)
     add_executable(PanguForgeValidationWorker ForgeValidationWorker.cpp)
     target_include_directories(PanguForgeValidationWorker PRIVATE
         "${PANGU_ENGINE_ROOT}/BuildTools/ForgeAssetPipeline/Private")
@@ -161,6 +168,7 @@ if(PANGU_BUILD_FORGE_ASSET_PIPELINE)
     target_include_directories(PanguForgeCookTests PRIVATE "${PANGU_ENGINE_ROOT}/Tests/Support")
     target_compile_options(PanguForgeCookTests PRIVATE -fno-exceptions)
     target_compile_definitions(PanguForgeCookTests PRIVATE
+        "PANGU_MIGRATION_WORKER=\"$<TARGET_FILE:PanguMigrationWorker>\""
         "PANGU_COOK_EXE=\"$<TARGET_FILE:PanguBuildTool>\""
         "PANGU_COOK_CMAKE=\"${CMAKE_COMMAND}\""
         "PANGU_FORGE_VALIDATION_WORKER=\"$<TARGET_FILE:PanguForgeValidationWorker>\""
@@ -168,8 +176,20 @@ if(PANGU_BUILD_FORGE_ASSET_PIPELINE)
         "PANGU_FORGE_CONVERTER=\"$<TARGET_FILE:ForgeAssetPipelineCmd>\""
         "PANGU_FORGE_FIXTURE_ROOT=\"${PANGU_ENGINE_ROOT}\"")
     target_include_directories(PanguForgeCookTests PRIVATE
+        "${PANGU_ENGINE_ROOT}/Source/Runtime/ECS/Private/Content"
         "${PANGU_ENGINE_ROOT}/Source/Developer/DerivedDataCache/Private"
         "${PANGU_ENGINE_ROOT}/Source/Developer/AssetTools/Private")
     target_link_libraries(PanguForgeCookTests PRIVATE PanguBuiltinCook PanguInputCookCore ThirdParty::GoogleTestMain ThirdParty::NlohmannJson)
     pangu_register_gtest(TARGET PanguForgeCookTests BOUNDARY system AREA build TIER full REQUIRES subprocess)
+    # 全部写点依次在子进程真实 Cook、持久化和恢复，避免与千纹理成本采集争用磁盘。
+    set(migrationSchedule "${CMAKE_CURRENT_BINARY_DIR}/MigrationSchedule.cmake")
+    file(GENERATE OUTPUT "${migrationSchedule}" CONTENT [=[
+if(EXISTS "$<TARGET_FILE:PanguForgeCookTests>")
+    set_tests_properties(PanguForgeCookTests.MigrationRecovery.InterruptedAtEachWrite
+        PanguForgeCookTests.MigrationRecovery.InterruptedPreparation
+        PanguForgeCookTests.MigrationRecovery.InterruptedCandidates
+        PROPERTIES RUN_SERIAL ON)
+endif()
+]=])
+    set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${migrationSchedule}")
 endif()

@@ -1,5 +1,6 @@
 #include "AssetFixture.h"
 #include "AssetGraphs.h"
+#include "AssetRegistryFixture.h"
 #include "AssetWorkspace.h"
 #include <AssetAnalysisTypes.h>
 #include <AssetIdentity.h>
@@ -324,7 +325,9 @@ TEST_F(AssetGraphs, OriginReferences)
 {
     WriteProducts(WorkspaceRoot());
     Write("Controls.input", kInputV2);
-    Write("Panel.prefab", Document("prefab", "2000", Node("2001", "Hard"), {}));
+    // 两处放置显式等待同一网格，验证 Hard 依赖去重。
+    const auto panel = ReplaceFixtureValue(Node("2001", "Hard"), R"(4000\"})", R"(4000\",\"load\":\"Hard\"})");
+    Write("Panel.prefab", Document("prefab", "2000", panel, {}));
     Write("World.scene",
           Document("scene", "1000", {},
                    ReplaceFixtureValue(kSpawn, "@id", "1010") + "," + ReplaceFixtureValue(kSpawn, "@id", "1020"),

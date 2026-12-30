@@ -1,6 +1,6 @@
 # 正式发行
 
-> Partially Frozen · 2026-12-28 · Game Stage 已实现。正式发行归档、签名、符号与差分仍按设计规格推进。
+> Partially Frozen · 2026-12-29 · Game Stage 已实现。正式发行归档、签名、符号与差分仍按设计规格推进。
 
 [ADR-0045](../decisions/0045-shipping.md) · [设计规格](../../docs/superpowers/specs/2026-12-26-shipping-design.md)
 
@@ -15,6 +15,12 @@ Build 和 Cook 分别生成代码与内容，Stage 交付本次物理清单，Pa
 桌面和 iOS 的 Project 消费图通过 `PANGU_ASSET_STAGE_REQUEST` 显式启用，Android Gradle 使用 `-PpanguAssetStageRequest=<request>`。桌面消费者按本次成功回执找到实际 `deploymentRoot`，Game 启动从该根的 `current.json` 绑定 `Versions/<batch>/CompiledAssets`。发布器复核完整版本后原子切换入口。持有旧版本视图的读者继续读取已绑定的目录。
 
 Android APK 与 iOS App 的资源根使用 `current.json` 和 `CompiledAssets`。PanguBuildTool 按本轮成功回执物化并校验非原生成员。平台打包器负责原生部分，Shader、GPUCfg 与 PathStatement 使用各平台的既有部署路径。`deployment.json`、`inputs.json`、Asset Database 和 DDC 保留在工具侧。[阶段 3 验收与交接](../../docs/superpowers/plans/2026-12-27-asset-stage-three.md#验收记录与交接)
+
+### 按需默认资源
+
+Stage 请求的可选 `renderDefaults` 用 `consumers` 选择 `baseColor`、`normal`、`errorMaterial`、`geometry`，用 `overrides` 指定项目产品，用 `optionalTextures` 声明允许显示替代的软纹理。选择[引擎内置资源](../../Assets/Defaults/)须显式挂载 `/Engine` 并校验 Owner。选中的默认项与原有显式根合并后参与 Cook，仍须交付其 Hard 闭包。Shader 与设备常量单独处理。
+
+入口仅在启用时写入 `startup.renderDefaults`。各角色的值和可选项均使用完整的 `{asset, subId}`。Catalog v1 保持不变。未启用时沿用原入口格式。旧读取器按严格字段规则拒绝新增字段。工具回读和部署读取均检查产品类型、归属、必需产品和替代冲突。热更新不能改变启动默认集。
 
 ## 目录和归属
 

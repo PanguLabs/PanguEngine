@@ -11,6 +11,13 @@ add_library(
     Private/ApplicationModule.cpp
     Public/HostAssets.h
     Private/HostAssets.cpp
+    Private/HostAssetAccess.h
+    Private/RenderDefaults.h
+    Private/RenderDefaults.cpp
+    Private/RenderAssetBinding.h
+    Private/RenderAssetBinding.cpp
+    Private/RenderAssetUpdates.h
+    Private/RenderAssetUpdates.cpp
     Public/RenderAssets.h
     Private/RenderAssetLoaders.cpp
     Private/AssetLoaderBridge.h

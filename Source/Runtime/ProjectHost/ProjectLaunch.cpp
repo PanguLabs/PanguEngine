@@ -24,6 +24,10 @@
 #include "DesktopGame.h"
 #include "GameInputAssets.h"
 #include "StageStartup.h"
+#ifdef PG_ORIGIN_ASSET_OBSERVATION
+#include "OriginAssetObservation.h"
+#include <memory>
+#endif
 #include <InputAssets.h>
 #ifdef PG_PROJECT_STAGE_STARTUP
 #include "Deployment/Entry.h"
@@ -754,7 +758,7 @@ void ReportEditorScene(const scene::SceneReport& report, const std::map<scene::A
 [[nodiscard]] Status RunSelectedGame(engine::EngineHost& host, const ProjectSelection& selection, const fs::path& scene
 #ifdef PG_PROJECT_STAGE_STARTUP
                                      ,
-                                     const StageSession* startup
+                                     StageSession* startup
 #endif
 )
 {
@@ -762,7 +766,12 @@ void ReportEditorScene(const scene::SceneReport& report, const std::map<scene::A
     {
         return {};
     }
+#ifdef PG_PROJECT_STAGE_STARTUP
+    // Stage 的虚拟键已经用于解析 Recipe。原样保留空选择和未命中的手写场景名。
+    const auto sceneUtf8 = startup != nullptr ? startup->SelectedScene : Utf8(scene);
+#else
     const auto sceneUtf8 = Utf8(scene);
+#endif
     const auto run = [&](const std::optional<scene::SceneRecipe>& recipe, const std::string& assetRoot,
                          const std::map<std::string, std::string>& files
 #ifdef PG_PROJECT_DESKTOP_SETTINGS
@@ -777,9 +786,18 @@ void ReportEditorScene(const scene::SceneReport& report, const std::map<scene::A
             .ShaderFiles = selection.ShaderFiles,
             .AssetRoot = assetRoot,
             .AssetFiles = files,
+#ifdef PG_PROJECT_STAGE_STARTUP
+            .RequireSceneShaders = startup != nullptr && startup->RequiresSceneShaders(),
+#endif
         };
         const auto* sceneRecipe = recipe ? &*recipe : nullptr;
 #ifdef PG_PROJECT_DESKTOP_SETTINGS
+#ifdef PG_ORIGIN_ASSET_OBSERVATION
+        if (startup != nullptr)
+        {
+            return ObserveOriginGame(host, selection, *startup, sceneUtf8, desc);
+        }
+#endif
         app::detail::DesktopGame desktop(selection.Window);
         return desktop.Run(host, selection.Owner, selection.Name, sceneUtf8, desc, sceneRecipe, mappings);
 #else
@@ -1012,6 +1030,17 @@ int LaunchProject(const fs::path& manifest, [[maybe_unused]] const fs::path& sce
             startup.emplace(std::move(*loaded));
         }
         const auto game = RunSelectedGame(host, selection, scene, startup ? &*startup : nullptr);
+#ifdef PG_ORIGIN_ASSET_OBSERVATION
+        if (startup)
+        {
+            const std::weak_ptr reader = startup->View;
+            startup.reset();
+            if (reader.expired())
+            {
+                std::println("origin reader released");
+            }
+        }
+#endif
 #else
         const auto game = RunSelectedGame(host, selection, scene);
 #endif

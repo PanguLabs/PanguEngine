@@ -1,4 +1,6 @@
 #include "RequestTable.h"
+#include "AssetSourceAccess.h"
+#include "BudgetLedger.h"
 #include "IoDispatcher.h"
 #include "LoadGraph.h"
 #include "RecordTable.h"
@@ -159,6 +161,77 @@ Status RequestTable::CloseClient(const ClientId& client)
 Result<AssetLoadHandle> RequestTable::Submit(LoadSpec spec, LoadOptions options, const LoadReport* retry)
 {
     return SubmitBatch({&spec, 1}, BatchPolicy::kAllOrNothing, std::move(options), retry);
+}
+
+bool RequestTable::ShouldRefreshFailure(const LoadReport& failure) const
+{
+    if (!failure.Failure || !Records.CheckHost() || failure.Domain != Records.Config.Domain)
+    {
+        return false;
+    }
+    const std::scoped_lock lock(Records.Gate->Mutex);
+    if (Records.Gate->Closing || Records.Gate->Table == nullptr)
+    {
+        return false;
+    }
+    if (failure.Batch != AssetSourceAccess::Batch(Records.SourceFor(failure.Id)).Value)
+    {
+        return true;
+    }
+    const auto* record = Records.Find(failure.Id);
+    if (record == nullptr || failure.Attempt == 0)
+    {
+        return false;
+    }
+    if (record->Current || (failure.Generation != 0 && record->Key.Generation != failure.Generation))
+    {
+        return true;
+    }
+    const auto cold = [&](const auto& member)
+    {
+        const auto* peer = Records.Find(member.Id);
+        return peer == nullptr || (!peer->Current && !peer->InFlight);
+    };
+    if (*failure.Failure == MakeAssetError(AssetError::kLimitExceeded) && record->Denied)
+    {
+        // 只扣除重试时仍需重新预留的成员。已驻留和仍在途的占用已经计入账本。
+        auto limit = Records.Config.Limits.Resident;
+        for (const auto& member : failure.ColdPeers)
+        {
+            if (cold(member))
+            {
+                if (member.Bytes > limit)
+                {
+                    return false;
+                }
+                limit -= member.Bytes;
+            }
+        }
+        auto plan = *record->Denied;
+        const auto& stats = Records.Ledger.State->Stats;
+        plan.Used = stats.ResidentBytes;
+        plan.Reserved = stats.ReservedBytes;
+        plan.Reclaimable = 0;
+        return plan.Fits(limit, Records.Config.Limits.Resident);
+    }
+    if (*failure.Failure == MakeAssetError(AssetError::kBusy))
+    {
+        return !record->InFlight && record->Counts.State != RecordState::kLoading;
+    }
+    if (failure.Stage == LoadStage::kRead && *failure.Failure == MakeAssetError(AssetError::kCapacityExhausted))
+    {
+        std::size_t slots = 1;
+        for (const auto& member : failure.ColdPeers)
+        {
+            if (cold(member))
+            {
+                ++slots;
+            }
+        }
+        return Graph.Io && Graph.Io->HasReadSlots(slots);
+    }
+    // 普通请求可能在同轮接纳时先取得旧故障，显式恢复随后才开始。
+    return failure.Stage == LoadStage::kRead && record->PendingAttempt != failure.Attempt;
 }
 
 Result<std::size_t> RequestTable::Pump(std::size_t limit)

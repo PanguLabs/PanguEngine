@@ -3,7 +3,12 @@
     [string]$AndroidSdk = $env:ANDROID_HOME,
     [string]$Serial,
     [string]$ProjectPackage,
-    [ValidateSet('clear', 'triangle', 'indexed-mesh', 'mesh-transform', 'retained-scene')][string]$Scene
+    [string]$StageRun,
+    [string]$Apk,
+    [string]$ApkHash,
+    [ValidateSet('clear', 'triangle', 'indexed-mesh', 'mesh-transform', 'retained-scene')][string]$Scene,
+    [switch]$UseInstalledApk,
+    [switch]$ManualTouch
 )
 
 $ErrorActionPreference = 'Stop'
@@ -22,10 +27,19 @@ function Invoke-Device {
     return $output
 }
 
-function Wait-ActivityLog([string]$pattern) {
-    $deadline = (Get-Date).AddSeconds(20)
+function Wait-ActivityLog([string]$pattern, [int]$timeoutSeconds = 20) {
+    $deadline = (Get-Date).AddSeconds($timeoutSeconds)
     do {
         $messages = @(Invoke-Device logcat -b main -b crash -d -v threadtime --pid=$activityPid -s 'PanguApplication:V' 'PanguFirstFrame:V' 'The-Forge:V' 'libc:E')
+        if ($StageRun) {
+            $start = @($messages | Select-String -Pattern "stage-run $StageRun scene=/Game/Scenes/origin[.]scene$")
+            if ($start.Count -gt 1) { throw 'Repeated launch marker.' }
+            if (!$start.Count) {
+                Start-Sleep -Milliseconds 200
+                continue
+            }
+            $messages = $messages[($start[0].LineNumber - 1)..($messages.Count - 1)]
+        }
         $messages | Set-Content -LiteralPath $LogPath -Encoding utf8
         if ($messages -match 'host-failed|vulkan-failed|Fatal signal') { throw "宿主失败，见 $LogPath" }
         if ($messages -match $pattern) { return }
@@ -34,17 +48,20 @@ function Wait-ActivityLog([string]$pattern) {
     throw "等待 $pattern 超时，见 $LogPath"
 }
 
-function Wait-ActivityPresentation([int]$generation, $previous = $null) {
+function Wait-ActivityPresentation([int]$generation, $previous = $null, [switch]$SameWindow) {
     $deadline = (Get-Date).AddSeconds(10)
     do {
         $presentation = Get-ActivityPresentation $activity
+        if ($SameWindow -and $presentation -and $presentation.Layer -cne $previous.Layer) {
+            throw "Unexpected SurfaceFlinger layer change from $($previous.Layer) to $($presentation.Layer)"
+        }
         if ($presentation -and $presentation.PresentTimes.Count -gt 0 -and
             (!$previous -or ($presentation.PresentTimes[-1] -gt $previous.PresentTimes[-1] -and
-                ($previous.Layer -notmatch '#\d+$' -or $presentation.Layer -ne $previous.Layer)))) {
+                ($SameWindow -or $previous.Layer -notmatch '#\d+$' -or $presentation.Layer -ne $previous.Layer)))) {
             @($presentation.Layer) + $presentation.Latency |
                 Set-Content -LiteralPath "$LogPath.surface-$generation" -Encoding utf8
             $framePath = "$LogPath.window-$generation.png"
-            if (!$ProjectPackage) { return $presentation }
+            if (!$ProjectPackage -or $StageRun) { return $presentation }
             if (Save-GeometryScreenshot $framePath $generation) {
                 if (!$Scene -or $Scene -eq 'mesh-transform') {
                     $before = $script:meshCenter
@@ -151,6 +168,110 @@ function Save-GeometryScreenshot([string]$path, [int]$generation) {
     } finally { $bitmap.Dispose() }
 }
 
+function Assert-OriginForeground {
+    $current = @(Invoke-Device shell pidof $package)
+    $focus = @(Invoke-Device shell dumpsys window windows) -match 'mCurrentFocus='
+    # 部分 Android 16 设备仅在 displays 子命令中报告当前焦点。
+    if (!$focus.Count) {
+        # 投屏时无焦点的附加显示也会列出 mCurrentFocus=null。
+        $focus = @(Invoke-Device shell dumpsys window displays) -match 'mCurrentFocus=' -notmatch 'mCurrentFocus=null\s*$'
+    }
+    if ($current.Count -ne 1 -or $current[0] -ne $activityPid -or $focus.Count -ne 1 -or
+        $focus[0] -notmatch [regex]::Escape($activity)) {
+        throw 'OriginGame Activity lost focus or changed process.'
+    }
+}
+
+if (($UseInstalledApk -or $ManualTouch) -and !$StageRun) { throw 'OriginGame options require -StageRun.' }
+if ($StageRun) {
+    if (!$Serial -or $ProjectPackage -cne 'org.panguengine.originassets' -or
+        $StageRun -cnotmatch '^[0-9a-f]{24}$' -or $ApkHash -cnotmatch '^[0-9a-f]{64}$' -or
+        (Get-FileHash -LiteralPath $Apk -Algorithm SHA256).Hash -ne $ApkHash) {
+        throw 'Invalid OriginGame test receipt or device.'
+    }
+    if ($UseInstalledApk) {
+        # 两个链接模式共用包名，手动安装后必须核对实际运行的单 APK。
+        $paths = @(Invoke-Device shell pm path $package)
+        if ($paths.Count -ne 1 -or $paths[0] -notmatch '^package:(/[-a-zA-Z0-9_./~=+]+/base[.]apk)$') {
+            throw 'Expected one installed OriginGame APK.'
+        }
+        $digest = @(Invoke-Device shell sha256sum $Matches[1])
+        if ($digest.Count -ne 1 -or ($digest[0] -split '\s+')[0] -ne $ApkHash) {
+            throw 'Installed APK does not match the OriginGame receipt.'
+        }
+    } else {
+        $install = @(Invoke-Device install -r $Apk)
+        if (!($install -match '^Success$')) { throw 'Verified APK install failed.' }
+    }
+    $prior = [string](Invoke-Device shell getprop debug.pangu.origin_assets)
+    try {
+        Invoke-Device shell am force-stop $package | Out-Null
+        Invoke-Device shell setprop debug.pangu.origin_assets run
+        Invoke-Device shell am start -W -n $activity --es scene /Game/Scenes/origin.scene --es panguStageRun $StageRun | Out-Null
+        $activityPid = [string](Invoke-Device shell pidof $package)
+        if ($activityPid -notmatch '^\d+$') { throw 'Missing OriginGame PID.' }
+        Wait-ActivityLog 'stage-present window=1 renderer=1 touch=0$'
+        $first = Wait-ActivityPresentation 1
+        Assert-OriginForeground
+        if ($ManualTouch) {
+            Write-Host 'Tap the game screen once within 90 seconds.'
+        } else {
+            Invoke-Device shell input tap 160 200
+        }
+        Wait-ActivityLog 'stage-touch .* action=1 .* generation=1 renderer=1$' -timeoutSeconds $(if ($ManualTouch) { 90 } else { 20 })
+        Wait-ActivityLog 'stage-present window=1 renderer=1 touch=1$'
+        $touched = Wait-ActivityPresentation 2 $first -SameWindow
+        Assert-OriginForeground
+        Invoke-Device shell am start -W -a android.intent.action.MAIN -c android.intent.category.HOME | Out-Null
+        Wait-ActivityLog 'window-retired generation=1$'
+        Invoke-Device shell am start -W -n $activity | Out-Null
+        Wait-ActivityLog 'stage-present window=2 renderer=1 touch=0$'
+        $resumed = Wait-ActivityPresentation 3 $touched
+        Assert-OriginForeground
+        Invoke-Device shell setprop debug.pangu.origin_assets reopen
+        Wait-ActivityLog 'stage-present window=2 renderer=2 touch=0$'
+        # 重开日志出现后再取基线，排除已排队的旧设备帧。
+        $baseline = Wait-ActivityPresentation 4 $resumed -SameWindow
+        $null = Wait-ActivityPresentation 5 $baseline -SameWindow
+        Assert-OriginForeground
+        Invoke-Device shell setprop debug.pangu.origin_assets stop
+        Wait-ActivityLog 'host-closed$'
+        $log = Get-Content -LiteralPath $LogPath
+        $order = @(
+            "stage-run $StageRun scene=/Game/Scenes/origin[.]scene$"
+            'stage-mapping 00000000000000000000000000003000$'
+            'window-ready generation=1$'
+            'stage-present window=1 renderer=1 touch=0$'
+            'stage-touch .* action=0 .* generation=1 renderer=1$'
+            'stage-touch .* action=1 .* generation=1 renderer=1$'
+            'stage-present window=1 renderer=1 touch=1$'
+            'activity-paused$'
+            'window-retired generation=1$'
+            'window-ready generation=2$'
+            'stage-present window=2 renderer=1 touch=0$'
+            'stage-present window=2 renderer=2 touch=0$'
+            'stage-provider-released$'
+            'activity-destroyed$'
+            'host-closed$'
+        )
+        $index = 0
+        foreach ($line in $log) {
+            if ($line -match $order[$index]) { $index++ }
+            if ($index -eq $order.Count) { break }
+        }
+        if ($index -ne $order.Count -or @($log -match 'stage-provider-released$').Count -ne 1) {
+            throw "Incomplete OriginGame lifecycle at event $index, see $LogPath"
+        }
+        "verified device=$Serial pid=$activityPid run=$StageRun apk=$ApkHash"
+    } finally {
+        try { Invoke-Device shell am force-stop $package | Out-Null }
+        finally {
+            $quoted = "'" + $prior.Replace("'", "'\''") + "'"
+            Invoke-Device shell setprop debug.pangu.origin_assets $quoted
+        }
+    }
+    return
+}
 if ($ProjectPackage) { Add-Type -AssemblyName System.Drawing }
 Invoke-Device shell pm path $package | Out-Null
 if ($ProjectPackage) {

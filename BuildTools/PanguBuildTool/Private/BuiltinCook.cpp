@@ -18,6 +18,7 @@
 #include <DerivedDataCache.h>
 #include <DerivedDataKey.h>
 #include <InputMapping.h>
+#include <SceneContentIdentity.h>
 #include <SceneIssueFormat.h>
 
 #include <algorithm>
@@ -126,7 +127,8 @@ using CookClock = std::chrono::steady_clock;
         error.error().Reason += "\n  " + edge.Location.Key + " " + edge.Location.Pointer;
         if (!edge.Location.Field.Object.Placements.empty())
         {
-            error.error().Reason += " " + scene::detail::FormatPlacements(edge.Location.Field.Object.Placements);
+            error.error().Reason += " " + scene::detail::FormatPlacements(edge.Location.Field.Object.Placements) +
+                                    scene::detail::WriteId(edge.Location.Field.Object.Node);
         }
     }
     for (const auto& issue : failure.AdditionalIssues)

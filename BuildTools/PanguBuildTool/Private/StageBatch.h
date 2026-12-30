@@ -39,6 +39,7 @@ struct StageRequest
     std::filesystem::path WorkRoot;
     std::vector<std::string> ExportedTags;
     window::Settings Window;
+    std::optional<deployment::RenderDefaults> RenderDefaults;
     std::vector<SupportFile> SupportFiles;
     std::vector<NativeFrameworkSource> NativeFrameworks;
 };

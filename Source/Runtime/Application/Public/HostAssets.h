@@ -1,9 +1,12 @@
 #pragma once
 #include <AssetBudget.h>
+#include <AssetIdentityTypes.h>
 #include <AssetSource.h>
 #include <PanguApplicationExport.h>
 #include <Result.h>
 #include <memory>
+#include <optional>
+#include <set>
 #include <string>
 
 namespace pg::engine
@@ -17,13 +20,26 @@ class RegistrationContext;
 namespace pg::asset
 {
 class AssetManager;
-}
+struct LoadReport;
+} // namespace pg::asset
 namespace pg::input
 {
 struct CookedMappingIndex;
 }
 namespace pg::app
 {
+namespace detail
+{
+struct DefaultSelection
+{
+    std::optional<asset::ProductId> BaseColor;
+    std::optional<asset::ProductId> Normal;
+    std::optional<asset::ProductId> Geometry;
+    std::optional<asset::ProductId> ErrorMaterial;
+    std::set<asset::ProductId> OptionalTextures;
+};
+} // namespace detail
+
 // 可选的宿主诊断。只在宿主线程、管理器排空后同步观察一次。快照不持有来源或产品。
 struct HostAssetObservation
 {
@@ -53,9 +69,15 @@ public:
     HostAssets(HostAssets&&) = delete;
     HostAssets& operator=(HostAssets&&) = delete;
     [[nodiscard]] asset::AssetManager& Manager() noexcept;
+    // 仅在启动产品交付前调用。失败时不发布部分选择。
+    [[nodiscard]] Status AcquireRenderDefaults(const detail::DefaultSelection& selection, std::string& diagnostic);
+    // 在宿主安全点让仍等待本次读取的场景共同重试。解码失败须通过新的发布版本修复。
+    [[nodiscard]] Status RetryVisibleAsset(const asset::LoadReport& failure);
     // 启动资产交给消费者前在宿主线程取样。无观察者时不构造快照。
     void RecordStartup();
+    // 启动目录或最近有组提交的提案目录。混合批次的产品重开须经 Manager。
     [[nodiscard]] const asset::AssetSource& Source() const noexcept;
+    [[nodiscard]] bool UsesCatalog(const asset::AssetSource& source) const noexcept;
     [[nodiscard]] const input::CookedMappingIndex& MappingIndex() const noexcept;
 
 private:

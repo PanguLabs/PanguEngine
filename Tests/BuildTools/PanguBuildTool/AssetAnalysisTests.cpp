@@ -93,6 +93,8 @@ TEST_F(AssetAnalysis, NativeVersions)
         std::ranges::find(world.References, "/nodes/0/components/0/fields/1/value/json", &ReferenceSite::Location);
     ASSERT_NE(material, world.References.end());
     EXPECT_EQ(material->Target, (ProductId{.Asset = {.Low = 0x6000}, .SubId = 0}));
+    EXPECT_EQ(material->Policy.Load, ReferenceLoad::kSoft);
+    EXPECT_FALSE(material->Overrides.Load);
     const auto placement = std::ranges::find(world.References, "/placements/0/asset", &ReferenceSite::Location);
     ASSERT_NE(placement, world.References.end());
     EXPECT_EQ(placement->TargetKind, ReferenceTargetKind::kSource);
@@ -102,7 +104,7 @@ TEST_F(AssetAnalysis, NativeVersions)
         std::ranges::find(world.References, "/overrides/0/original/json", &ReferenceSite::Location);
     ASSERT_NE(overrideSite, world.References.end());
     EXPECT_EQ(overrideSite->Field.Object.Placements, (std::vector<scene::PlacementId>{{.Low = 0xa}, {.Low = 0xb}}));
-    EXPECT_EQ(overrideSite->Policy.Load, ReferenceLoad::kHard);
+    EXPECT_EQ(overrideSite->Policy.Load, ReferenceLoad::kSoft);
     EXPECT_FALSE(overrideSite->Overrides.Load);
 
     const auto prefab = Analyze("/Game/room.prefab", context);
@@ -128,6 +130,7 @@ TEST_F(AssetAnalysis, NativeVersions)
                                   {.Id = {.Asset = {.Low = 0x6000}}, .Kind = AssetKind::kMaterial, .SourceKey = {}}}));
     ASSERT_EQ(brick.References.size(), 1U);
     EXPECT_EQ(brick.References.front().ExpectedKind, AssetKind::kTexture);
+    EXPECT_EQ(brick.References.front().Policy.Load, ReferenceLoad::kHard);
     EXPECT_EQ(brick.References.front().Target, (ProductId{.Asset = {.Low = 0x5000}}));
     Write(
         "Brick.material",

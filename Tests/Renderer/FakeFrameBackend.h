@@ -1,17 +1,22 @@
 #pragma once
 
+#include "Backends/ForgeSceneResources.h"
 #include "FrameBackend.h"
+#include "SceneTransfers.h"
 
 #include <OverlayDraw.h>
 #include <PanguPlatform.h>
 #include <RenderScene.h>
 #include <RendererSession.h>
 
+#include <SceneResourceSource.h>
 #include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <expected>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -65,6 +70,13 @@ struct BackendGate
 
 struct BackendControls
 {
+    InputPin UploadInput;
+    InputPin MeshAllocation;
+    InputPin TextureAllocation;
+    std::vector<QueueUse> Submissions;
+    std::function<void()> AfterRecord;
+    bool RejectUpload{};
+    std::optional<Error> AfterSubmitError;
     SceneMeshLayout MeshLayout;
     std::string_view FailTextureMember;
     std::optional<TextureId> FailReplacement;
@@ -88,12 +100,23 @@ struct BackendControls
 
 struct BackendObservations
 {
+    std::vector<UploadKey> Uploads;
+    std::vector<MeshId> MemoryMeshUploads;
+    std::vector<TextureId> MemoryTextureUploads;
+    std::vector<TextureId> MemoryTexturePreparations;
+    std::vector<std::weak_ptr<const void>> MemoryTextureStorage;
+    std::uint32_t TextureHeight{};
+    std::uint32_t TextureWidth{};
+    std::size_t Cancellations{};
     std::size_t MeshLoads{};
     std::size_t MeshReleases{};
     std::size_t TextureLoads{};
     std::size_t TextureReleases{};
     std::size_t TexturePreparations{};
     std::size_t DeviceOpens{};
+    std::vector<ConstantPixel> ConstantPixels;
+    std::uint32_t ZeroBuffer{1};
+    std::size_t DefaultSets{};
 #if PG_PLATFORM_LINUX
     const NativeSurface* LastOpenSurface{};
 #endif
@@ -116,6 +139,7 @@ class FakeFrameBackend : public FrameBackend
 public:
     [[nodiscard]] BackendControls& Controls() noexcept { return Script; }
     [[nodiscard]] const BackendObservations& Observations() const noexcept { return History; }
+    [[nodiscard]] SceneTransfers& Work() noexcept { return Transfers(); }
 
     void FailNext(RendererStage stage, RendererError cause, NativeErrorCode native) noexcept
     {
@@ -138,12 +162,37 @@ public:
         {
             Script.OpenGate->Pause();
         }
-        return TakeFailure(RendererStage::kOpen);
+        if (auto opened = TakeFailure(RendererStage::kOpen); !opened)
+        {
+            return opened;
+        }
+        auto defaults = Constants::Create([](ConstantPixel pixel) -> Result<ConstantPixel> { return pixel; },
+                                          [](std::uint32_t value) -> Result<std::uint32_t> { return value; },
+                                          [] -> Result<bool> { return true; });
+        if (!defaults)
+        {
+            return std::unexpected(defaults.error());
+        }
+        Defaults.emplace(*defaults);
+        History.ConstantPixels.push_back(Defaults->Black);
+        History.ConstantPixels.push_back(Defaults->White);
+        History.ZeroBuffer = Defaults->Zero;
+        ++History.DefaultSets;
+        return {};
     }
 
     [[nodiscard]] Status LoadMeshResource(MeshId id, std::string_view member,
                                           std::string_view& /*failureDetail*/) noexcept override
     {
+        if (Script.MeshAllocation)
+        {
+            const auto tracked = Transfers().Track(std::move(Script.MeshAllocation));
+            if (!tracked)
+            {
+                return std::unexpected(tracked.error());
+            }
+            TrackedMeshes.emplace(id, TrackedMesh{.Key = *tracked, .Layout = &Script.MeshLayout});
+        }
         ++History.MeshLoads;
         Meshes.emplace(id, member);
         return TakeFailure(RendererStage::kScene);
@@ -151,6 +200,34 @@ public:
     [[nodiscard]] Status LoadTextureResource(TextureId id, std::string_view member,
                                              std::string_view& /*failureDetail*/) noexcept override
     {
+        if (Script.UploadInput)
+        {
+            const auto sent =
+                Transfers().Enqueue(std::move(Script.UploadInput),
+                                    [&](UploadKey key) -> Status
+                                    {
+                                        if (Script.RejectUpload)
+                                        {
+                                            return std::unexpected(MakeRendererError(
+                                                RendererStage::kScene, RendererError::kAssetUploadFailed));
+                                        }
+                                        History.Uploads.push_back(key);
+                                        return {};
+                                    });
+            if (!sent)
+            {
+                return sent;
+            }
+        }
+        if (Script.TextureAllocation)
+        {
+            const auto tracked = Transfers().Track(std::move(Script.TextureAllocation));
+            if (!tracked)
+            {
+                return std::unexpected(tracked.error());
+            }
+            Allocations.emplace(id, *tracked);
+        }
         ++History.TextureLoads;
         Textures.emplace(id, TextureContent(member));
         if (member == Script.FailTextureMember)
@@ -186,9 +263,27 @@ public:
         return std::make_unique<Replacement>(Textures.at(id), TextureContent(member));
     }
 
-    [[nodiscard]] const SceneMeshLayout& MeshLayout(MeshId /*id*/) const noexcept override { return Script.MeshLayout; }
-    void ReleaseResource(MeshId id) noexcept override { History.MeshReleases += Meshes.erase(id); }
-    void ReleaseResource(TextureId id) noexcept override { History.TextureReleases += Textures.erase(id); }
+    [[nodiscard]] const SceneMeshLayout& MeshLayout(MeshId id) const noexcept override
+    {
+        const auto it = TrackedMeshes.find(id);
+        return it == TrackedMeshes.end() ? Script.MeshLayout : *it->second.Layout;
+    }
+    void ReleaseResource(MeshId id) noexcept override
+    {
+        if (const auto node = TrackedMeshes.extract(id); !node.empty())
+        {
+            Transfers().Retire(node.mapped().Key);
+        }
+        History.MeshReleases += Meshes.erase(id);
+    }
+    void ReleaseResource(TextureId id) noexcept override
+    {
+        if (const auto node = Allocations.extract(id); !node.empty())
+        {
+            Transfers().Retire(node.mapped());
+        }
+        History.TextureReleases += Textures.erase(id);
+    }
 
     [[nodiscard]] Status Attach(NativeSurface /*surface*/, PixelSize /*size*/) noexcept override
     {
@@ -237,6 +332,14 @@ public:
         if (draw.Scene != nullptr && !draw.Scene->Records.empty())
         {
             Record(BackendCall::kDrawScene);
+            for (const auto use : Script.Submissions)
+            {
+                draw.Commands->Submitted(use);
+            }
+            if (Script.AfterSubmitError)
+            {
+                return std::unexpected(*Script.AfterSubmitError);
+            }
         }
         History.LastOverlayRanges.clear();
         if (draw.Overlay != nullptr)
@@ -292,6 +395,13 @@ public:
 
     [[nodiscard]] Status Close() noexcept override
     {
+        if (Defaults)
+        {
+            Defaults.reset();
+            --History.DefaultSets;
+        }
+        TrackedMeshes.clear();
+        Allocations.clear();
         History.MeshReleases += Meshes.size();
         History.TextureReleases += Textures.size();
         Meshes.clear();
@@ -306,10 +416,86 @@ public:
     }
 
 private:
+    using Constants = DeviceConstants<ConstantPixel, std::uint32_t, bool>;
+    std::optional<Constants> Defaults;
+    [[nodiscard]] Result<ResourceCommit> UploadMesh(MeshId id, const MeshInput& /*input*/,
+                                                    SceneMeshLayout layout) noexcept override
+    {
+        if (const auto ok = TakeFailure(RendererStage::kScene); !ok)
+        {
+            return std::unexpected(ok.error());
+        }
+        const auto data = std::make_shared<SceneMeshLayout>(std::move(layout));
+        return TrackResource(Transfers(), data, data.get(),
+                             [this, id, view = data.get()](AllocationKey key) noexcept
+                             {
+                                 ReleaseResource(id);
+                                 Meshes.emplace(id, "memory");
+                                 TrackedMeshes.emplace(id, TrackedMesh{.Key = key, .Layout = view});
+                                 History.MemoryMeshUploads.push_back(id);
+                             });
+    }
+
+    [[nodiscard]] Result<ResourceCommit> UploadTexture(TextureId id, const TextureInput& input) noexcept override
+    {
+        History.MemoryTexturePreparations.push_back(id);
+        if (Script.FailReplacement == id)
+        {
+            return std::unexpected(MakeRendererError(RendererStage::kScene, RendererError::kAssetUploadFailed));
+        }
+        if (const auto ok = TakeFailure(RendererStage::kScene); !ok)
+        {
+            return std::unexpected(ok.error());
+        }
+        const auto content = std::make_shared<std::string>(input.Pixels.size(), char{});
+        History.MemoryTextureStorage.emplace_back(content);
+        std::memcpy(content->data(), input.Pixels.data(), input.Pixels.size());
+        return TrackResource(
+            Transfers(), content, nullptr,
+            [this, id, view = content.get(), width = input.Width, height = input.Height](AllocationKey key) noexcept
+            {
+                ReleaseResource(id);
+                Allocations.emplace(id, key);
+                Textures.emplace(id, *view);
+                History.TextureWidth = width;
+                History.TextureHeight = height;
+                History.MemoryTextureUploads.push_back(id);
+            });
+    }
+
+    void CancelTransfers() noexcept override { ++History.Cancellations; }
+
     void PublishOverlay() noexcept override { ++History.OverlayPublications; }
 
-    [[nodiscard]] Status PrepareGeometry(FrameDraw /*draw*/) noexcept override
+    [[nodiscard]] Status PrepareGeometry(FrameDraw draw) noexcept override
     {
+        if (draw.Scene != nullptr)
+        {
+            for (const auto& record : draw.Scene->Records)
+            {
+                if (const auto found = TrackedMeshes.find(record.Mesh); found != TrackedMeshes.end())
+                {
+                    if (const auto recorded = draw.Commands->Record(found->second.Key); !recorded)
+                    {
+                        return recorded;
+                    }
+                }
+            }
+            for (const auto texture : draw.Scene->Materials)
+            {
+                if (const auto found = Allocations.find(texture); found != Allocations.end())
+                {
+                    if (const auto recorded = draw.Commands->Record(found->second); !recorded)
+                    {
+                        return recorded;
+                    }
+                }
+            }
+            if (Script.AfterRecord)
+            {
+                Script.AfterRecord();
+            }
+        }
         Record(BackendCall::kPrepareTriangle);
         const auto error = std::exchange(Script.NextTrianglePreparationError, std::nullopt);
         return error ? Status{std::unexpected(*error)} : Status{};
@@ -345,7 +531,14 @@ private:
         return found == Script.TextureContents.end() ? std::string(member) : found->second;
     }
 
+    struct TrackedMesh
+    {
+        AllocationKey Key;
+        const SceneMeshLayout* Layout;
+    };
+    std::map<MeshId, TrackedMesh> TrackedMeshes;
     std::map<MeshId, std::string> Meshes;
+    std::map<TextureId, AllocationKey> Allocations;
     std::map<TextureId, std::string> Textures;
     BackendControls Script;
     BackendObservations History;
@@ -356,6 +549,13 @@ private:
 class RendererSessionTestAccess final
 {
 public:
+    // Open 在首次创建设备前写入 LastOwner，Close 后仍保留，可检出瞬时打开再关闭。
+    [[nodiscard]] static bool EverOpened(const RendererSession& session)
+    {
+        const std::scoped_lock lock(session.PublicationMutex);
+        return session.LastOwner != std::thread::id{};
+    }
+
     [[nodiscard]] static RenderSceneStore& Scenes(RendererSession& session) noexcept { return *session.Scenes; }
     [[nodiscard]] static bool IsPaused(const RendererSession& session) noexcept { return session.Paused; }
 

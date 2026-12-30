@@ -131,9 +131,13 @@ add_subdirectory(
 )
 set(projectHostSource "${CMAKE_CURRENT_SOURCE_DIR}/../../Source/Runtime/ProjectHost")
 add_library(PanguBuiltinCook STATIC
+    Private/AssetMigration.cpp
+    Private/MigrationDocuments.cpp
+    Private/MigrationJournal.cpp
     Private/BuiltinBuilder.cpp
     Private/BuiltinCook.cpp
     Private/BuiltinCookCommand.cpp
+    Private/RenderDefaults.cpp
     Private/CatalogPolicy.cpp
     Private/CatalogWriter.cpp
     Private/CookCandidate.cpp
@@ -160,6 +164,7 @@ target_include_directories(PanguBuiltinCook PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/
     "${inputSource}/Public" "${projectHostSource}/../Window/Public"
     PRIVATE "${sceneSource}/Private/Content" "${CMAKE_CURRENT_SOURCE_DIR}/../ForgeAssetPipeline/Private"
         "${CMAKE_CURRENT_SOURCE_DIR}/../../Source/Developer/AssetTools/Private")
+target_include_directories(PanguBuiltinCook PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Source/Developer/DerivedDataCache/Private")
 target_link_libraries(PanguBuiltinCook PUBLIC PanguAssetTools PanguDerivedDataCache
     PRIVATE PanguSceneCookCore PanguInputCookCore ThirdParty::NlohmannJson ThirdParty::TomlPlusPlus)
 target_compile_options(PanguBuiltinCook PRIVATE -fno-exceptions)

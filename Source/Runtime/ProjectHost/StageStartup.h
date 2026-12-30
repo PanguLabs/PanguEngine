@@ -3,6 +3,7 @@
 #include "Deployment/Entry.h"
 
 #include <AssetHandle.h>
+#include <AssetUpdate.h>
 #include <HostAssets.h>
 #include <InputAssets.h>
 #include <MappingAsset.h>
@@ -16,6 +17,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace pg::project
@@ -40,6 +42,11 @@ struct StageSession
     StageSession(StageSession&&) noexcept = default;
     // 逐成员赋值会先销毁旧管理器，此时 Loaded 还持有旧句柄。
     StageSession& operator=(StageSession&&) = delete;
+    // 宿主帧间显式刷新。View 表示最近有组提交的提案目录，部分拒绝时不能用于设备恢复。
+    [[nodiscard]] bool RequiresSceneShaders() const noexcept;
+    [[nodiscard]] Status Refresh(deployment::DeploymentView view, asset::UpdateReason reason);
+    std::thread::id Owner = std::this_thread::get_id();
+    std::string SelectedScene;
     std::shared_ptr<const deployment::DeploymentView> View;
     std::unique_ptr<app::HostAssets> Assets;
     LoadedStage Loaded;
@@ -50,6 +57,7 @@ struct StageSession
 [[nodiscard]] Result<deployment::DeploymentView> OpenStageView(const std::filesystem::path& root,
                                                                const DeploymentRequest& request,
                                                                deployment::Layout layout, std::string& diagnostic);
+// 成功返回后，所选默认资源由 HostAssets 持有到所有场景退出。
 [[nodiscard]] Result<LoadedStage> LoadStageStartup(app::HostAssets& assets, const deployment::Startup& startup,
                                                    std::string_view scene, std::string& diagnostic);
 // 空根表示 Android 包回调。文件部署使用打开视图时的同一目录。

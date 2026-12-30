@@ -159,18 +159,25 @@ constexpr ReferencePolicyOverrides kBuiltinOverrides{
     .Location = ReferenceLocation::kExternal,
     .Scope = ReferenceScope::kEditorOnly,
 };
+constexpr ReferencePolicyOverrides kRenderableOverrides{
+    .Load = ReferenceLoad::kHard,
+    .Location = ReferenceLocation::kExternal,
+    .Scope = ReferenceScope::kEditorOnly,
+};
 constexpr std::array kBuiltinResources{
     ResourceFieldSchema{
         .Component = scene::kSceneRenderableComponent,
         .Field = scene::kSceneMeshField,
         .ExpectedKind = AssetKind::kMesh,
-        .AllowedOverrides = kBuiltinOverrides,
+        .Defaults = {.Load = ReferenceLoad::kSoft},
+        .AllowedOverrides = kRenderableOverrides,
     },
     ResourceFieldSchema{
         .Component = scene::kSceneRenderableComponent,
         .Field = scene::kSceneMaterialField,
         .ExpectedKind = AssetKind::kMaterial,
-        .AllowedOverrides = kBuiltinOverrides,
+        .Defaults = {.Load = ReferenceLoad::kSoft},
+        .AllowedOverrides = kRenderableOverrides,
     },
 };
 
@@ -526,6 +533,8 @@ void ReportInputConflicts(std::map<Key, std::vector<ObservedAnalysisInput>>& gro
     }
 }
 } // namespace
+
+std::span<const ResourceFieldSchema> BuiltinResourceFields() noexcept { return kBuiltinResources; }
 
 SourceAnalysis AnalyzeSource(const FileRecord& file, const AnalysisContext& context)
 {

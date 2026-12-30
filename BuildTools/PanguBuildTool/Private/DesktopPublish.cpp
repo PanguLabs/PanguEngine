@@ -336,7 +336,7 @@ struct DesktopState
     {
         return same;
     }
-    const auto renamed = directory.Rename(temporary, framework.Path);
+    const auto renamed = directory.MoveTo(temporary, directory, framework.Path, StageMember::kDirectory);
     if (!renamed || !renamed->Durable)
     {
         return Fail(directory.Path(), "无法独占提交原生 Framework 或同步部署根", framework.Path);

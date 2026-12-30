@@ -133,6 +133,18 @@ void AddIssue(SceneReport& report, Reason reason, const NodeRecipe* node = nullp
         {
             return Reason::kIncompatibleField;
         }
+        if (resource->Product)
+        {
+            const auto& product = *resource->Product;
+            if (!resource->Value.empty() || product.Asset == decltype(product.Asset){} || product.Kind.empty() ||
+                product.Kind.contains('\0') || !detail::IsValidUtf8(product.Kind) ||
+                (product.Load != ResourceLoad::kHard && product.Load != ResourceLoad::kSoft) ||
+                (product.Location != ResourceLocation::kLocal && product.Location != ResourceLocation::kExternal))
+            {
+                return Reason::kInvalidValue;
+            }
+            break;
+        }
         if (resource->Value.empty() || resource->Value.contains('\0') || !detail::IsValidUtf8(resource->Value))
         {
             return Reason::kInvalidValue;
@@ -425,9 +437,17 @@ PrepareRenderable(const ComponentRecipe& recipe, const SceneReadView& /*view*/, 
     {
         return std::unexpected(ecs::MakeEcsError(ecs::EcsError::kInvalidSceneRecipe));
     }
+    const auto& meshKey = std::get<ResourceKey>(mesh->Data);
+    const auto& materialKey = std::get<ResourceKey>(material->Data);
+    if (meshKey.Product.has_value() != materialKey.Product.has_value() ||
+        (meshKey.Product && meshKey.Product->Kind != "Mesh") ||
+        (materialKey.Product && materialKey.Product->Kind != "Material"))
+    {
+        return std::unexpected(ecs::MakeEcsError(ecs::EcsError::kInvalidSceneRecipe));
+    }
     return std::make_unique<PreparedValue<SceneRenderable>>(SceneRenderable{
-        .Mesh = std::get<ResourceKey>(mesh->Data),
-        .Material = std::get<ResourceKey>(material->Data),
+        .Mesh = meshKey,
+        .Material = materialKey,
     });
 }
 } // namespace

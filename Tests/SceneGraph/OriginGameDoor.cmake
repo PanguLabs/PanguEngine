@@ -1,5 +1,27 @@
 cmake_minimum_required(VERSION 4.0)
 
+# 与 DoorTrajectory.GameEntryAndEditorPlayMatchEveryFixedStep 相同的 12 步位姿。
+function(_pangu_verify_origin_trajectory output)
+    string(REGEX MATCHALL "origin (step=[^\r\n]+|trajectory [^\r\n]+)" actual "${output}")
+    set(expected)
+    foreach(device IN ITEMS E FaceSouth)
+        set(index 0)
+        foreach(x IN ITEMS 0.482400 0.514800 0.547200 0.514800 0.482400 0.450000
+                           0.482400 0.514800 0.547200 0.579600 0.601200 0.601200)
+            math(EXPR index "${index} + 1")
+            list(APPEND expected "origin step=${index} x=${x}")
+        endforeach()
+        list(APPEND expected "origin trajectory ${device} steps=12")
+    endforeach()
+    if(NOT actual STREQUAL expected)
+        message(FATAL_ERROR "Unexpected OriginGame trajectory: ${actual}")
+    endif()
+endfunction()
+
+if(NOT CMAKE_SCRIPT_MODE_FILE STREQUAL CMAKE_CURRENT_LIST_FILE)
+    return()
+endif()
+
 include("${engineSource}/cmake/Testing/TestWorkDirectory.cmake")
 _pangu_begin_test_run("${testRoot}")
 set(origin "${engineSource}/Projects/OriginGame")

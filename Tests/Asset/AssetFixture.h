@@ -141,7 +141,9 @@ struct Bundle
                     if (it == pack->Files.end() || it->second.size() > limit)
                     {
                         return std::unexpected(deployment::DeploymentError{
-                            .Code = deployment::DeploymentErrorCode::kLimit,
+                            // 与部署读取器一致。缺失是可缓存的读取故障，超限不进入失败缓存。
+                            .Code = it == pack->Files.end() ? deployment::DeploymentErrorCode::kPath
+                                                            : deployment::DeploymentErrorCode::kLimit,
                             .Field = "source",
                             .Member = std::string{name},
                         });

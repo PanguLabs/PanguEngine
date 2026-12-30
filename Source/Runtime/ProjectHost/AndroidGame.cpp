@@ -32,7 +32,15 @@
 #include "Deployment/Entry.h"
 #include "Deployment/FileSource.h"
 #include "StageStartup.h"
+#include <Check.h>
 #include <MappingIdentity.h>
+#include <android/asset_manager_jni.h>
+#ifdef PG_ORIGIN_ANDROID_OBSERVATION
+#include "MobileObservation.h"
+#include <RendererAccess.h>
+#include <RendererSession.h>
+#include <ScopeAccess.h>
+#endif
 #include <algorithm>
 #include <cstdint>
 #include <format>
@@ -107,6 +115,57 @@ namespace
 }
 
 #ifdef PG_PROJECT_STAGE_STARTUP
+#ifdef PG_ORIGIN_ANDROID_OBSERVATION
+// 仅测试副本装配。窗口代次和 Renderer 设备代次必须分别取样。
+class OriginObservation final : public MobileObservation
+{
+public:
+    explicit OriginObservation(renderer::RendererSession& session)
+        : Session(&session)
+    {
+    }
+    ~OriginObservation() override { BindMobileObservation(nullptr); }
+    OriginObservation(const OriginObservation&) = delete;
+    OriginObservation(OriginObservation&&) = delete;
+    OriginObservation& operator=(const OriginObservation&) = delete;
+    OriginObservation& operator=(OriginObservation&&) = delete;
+
+    void Loaded(ecs::World& /*world*/, std::span<const scene::InstanceBinding> /*published*/) noexcept override {}
+    void Advanced(ecs::World& /*world*/, double /*deltaSeconds*/) noexcept override {}
+    void Stopping() noexcept override {}
+    void Context(const void* /*system*/, std::uint64_t /*id*/) noexcept override {}
+    void Tick(std::int64_t /*nanoseconds*/, bool /*reset*/) noexcept override {}
+    void Record(std::string_view event) noexcept override
+    {
+        if (event.starts_with("touch "))
+        {
+            __android_log_write(ANDROID_LOG_INFO, "PanguApplication",
+                                std::format("stage-{} renderer={}", event, Session->OverlayDeviceGeneration()).c_str());
+            Touch = true;
+        }
+    }
+    void Presented(std::uint64_t generation, renderer::SurfaceId /*surface*/) noexcept override
+    {
+        const auto device = Session->OverlayDeviceGeneration();
+        if (Window != generation || Device != device || Touch)
+        {
+            __android_log_write(
+                ANDROID_LOG_INFO, "PanguApplication",
+                std::format("stage-present window={} renderer={} touch={:d}", generation, device, Touch).c_str());
+            Window = generation;
+            Device = device;
+            Touch = false;
+        }
+    }
+
+private:
+    renderer::RendererSession* Session;
+    std::uint64_t Window{};
+    std::uint64_t Device{};
+    bool Touch{};
+};
+#endif
+
 [[nodiscard]] deployment::Checked<deployment::Bytes> ReadPackageMember(AAssetManager* manager, std::string_view member,
                                                                        std::uint64_t limit)
 {
@@ -136,15 +195,71 @@ namespace
     return std::move(*bytes);
 }
 
-[[nodiscard]] Result<deployment::DeploymentView> ReadActivityStage(AAssetManager* manager)
+// AAssetManager_fromJava 的原生指针仅在对应的 Java 对象存活时有效。
+[[nodiscard]] Result<std::shared_ptr<AAssetManager>> RetainAssets(const ANativeActivity& activity)
+{
+    auto* const vm = activity.vm;
+    const auto attached = AttachActivityThread(*vm);
+    if (!attached)
+    {
+        return std::unexpected(attached.error());
+    }
+    void* current{};
+    PG_CHECK(vm->GetEnv(&current, JNI_VERSION_1_6) == JNI_OK, "Missing attached JNI environment");
+    auto* const env = static_cast<JNIEnv*>(current);
+    auto* const type = env->GetObjectClass(activity.clazz);
+    auto* const get =
+        type != nullptr ? env->GetMethodID(type, "getAssets", "()Landroid/content/res/AssetManager;") : nullptr;
+    auto* const local = get != nullptr ? env->CallObjectMethodA(activity.clazz, get, nullptr) : nullptr;
+    auto* const global = local != nullptr && env->ExceptionCheck() == JNI_FALSE ? env->NewGlobalRef(local) : nullptr;
+    auto* const manager = global != nullptr ? AAssetManager_fromJava(env, global) : nullptr;
+    const bool failed = env->ExceptionCheck() != JNI_FALSE || manager == nullptr;
+    if (failed)
+    {
+        env->ExceptionClear();
+        env->DeleteGlobalRef(global);
+    }
+    env->DeleteLocalRef(local);
+    env->DeleteLocalRef(type);
+    if (*attached)
+    {
+        vm->DetachCurrentThread();
+    }
+    if (failed)
+    {
+        return std::unexpected(module::MakeModuleError(module::ModuleError::kInvalidState));
+    }
+    return std::shared_ptr<AAssetManager>{
+        manager, [vm, global](AAssetManager*)
+        {
+            const auto detach = AttachActivityThread(*vm);
+            void* thread{};
+            PG_CHECK(detach && vm->GetEnv(&thread, JNI_VERSION_1_6) == JNI_OK, "Unable to release AssetManager");
+            static_cast<JNIEnv*>(thread)->DeleteGlobalRef(global);
+            if (*detach)
+            {
+                vm->DetachCurrentThread();
+            }
+#ifdef PG_ORIGIN_ANDROID_OBSERVATION
+            __android_log_write(ANDROID_LOG_INFO, "PanguApplication", "stage-provider-released");
+#endif
+        }};
+}
+
+[[nodiscard]] Result<deployment::DeploymentView> ReadActivityStage(const ANativeActivity& activity)
 {
     constexpr const char* kLogTag = "PanguApplication";
     if (kStageEntry != deployment::kEntryName)
     {
         return std::unexpected(module::MakeModuleError(module::ModuleError::kInvalidState));
     }
-    deployment::Source source{[manager](std::string_view member, std::uint64_t limit)
-                              { return ReadPackageMember(manager, member, limit); }};
+    auto manager = RetainAssets(activity);
+    if (!manager)
+    {
+        return std::unexpected(manager.error());
+    }
+    deployment::Source source{[retained = std::move(*manager)](std::string_view member, std::uint64_t limit)
+                              { return ReadPackageMember(retained.get(), member, limit); }};
     const deployment::Identity identity{.ProjectId = std::string{kStageProjectId}, .Target = std::string{kStageTarget}};
     auto view = deployment::OpenDeployment(std::move(source), identity, deployment::Layout::kBundle);
     if (!view)
@@ -254,7 +369,7 @@ Status RunAndroidProject(const ANativeActivity& activity, GraphicsApplicationPla
     {
         return std::unexpected(runId.error());
     }
-    auto stageView = ReadActivityStage(activity.assetManager);
+    auto stageView = ReadActivityStage(activity);
     if (!stageView)
     {
         return std::unexpected(stageView.error());
@@ -310,6 +425,21 @@ Status RunAndroidProject(const ANativeActivity& activity, GraphicsApplicationPla
     const auto run = [&](engine::EngineHost& host) -> Status
     {
 #ifdef PG_PROJECT_STAGE_STARTUP
+        // StageSession 先关闭管理器和读取任务，随后统一撤销包别名，最后由调用者关闭 Host。
+        struct PackageGuard
+        {
+            explicit PackageGuard(const deployment::Source& source)
+                : Reader(source)
+            {
+            }
+            PackageGuard(const PackageGuard&) = delete;
+            PackageGuard(PackageGuard&&) = delete;
+            PackageGuard& operator=(const PackageGuard&) = delete;
+            PackageGuard& operator=(PackageGuard&&) = delete;
+            deployment::Source Reader;
+            ~PackageGuard() { Reader.RetirePackage(); }
+        };
+        const PackageGuard guard{stageView->Source};
         std::string diagnostic;
         auto stage = project::StartStageSession(host, std::move(*stageView), *scene, {}, diagnostic);
         if (!stage)
@@ -318,6 +448,20 @@ Status RunAndroidProject(const ANativeActivity& activity, GraphicsApplicationPla
             return std::unexpected(stage.error());
         }
         LogStage(stage->Loaded, *scene, *runId);
+#ifdef PG_ORIGIN_ANDROID_OBSERVATION
+        const auto access = renderer::AcquireRenderer(host);
+        if (!access)
+        {
+            return std::unexpected(access.error());
+        }
+        const auto session = access->TryBorrow();
+        if (!session)
+        {
+            return std::unexpected(session.error());
+        }
+        OriginObservation observation{**session};
+        BindMobileObservation(&observation);
+#endif
         auto assets = std::move(stage->AssetFiles);
         auto assetRoot = std::move(stage->AssetRoot);
         const auto& recipe = stage->Loaded.Recipe;
@@ -329,6 +473,9 @@ Status RunAndroidProject(const ANativeActivity& activity, GraphicsApplicationPla
                                     .ShaderFiles = GameShaders(),
                                     .AssetRoot = std::move(assetRoot),
                                     .AssetFiles = std::move(assets),
+#ifdef PG_PROJECT_STAGE_STARTUP
+                                    .RequireSceneShaders = stage->RequiresSceneShaders(),
+#endif
                                 },
                                 recipe ? &*recipe : nullptr, mappings);
     };

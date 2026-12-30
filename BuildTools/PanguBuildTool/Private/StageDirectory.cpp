@@ -225,12 +225,13 @@ OpenRelative(Native directory, const fs::path& name, ACCESS_MASK access, ULONG m
 #endif
 }
 
-[[nodiscard]] std::optional<StageRenameResult> RenameFile(Native parent, const fs::path& from, const fs::path& to,
-                                                          StageRenameMode mode)
+[[nodiscard]] std::optional<StageRenameResult> RenameMember(Native parent, const fs::path& from, Native destination,
+                                                            const fs::path& to, StageMember kind, StageRenameMode mode)
 {
 #ifdef _WIN32
     const auto opened = OpenRelative(parent, from, FILE_READ_ATTRIBUTES | DELETE | SYNCHRONIZE, FILE_OPEN,
-                                     FILE_NON_DIRECTORY_FILE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE);
+                                     kind == StageMember::kDirectory ? FILE_DIRECTORY_FILE : FILE_NON_DIRECTORY_FILE,
+                                     FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE);
     if (!opened)
     {
         return std::nullopt;
@@ -238,7 +239,8 @@ OpenRelative(Native directory, const fs::path& name, ACCESS_MASK access, ULONG m
     auto* const handle = *opened;
     BY_HANDLE_FILE_INFORMATION info{};
     bool renamed{};
-    if (GetFileInformationByHandle(handle, &info) != 0 && info.nNumberOfLinks == 1 &&
+    if (GetFileInformationByHandle(handle, &info) != 0 &&
+        (kind == StageMember::kDirectory || info.nNumberOfLinks == 1) &&
         (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0)
     {
         const auto& name = to.native();
@@ -247,6 +249,7 @@ OpenRelative(Native directory, const fs::path& name, ACCESS_MASK access, ULONG m
         // Win32 接收对齐的变长结构。先复制固定头，再附加 UTF-16 目标名称。
         std::vector<std::max_align_t> storage((bytes + sizeof(std::max_align_t) - 1) / sizeof(std::max_align_t));
         FILE_RENAME_INFO rename{};
+        rename.RootDirectory = parent == destination ? nullptr : destination;
         // 替换模式允许仍持有旧入口句柄的读者完成读取。
         constexpr DWORD kReplaceExisting = 1;
         constexpr DWORD kPosixSemantics = 2;
@@ -266,22 +269,29 @@ OpenRelative(Native directory, const fs::path& name, ACCESS_MASK access, ULONG m
     const bool closed = CloseHandle(handle) != 0;
     return renamed ? std::optional{StageRenameResult{.Durable = closed}} : std::nullopt;
 #else
+    struct stat state{};
+    if (fstatat(parent, from.c_str(), &state, AT_SYMLINK_NOFOLLOW) != 0 ||
+        (kind == StageMember::kDirectory ? !S_ISDIR(state.st_mode) : !S_ISREG(state.st_mode) || state.st_nlink != 1))
+    {
+        return std::nullopt;
+    }
+    const auto sync = [&] { return fsync(destination) == 0 && (destination == parent || fsync(parent) == 0); };
     if (mode == StageRenameMode::kReplace)
     {
-        return renameat(parent, from.c_str(), parent, to.c_str()) == 0
-                   ? std::optional{StageRenameResult{.Durable = fsync(parent) == 0}}
+        return renameat(parent, from.c_str(), destination, to.c_str()) == 0
+                   ? std::optional{StageRenameResult{.Durable = sync()}}
                    : std::nullopt;
     }
 #if defined(__APPLE__)
-    const auto moved = renameatx_np(parent, from.c_str(), parent, to.c_str(), RENAME_EXCL);
+    const auto moved = renameatx_np(parent, from.c_str(), destination, to.c_str(), RENAME_EXCL);
 #else
-    const auto moved = syscall(SYS_renameat2, parent, from.c_str(), parent, to.c_str(), RENAME_NOREPLACE);
+    const auto moved = syscall(SYS_renameat2, parent, from.c_str(), destination, to.c_str(), RENAME_NOREPLACE);
 #endif
     if (moved != 0)
     {
         return std::nullopt;
     }
-    return StageRenameResult{.Durable = fsync(parent) == 0};
+    return StageRenameResult{.Durable = sync()};
 #endif
 }
 
@@ -426,15 +436,24 @@ ddc::Result<void> StageDirectory::Write(std::string_view name, std::span<const s
 ddc::Result<StageRenameResult> StageDirectory::Rename(std::string_view from, std::string_view to,
                                                       StageRenameMode mode) const
 {
-    if (!ValidName(from) || !ValidName(to) || from.contains('/') || to.contains('/'))
+    return MoveTo(from, *this, to, StageMember::kFile, mode);
+}
+
+ddc::Result<StageRenameResult> StageDirectory::MoveTo(std::string_view from, const StageDirectory& destination,
+                                                      std::string_view to, StageMember kind, StageRenameMode mode) const
+{
+    if (!ValidName(from) || !ValidName(to) || from.contains('/') || to.contains('/') ||
+        (kind != StageMember::kFile && (kind != StageMember::kDirectory || mode != StageRenameMode::kExclusive)))
     {
-        return Fail(Location, "提交文件需要同一目录下的规范成员名称");
+        return Fail(Location, "原子改名需要规范成员名称和正确类型");
     }
     const auto handle = file::BorrowFileDirectory(Source);
-    const auto renamed = handle ? RenameFile(*handle, Utf8Path(from), Utf8Path(to), mode) : std::nullopt;
+    const auto target = file::BorrowFileDirectory(destination.Source);
+    const auto renamed =
+        handle && target ? RenameMember(*handle, Utf8Path(from), *target, Utf8Path(to), kind, mode) : std::nullopt;
     if (!renamed)
     {
-        return Fail(Location / Utf8Path(to), "无法原子提交同目录成员");
+        return Fail(destination.Location / Utf8Path(to), "无法同卷原子提交成员");
     }
     return *renamed;
 }

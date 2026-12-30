@@ -1,3 +1,4 @@
+#include "../Asset/RenderFixture.h"
 #include "ProjectHost.h"
 #include "StageStartup.h"
 #include <ApplicationModule.h>
@@ -5,13 +6,17 @@
 #include <AssetManager.h>
 #include <AssetRef.h>
 #include <AssetSource.h>
+#include <AssetUpdate.h>
 #include <EcsModule.h>
 #include <EngineHost.h>
 #include <HostAssets.h>
 #include <InputModule.h>
 #include <ModuleError.h>
+#include <RendererAccess.h>
 #include <RendererModule.h>
+#include <RendererSession.h>
 #include <SceneAsset.h>
+#include <ScopeAccess.h>
 
 #include "Deployment/Catalog.h"
 #include "Deployment/CatalogSet.h"
@@ -42,6 +47,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -196,7 +202,8 @@ protected:
         }
         if (includeScene)
         {
-            auto edges = Json::array({Edge(kMeshId, "Mesh", SoftResources)});
+            auto edges = Json::array({Edge(kMeshId, "Mesh", SoftResources && !HardMesh)});
+            edges.at(0).at("subId") = MeshSubId;
             if (includeMaterialEdge)
             {
                 edges.push_back(Edge(kMaterialId, "Material", SoftResources));
@@ -205,6 +212,11 @@ protected:
                 Product(kSceneId, "Scene", "scene-recipe", kSceneMember, "/Game/scenes/game.scene", edges));
             plugin.push_back(
                 Product(kMeshId, "Mesh", "geometry-tf", kMeshMember, "/Plugins/example.overlay/meshes/cube.gltf"));
+            plugin.back().at("subId") = MeshSubId;
+            if (MeshSubId != 0)
+            {
+                plugin.back().erase("key");
+            }
             plugin.push_back(Product(kMaterialId, "Material", "material-recipe", kMaterialMember,
                                      "/Materials/base.material",
                                      Json::array({Edge(kTextureId, "Texture", SoftResources)})));
@@ -274,12 +286,12 @@ protected:
                                                         {
                                                             .Id = scene::kSceneMeshField,
                                                             .Type = scene::kSceneResourceKeyType,
-                                                            .Data = scene::ResourceKey{"0"},
+                                                            .Data = scene::ResourceKey{.Value = "0"},
                                                         },
                                                         {
                                                             .Id = scene::kSceneMaterialField,
                                                             .Type = scene::kSceneResourceKeyType,
-                                                            .Data = scene::ResourceKey{"1"},
+                                                            .Data = scene::ResourceKey{.Value = "1"},
                                                         },
                                                     },
                                             },
@@ -309,7 +321,7 @@ protected:
         const auto ordinary = scene::EncodeRecipe(recipe);
         ASSERT_TRUE(ordinary);
         const auto policy = SoftResources ? 1U : 0U;
-        const auto mesh = Json::array({kMeshId, 0U, 6U, policy, 0U, 0U});
+        const auto mesh = Json::array({kMeshId, MeshSubId, 6U, HardMesh ? 0U : policy, 0U, 0U});
         const auto material = Json::array({kMaterialId, 0U, 4U, policy, 0U, 0U});
         const auto texture = Json::array({kTextureId, 0U, 7U, policy, 0U, 0U});
         auto rows = Json::array({mesh});
@@ -319,7 +331,7 @@ protected:
         }
         Put(kProjectDir, kSceneMember, Cbor(Json::array({"PGSCENE", 1U, *ordinary, rows})));
         Put(kPluginDir, kMaterialMember, Cbor(Json::array({"PGMATERIAL", 1U, kMaterialId, texture})));
-        Put(kPluginDir, kMeshMember, ToBytes("mesh"));
+        Put(kPluginDir, kMeshMember, ToBytes(asset::test::Triangle()));
         Put(kPluginDir, kTextureMember, ToBytes("texture"));
     }
 
@@ -331,12 +343,52 @@ protected:
         .InitialMappings = {{.Id = kGame, .Priority = -2}},
     };
     bool SoftResources{};
+    bool HardMesh{};
+    unsigned MeshSubId{};
     Json Index;
     std::map<std::string, Bytes, std::less<>> Files;
     std::map<std::string, unsigned, std::less<>> Reads;
     std::string Diagnostic;
     // NOLINTEND(cppcoreguidelines-non-private-member-variables-in-classes)
 };
+
+TEST_F(StageStartup, HandwrittenGameKeys)
+{
+    Entry entry{};
+    entry.Identity = kIdentity;
+    entry.Root = kBundleRoot;
+    entry.Startup.Window = Settings.Window;
+    Put(kProjectDir, kMeshMember, ToBytes(asset::test::Triangle()));
+    Put(kProjectDir, kTextureMember, ToBytes("pixels"));
+    const auto mesh = Product(kMeshId, "Mesh", "geometry-tf", kMeshMember, "/Game/meshes/right-panel.gltf");
+    const auto texture = Product(kTextureId, "Texture", "dds", kTextureMember, "/Game/textures/tile.png");
+    StoreCatalog(entry, "Project", "Project", kProjectDir, Json::array({mesh, texture}), {kMeshMember, kTextureMember});
+    StoreCatalog(entry, "ProjectPlugin/example.overlay", "example.overlay", kPluginDir, Json::array(), {});
+    auto bytes = EncodeEntry(entry);
+    ASSERT_TRUE(bytes);
+    Files["current.json"] = std::move(*bytes);
+    auto view = Open();
+    ASSERT_TRUE(view) << view.error().Field;
+    const auto loaded = ReadStageStartup(std::move(*view), "retained-scene", Diagnostic);
+    ASSERT_TRUE(loaded) << Diagnostic;
+    EXPECT_FALSE(loaded->Recipe);
+    EXPECT_TRUE(loaded->AssetFiles.contains("Meshes/right-panel.gltf"));
+    EXPECT_TRUE(loaded->AssetFiles.contains("Textures/tile.png"));
+    EXPECT_FALSE(loaded->AssetFiles.contains("Meshes/RIGHT-PANEL.gltf"));
+    EXPECT_FALSE(loaded->AssetFiles.contains("Textures/Tile.png"));
+
+    entry.Install.Owners.clear();
+    entry.Catalogs.clear();
+    Put(kPluginDir, kMeshMember, ToBytes(asset::test::Triangle()));
+    const auto duplicate = Product(kMaterialId, "Mesh", "geometry-tf", kMeshMember, "/Game/Meshes/right-panel.gltf");
+    StoreCatalog(entry, "Project", "Project", kProjectDir, Json::array({mesh}), {kMeshMember});
+    StoreCatalog(entry, "ProjectPlugin/example.overlay", "example.overlay", kPluginDir, Json::array({duplicate}),
+                 {kMeshMember});
+    bytes = EncodeEntry(entry);
+    ASSERT_TRUE(bytes);
+    Files["current.json"] = std::move(*bytes);
+    EXPECT_FALSE(Open());
+}
 
 TEST_F(StageStartup, SharedSessionReadsIndexOnceAndRollsBack)
 {
@@ -577,29 +629,134 @@ TEST_F(StageStartup, SoftMaterialIsVerifiedOnlyForForge)
         EXPECT_EQ(assets.Manager().Inspect().Decodes, 1U);
         EXPECT_FALSE(Reads.contains(material));
         const auto game = LoadStageStartup(assets, Settings, "Scenes/game.scene", Diagnostic);
-        EXPECT_EQ(Reads[material], 1U);
-        const auto stats = assets.Manager().Inspect();
-        EXPECT_EQ(stats.CpuReservations, 2U);
-        EXPECT_EQ(stats.PhysicalReads, 2U);
-        EXPECT_EQ(stats.HashChecks, test == Case::kMissing ? 1U : 2U);
-        EXPECT_EQ(stats.Decodes, test == Case::kMissing || test == Case::kCorrupt ? 1U : 2U);
-        EXPECT_FALSE(Reads.contains(std::string{kPluginDir} + std::string{kTextureMember}));
-        if (test != Case::kValid)
-        {
-            EXPECT_FALSE(game);
-            EXPECT_NE(Diagnostic.find(kMaterialMember), std::string::npos) << Diagnostic;
-            continue;
-        }
         ASSERT_TRUE(game) << Diagnostic;
-        const auto& recipe = game->Recipe;
+        EXPECT_EQ(Reads[material], 0U);
+        EXPECT_EQ(assets.Manager().Inspect().Decodes, 1U);
+        EXPECT_FALSE(Reads.contains(std::string{kPluginDir} + std::string{kTextureMember}));
+
+        auto legacy = Open();
+        ASSERT_TRUE(legacy);
+        const auto checked = ReadStageStartup(std::move(*legacy), "Scenes/game.scene", Diagnostic);
+        EXPECT_EQ(checked.has_value(), test == Case::kValid);
+        if (!checked)
+        {
+            EXPECT_NE(Diagnostic.find(kMaterialMember), std::string::npos) << Diagnostic;
+        }
+    }
+    ASSERT_TRUE(CloseProjectHost(host));
+}
+
+TEST_F(StageStartup, TypedSoftAndHard)
+{
+    const auto queries = StageQueries(std::array{
+        ecs::QueryEcsModule,
+        input::QueryInputModule,
+        renderer::QueryRendererModule,
+        app::QueryApplicationModule,
+    });
+    engine::EngineHost host;
+    ASSERT_TRUE(StartProjectHost(host, {}, queries));
+    Settings.Mappings.clear();
+    Settings.InitialMappings.clear();
+    SoftResources = true;
+    for (const bool hard : {false, true})
+    {
+        // 内建 GeometryTF 解码器仅接纳主产品，非零 SubId 用未加载的 Soft 引用验证。
+        MeshSubId = hard ? 0U : 3U;
+        HardMesh = hard;
+        ASSERT_NO_FATAL_FAILURE(StoreScene());
+        ASSERT_NO_FATAL_FAILURE(Publish(false, true));
+        auto view = Open();
+        ASSERT_TRUE(view) << view.error().Field;
+        Reads.clear();
+        const auto session = StartStageSession(host, std::move(*view), "Scenes/game.scene", {}, Diagnostic);
+        ASSERT_TRUE(session) << Diagnostic;
+        const auto softRenderReads = Reads[std::string{kPluginDir} + std::string{kMaterialMember}] +
+                                     Reads[std::string{kPluginDir} + std::string{kTextureMember}];
+        EXPECT_EQ(softRenderReads, 0U);
+        const auto hardRequiredReads = Reads[std::string{kPluginDir} + std::string{kMeshMember}];
+        EXPECT_EQ(hardRequiredReads, hard ? 1U : 0U);
+        auto access = renderer::AcquireRenderer(host);
+        ASSERT_TRUE(access);
+        const auto renderer = access->TryBorrow();
+        ASSERT_TRUE(renderer);
+        const auto headlessDevices = (*renderer)->OverlayDeviceGeneration();
+        EXPECT_EQ(headlessDevices, 0U);
+        const auto& recipe = session->Loaded.Recipe;
         if (!recipe)
         {
-            FAIL() << "缺少包含材质的场景";
+            FAIL() << "缺少场景";
         }
-        EXPECT_EQ(assets.Manager().Inspect().Decodes, 2U);
+        EXPECT_FALSE(scene::EncodeRecipe(*recipe));
         const auto& fields = recipe->Instances.front().Nodes.front().Components.front().Fields;
-        EXPECT_EQ(std::get<scene::ResourceKey>(fields.at(1).Data).Value,
-                  "/Plugins/example.overlay/textures/albedo.png");
+        const auto& mesh = std::get<scene::ResourceKey>(fields.at(0).Data);
+        const auto& material = std::get<scene::ResourceKey>(fields.at(1).Data);
+        EXPECT_TRUE(mesh.Value.empty());
+        EXPECT_TRUE(material.Value.empty());
+        if (!mesh.Product || !material.Product)
+        {
+            FAIL() << "场景丢失产品身份";
+        }
+        const auto& meshProduct = *mesh.Product;
+        EXPECT_EQ(meshProduct.SubId, hard ? 0U : 3U);
+        EXPECT_EQ(meshProduct.Asset, asset::test::Id(4).Asset.Bytes);
+        EXPECT_EQ(meshProduct.Kind, "Mesh");
+        EXPECT_EQ(meshProduct.Load, hard ? scene::ResourceLoad::kHard : scene::ResourceLoad::kSoft);
+        EXPECT_EQ(meshProduct.Location, scene::ResourceLocation::kLocal);
+        EXPECT_EQ(material.Product->Kind, "Material");
+        EXPECT_EQ(material.Product->Asset, asset::test::Id(5).Asset.Bytes);
+        EXPECT_EQ(material.Product->Load, scene::ResourceLoad::kSoft);
+    }
+    ASSERT_TRUE(CloseProjectHost(host));
+}
+
+TEST_F(StageStartup, RefreshPreservesMappingsAndSelectedScene)
+{
+    const auto queries = StageQueries(std::array{
+        ecs::QueryEcsModule,
+        input::QueryInputModule,
+        renderer::QueryRendererModule,
+        app::QueryApplicationModule,
+    });
+    engine::EngineHost host;
+    ASSERT_TRUE(StartProjectHost(host, {}, queries));
+    SoftResources = true;
+    ASSERT_NO_FATAL_FAILURE(StoreScene());
+    ASSERT_NO_FATAL_FAILURE(Publish(true, true));
+    {
+        auto view = Open();
+        ASSERT_TRUE(view) << view.error().Field;
+        auto session = StartStageSession(host, std::move(*view), "Scenes/game.scene", {}, Diagnostic);
+        ASSERT_TRUE(session) << Diagnostic;
+        const auto first = session->View;
+        auto offThread = Open();
+        ASSERT_TRUE(offThread);
+        const auto readsBefore = Reads;
+        std::jthread([&] { EXPECT_FALSE(session->Refresh(std::move(*offThread), asset::UpdateReason::kRefresh)); })
+            .join();
+        EXPECT_EQ(Reads, readsBefore);
+        const auto refresh = [&](bool accept)
+        {
+            auto next = Open();
+            ASSERT_TRUE(next) << next.error().Field;
+            EXPECT_EQ(session->Refresh(std::move(*next), asset::UpdateReason::kMigration).has_value(), accept);
+            EXPECT_EQ(session->View == first, !accept);
+            EXPECT_EQ(session->Loaded.Scene.Revision(), 1U);
+            EXPECT_EQ(session->Loaded.MappingHandles.front().Revision(), 1U);
+            EXPECT_EQ(session->Loaded.Mappings.InitialMappings.front().Priority, -2);
+        };
+        Index.at("initialMappings").at(0).at("priority") = 0;
+        ASSERT_NO_FATAL_FAILURE(Publish(true, true));
+        ASSERT_NO_FATAL_FAILURE(refresh(false));
+        Index.at("initialMappings").at(0).at("priority") = -2;
+        ASSERT_NO_FATAL_FAILURE(Publish(true, false));
+        ASSERT_NO_FATAL_FAILURE(refresh(false));
+        ASSERT_NO_FATAL_FAILURE(StoreScene(SceneCase::kReordered));
+        ASSERT_NO_FATAL_FAILURE(Publish(true, true));
+        ASSERT_NO_FATAL_FAILURE(refresh(false));
+        ASSERT_NO_FATAL_FAILURE(StoreScene());
+        ASSERT_NO_FATAL_FAILURE(Publish(true, true));
+        ASSERT_NO_FATAL_FAILURE(refresh(true));
     }
     ASSERT_TRUE(CloseProjectHost(host));
 }

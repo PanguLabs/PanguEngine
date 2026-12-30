@@ -3,6 +3,7 @@
 #include <AssetHandle.h>
 #include <AssetIdentityTypes.h>
 #include <AssetLoadHandle.h>
+#include <AssetLoader.h>
 #include <AssetSource.h>
 #include <AssetUpdate.h>
 #include <ModuleIdentity.h>
@@ -90,6 +91,10 @@ public:
     // 仅在宿主安全点调用。参与方由宿主持有，过期后不再接收新提案。
     // 同一实例只可登记在一个管理器的一个产品上。原管理器撤销准备并关闭登记后可重新登记。
     [[nodiscard]] Status AddUpdateParticipant(ProductId id, std::shared_ptr<UpdateParticipant> participant);
+    // 每个管理器登记一个整组参与方，空弱引用撤销。存在待决票据时不可变更。
+    [[nodiscard]] Status SetGroupParticipant(std::weak_ptr<GroupParticipant> participant);
+    // 仅宿主安全点。同步重读已驻留产品当前接纳的 Main 0，块租约归还前会阻止关闭。
+    [[nodiscard]] Result<BlockLease> ReopenBlock(ProductId id);
     [[nodiscard]] Result<UpdateTicket> PrepareUpdate(AssetSource source, UpdateReason reason);
     // 有独立组通过时返回票据。Commit 消费票据并报告首个组错误，已通过的组仍然提交。
     [[nodiscard]] Status CommitUpdate(UpdateTicket ticket);
@@ -108,6 +113,9 @@ public:
     [[nodiscard]] Result<AssetLoadHandle> LoadBatch(std::span<const LoadSpec> specs, BatchPolicy policy,
                                                     LoadOptions options);
     [[nodiscard]] Result<AssetLoadHandle> Retry(const LoadReport& failure, LoadOptions options);
+    // 仅在宿主安全点查询本管理器签发的报告。失败已被替代或临时阻塞解除时可重新求值。
+    // 不发起加载、不持有载荷，也不授予同源重试权限。
+    [[nodiscard]] bool ShouldRefreshFailure(const LoadReport& failure) const;
     // 每次最多领取 limit 份请求的通知（含空通知）。回调中可提交和释放，禁止重入推进。
     [[nodiscard]] Result<std::size_t> Pump(std::size_t limit);
     // 仅宿主执行退役和回收。快照可从任意线程获取，不延长载荷寿命。

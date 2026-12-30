@@ -1,5 +1,6 @@
 #pragma once
 
+#include "RenderDefaults.h"
 #include <DerivedDataCache.h>
 #include <cstdint>
 #include <filesystem>
@@ -24,6 +25,7 @@ namespace cook_request
 {
 using Json = nlohmann::json;
 
+[[nodiscard]] Json ParseRequest(std::string_view text);
 [[nodiscard]] std::optional<std::string> ReadRequest(const std::filesystem::path& path);
 [[nodiscard]] const Json& Field(const Json& row, std::string_view key);
 [[nodiscard]] std::string_view String(const Json& row);
@@ -34,7 +36,7 @@ using Json = nlohmann::json;
 [[nodiscard]] std::optional<asset_tools::AssetScope> ReadScope(const Json& row);
 
 // 解析对象和嵌套借用存储必须在同步接收方返回前保持有效。
-using CookRequestSink = std::function<ddc::Result<void>(BuiltinCookRequest)>;
+using CookRequestSink = std::function<ddc::Result<void>(BuiltinCookRequest, std::optional<RenderDefaults>)>;
 [[nodiscard]] ddc::Result<void> WithCookRequest(const Json& root, const std::filesystem::path& source,
                                                 const CookRequestSink& accept);
 } // namespace cook_request

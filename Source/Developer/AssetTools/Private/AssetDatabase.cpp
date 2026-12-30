@@ -854,13 +854,17 @@ template <typename Value>
         }
     }
     auto resources = Json::array();
-    for (const auto& resource : context.ResourceFields)
+    // 内置字段的默认策略也影响场景和预制体，不能沿用旧策略的缓存结果。
+    for (const auto schemas : {BuiltinResourceFields(), context.ResourceFields})
     {
-        resources.push_back(
-            Row(EncodeId(resource.Component), EncodeId(resource.Field), std::to_underlying(resource.ExpectedKind),
+        for (const auto& resource : schemas)
+        {
+            resources.push_back(Row(
+                EncodeId(resource.Component), EncodeId(resource.Field), std::to_underlying(resource.ExpectedKind),
                 std::to_underlying(resource.Defaults.Load), std::to_underlying(resource.Defaults.Location),
                 std::to_underlying(resource.Defaults.Scope), EncodeOptional(resource.AllowedOverrides.Load),
                 EncodeOptional(resource.AllowedOverrides.Location), EncodeOptional(resource.AllowedOverrides.Scope)));
+        }
     }
     const auto input =
         context.SceneSchemaInput == nullptr ? Json(nullptr) : EncodeStamp(Stamp(*context.SceneSchemaInput));

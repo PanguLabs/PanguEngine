@@ -1,6 +1,8 @@
 #include "SceneResourceBinding.h"
 #include <WorldRenderScene.h>
 
+#include <AssetLoadHandle.h>
+#include <AssetRecipeEnvelope.h>
 #include <Error.h>
 #include <FailureContext.h>
 #include <HostServiceAccess.h>
@@ -27,6 +29,7 @@
 #include <flecs.h>
 #include <map>
 #include <memory>
+#include <optional>
 #include <print>
 #include <set>
 #include <utility>
@@ -75,32 +78,37 @@ Status WorldRenderScene::Declare(module::RegistrationContext& registration, modu
     };
     return registration.DeclareFactory(
         declaration, service::Scope::kWorld,
-        module::ScopeFactory{
-            [](module::ScopeBuildContext& context) noexcept -> Status
-            {
-                const auto world = context.Dependency<ecs::World>(ecs::kEcsWorldDeclaration);
-                if (!world)
-                {
-                    return std::unexpected(world.error());
-                }
-                (*world)->Native().component<WorldMeshInstance>();
-                (*world)->Native().component<scene::SceneRenderable>();
-                const auto owned = context.Own(
-                    std::unique_ptr<WorldRenderScene>{new WorldRenderScene(context.Scope())},
-                    module::ScopeHooks<WorldRenderScene>{
-                        .RequestStop = [](WorldRenderScene& bridge) noexcept { bridge.Stopping = true; },
-                        .PollStopped = [](WorldRenderScene& bridge, FailureContext&) noexcept -> Status
-                        {
-                            if (bridge.Scene == renderer::SceneId{})
-                            {
-                                return {};
-                            }
-                            const auto session = bridge.SessionAccess.TryBorrow();
-                            return session ? bridge.Detach(**session) : Status{std::unexpected(session.error())};
-                        },
-                    });
-                return owned ? Status{} : std::unexpected(owned.error());
-            }},
+        module::ScopeFactory{[](module::ScopeBuildContext& context) noexcept -> Status
+                             {
+                                 const auto world = context.Dependency<ecs::World>(ecs::kEcsWorldDeclaration);
+                                 if (!world)
+                                 {
+                                     return std::unexpected(world.error());
+                                 }
+                                 (*world)->Native().component<WorldMeshInstance>();
+                                 (*world)->Native().component<scene::SceneRenderable>();
+                                 const auto owned = context.Own(
+                                     std::unique_ptr<WorldRenderScene>{new WorldRenderScene(context.Scope())},
+                                     module::ScopeHooks<WorldRenderScene>{
+                                         .RequestStop =
+                                             [](WorldRenderScene& bridge) noexcept
+                                         {
+                                             bridge.Stopping = true;
+                                             bridge.Resources->Assets().Unregister();
+                                         },
+                                         .PollStopped = [](WorldRenderScene& bridge, FailureContext&) noexcept -> Status
+                                         {
+                                             if (bridge.Scene == renderer::SceneId{})
+                                             {
+                                                 return {};
+                                             }
+                                             const auto session = bridge.SessionAccess.TryBorrow();
+                                             return session ? bridge.Detach(**session)
+                                                            : Status{std::unexpected(session.error())};
+                                         },
+                                     });
+                                 return owned ? Status{} : std::unexpected(owned.error());
+                             }},
         kDependencies, "World render scene");
 }
 
@@ -138,6 +146,10 @@ Status WorldRenderScene::Bind(const engine::EngineHost& host, renderer::SceneId 
     {
         return ready;
     }
+    if (const auto assets = Resources->Assets().Bind(host, *world); !assets)
+    {
+        return assets;
+    }
     Scene = scene;
     WorldAccess = *world;
     SessionAccess = *session;
@@ -147,6 +159,15 @@ Status WorldRenderScene::Bind(const engine::EngineHost& host, renderer::SceneId 
 Status WorldRenderScene::Sync(ecs::World& world, renderer::RendererSession& session) noexcept
 {
     return SyncImpl(world, session, nullptr);
+}
+
+Status WorldRenderScene::RetryAsset(const asset::LoadReport& failure) noexcept
+{
+    if (Stopping || Scene == renderer::SceneId{})
+    {
+        return InvalidBinding();
+    }
+    return Resources->Assets().RetryAsset(failure);
 }
 
 Status WorldRenderScene::SyncWithDiagnostics(ecs::World& world, renderer::RendererSession& session,
@@ -166,6 +187,11 @@ Status WorldRenderScene::SyncImpl(ecs::World& world, renderer::RendererSession& 
         return InvalidBinding();
     }
     if (const auto ready = session.SetSceneSyncComplete(Scene, false); !ready)
+    {
+        return ready;
+    }
+
+    if (const auto ready = Resources->Assets().BeginSync(); !ready)
     {
         return ready;
     }
@@ -205,10 +231,13 @@ Status WorldRenderScene::SyncImpl(ecs::World& world, renderer::RendererSession& 
             ++it;
             continue;
         }
+        Resources->Assets().Commit(it->first, false);
         it = Instances.erase(it);
     }
+    std::optional<SceneResourceFailure> fallback;
     for (const auto& [entity, source] : desired)
     {
+        bool typed = false;
         renderer::InstanceDesc value;
         if (const auto* manual = std::get_if<renderer::InstanceDesc>(&source))
         {
@@ -217,17 +246,46 @@ Status WorldRenderScene::SyncImpl(ecs::World& world, renderer::RendererSession& 
         else
         {
             const auto& renderable = *std::get<const scene::SceneRenderable*>(source);
+            typed = renderable.Mesh.Product.has_value();
+            Resources->Assets().Select(entity);
+            auto* diagnostic = resourceFailure != nullptr && !*resourceFailure ? resourceFailure : nullptr;
             const auto resolved =
                 world.Scenes()
                     .WorldTransform(native.entity(entity))
                     .and_then([&](const auto& transform)
-                              { return Resources->Resolve(session, Scene, renderable, transform, resourceFailure); });
+                              { return Resources->Resolve(session, Scene, renderable, transform, diagnostic); });
+            // 已替代的诊断不能占用后续阻断失败的重试凭证。
+            if (diagnostic != nullptr && *diagnostic && (resolved || (*diagnostic)->Cause != resolved.error()))
+            {
+                if (resolved && !fallback)
+                {
+                    fallback = std::move(*diagnostic);
+                }
+                diagnostic->reset();
+            }
             if (!resolved)
             {
                 const auto error = resolved.error();
-                std::println(stderr, "WorldRenderScene entity={} mesh={} material={} domain={:x} code={}", entity,
-                             renderable.Mesh.Value, renderable.Material.Value, error.Domain().Value(), error.Code());
-                if (outcome)
+                if (!typed)
+                {
+                    std::println(stderr, "WorldRenderScene entity={} mesh={} material={} domain={:x} code={}", entity,
+                                 renderable.Mesh.Value, renderable.Material.Value, error.Domain().Value(),
+                                 error.Code());
+                }
+                else if (const auto* report = Resources->Assets().TakeNewFailure())
+                {
+                    std::println(stderr,
+                                 "WorldRenderScene origin={} manager={} domain={} batch={} product={}:{} "
+                                 "generation={} revision={} attempt={} stage={} member={} expected={} actual={} "
+                                 "cause={:x}:{}",
+                                 report->Requested.Origin, Resources->Assets().ManagerInstance(), report->Domain,
+                                 report->Batch, deployment::recipe::IdText(report->Id.Asset.Bytes), report->Id.SubId,
+                                 report->Generation, report->Revision, report->Attempt,
+                                 static_cast<unsigned>(report->Stage), report->Member, report->ExpectedKind,
+                                 report->ActualKind, error.Domain().Value(), error.Code());
+                }
+                if (outcome || outcome.error() == renderer::MakeRendererError(renderer::RendererStage::kScene,
+                                                                              renderer::RendererError::kBusy))
                 {
                     outcome = std::unexpected(error);
                 }
@@ -245,6 +303,7 @@ Status WorldRenderScene::SyncImpl(ecs::World& world, renderer::RendererSession& 
             else
             {
                 ReportFailure(outcome, Scene, entity, value, added.error());
+                continue;
             }
         }
         else if (existing->second.Value != value)
@@ -256,8 +315,10 @@ Status WorldRenderScene::SyncImpl(ecs::World& world, renderer::RendererSession& 
             else
             {
                 ReportFailure(outcome, Scene, entity, value, updated.error());
+                continue;
             }
         }
+        Resources->Assets().Commit(entity, typed);
     }
     std::set<renderer::MeshId> meshes;
     std::set<renderer::MaterialId> materials;
@@ -266,10 +327,19 @@ Status WorldRenderScene::SyncImpl(ecs::World& world, renderer::RendererSession& 
         meshes.insert(entry.second.Value.Mesh);
         materials.insert(entry.second.Value.Material);
     }
+    const auto retired = Resources->Assets().Sweep(session, Scene, meshes, materials);
     const auto swept = Resources->Sweep(session, Scene, meshes, materials);
+    if (outcome && !retired)
+    {
+        return retired;
+    }
     if (outcome && !swept)
     {
         return swept;
+    }
+    if (outcome && resourceFailure != nullptr && fallback)
+    {
+        *resourceFailure = std::move(fallback);
     }
     return outcome ? session.SetSceneSyncComplete(Scene, true) : outcome;
 }
@@ -296,6 +366,10 @@ Status WorldRenderScene::Detach(renderer::RendererSession& session) noexcept
         return retired;
     }
     Instances.clear();
+    if (const auto detached = Resources->Assets().Detach(session, Scene); !detached)
+    {
+        return detached;
+    }
     if (const auto swept = Resources->Sweep(session, Scene, {}, {}); !swept)
     {
         return swept;

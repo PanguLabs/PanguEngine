@@ -418,7 +418,25 @@ void LoadGraph::Fail(const Waiters& waiting, const LoadReport& report)
     {
         if (entry->Waiting())
         {
-            entry->FinishLocked(Plans.at(entry->Serial).Describe(Records, report));
+            const auto& plan = Plans.at(entry->Serial);
+            auto result = plan.Describe(Records, report);
+            if (report.Failure == MakeAssetError(AssetError::kLimitExceeded) ||
+                report.Failure == MakeAssetError(AssetError::kCapacityExhausted))
+            {
+                // 同一失败成员可由不同入口请求。撤销其他成员前按各自的 Hard 计划记录重试需求。
+                for (const auto id : plan.Order)
+                {
+                    const auto* record = Records.Find(id);
+                    if (id == report.Id || (record != nullptr && record->Current))
+                    {
+                        continue;
+                    }
+                    const auto found = Active.find(id);
+                    const auto bytes = found == Active.end() ? 0 : found->second->ColdBytes;
+                    result.ColdPeers.push_back({.Id = id, .Bytes = bytes});
+                }
+            }
+            entry->FinishLocked(std::move(result));
         }
     }
 }

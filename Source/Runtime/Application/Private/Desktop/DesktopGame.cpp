@@ -1,4 +1,7 @@
 #include "DesktopGame.h"
+#ifdef PG_ORIGIN_ASSET_OBSERVATION
+#include "OriginAssetObservation.h"
+#endif
 #include "../GameEntryAccess.h"
 #include "../GraphicsApplication.h"
 #include "DesktopDrawable.h"
@@ -219,6 +222,12 @@ Status DesktopGame::Run(renderer::RendererSession& session, GameEntry& entry, re
         if (result)
         {
             result = Frames(graphics, entry);
+#ifdef PG_ORIGIN_ASSET_OBSERVATION
+            if (const auto retired = project::FinishOriginObservation(); !retired && result)
+            {
+                result = retired;
+            }
+#endif
         }
         surface.BindRequests(nullptr);
         // Stop 在原生窗口仍有效时撤销捕获和相对模式。
@@ -433,7 +442,16 @@ Status DesktopGame::Frames(GraphicsApplication& graphics, GameEntry& entry)
             {
                 continue;
             }
-            const auto frame = graphics.Frame(entry, *drawable);
+#ifdef PG_ORIGIN_ASSET_OBSERVATION
+            const auto selected = project::OriginDrawEntry(entry);
+            if (!selected)
+            {
+                return std::unexpected(selected.error());
+            }
+            const auto frame = graphics.Frame(**selected, *drawable);
+#else
+        const auto frame = graphics.Frame(entry, *drawable);
+#endif
             if (!frame)
             {
                 if (!renderer::IsSurfaceRetirementPending(frame.error()))

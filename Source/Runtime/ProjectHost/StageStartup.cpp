@@ -10,12 +10,16 @@
 #include "GameInputAssets.h"
 #include "GameSceneRecipe.h"
 #include "ProjectSelection.h"
+#include <AssetError.h>
 #include <AssetIdentityTypes.h>
+#include <AssetManager.h>
 #include <AssetRef.h>
 #include <AssetSource.h>
+#include <AssetUpdate.h>
 #include <HostAssets.h>
-#include <RenderAssets.h>
+#include <MappingAsset.h>
 #include <SceneAsset.h>
+#include <TaskError.h>
 #include <memory>
 
 #include <Error.h>
@@ -25,6 +29,7 @@
 #include <SceneContent.h>
 #include <SceneContentTypes.h>
 #include <algorithm>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -35,8 +40,10 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <tuple>
 #include <utility>
+#include <vector>
 
 namespace pg::project
 {
@@ -284,6 +291,14 @@ using Resources = std::map<Resource, std::size_t>;
         {
             const auto key = product.Key->substr(kGameMount.size());
             files.emplace(key, member);
+            // Catalog 已在所有域拒绝大小写折叠后的重复键。只恢复旧手写入口约定的目录拼写。
+            if ((product.Kind == "Mesh" && key.starts_with("meshes/")) ||
+                (product.Kind == "Texture" && key.starts_with("textures/")))
+            {
+                auto direct = key;
+                direct.front() = product.Kind == "Mesh" ? 'M' : 'T';
+                files.emplace(std::move(direct), member);
+            }
             if (product.Kind == "Scene" && key.ends_with(".scene"))
             {
                 auto alias = key;
@@ -321,63 +336,42 @@ using Resources = std::map<Resource, std::size_t>;
     return found != nullptr && found->Kind == "Scene" ? found : nullptr;
 }
 
-// Scene 不主动加载 Soft 引用。Forge 消费材质时才向管理器取得经 Loader 校验的纹理身份。
-[[nodiscard]] Result<asset::ProductId> LoadBaseColor(app::HostAssets& assets, asset::ProductId material)
-{
-    const auto handle = asset::AssetRef<app::MaterialAsset>(material).LoadSynchronous(assets.Manager());
-    if (!handle)
-    {
-        return std::unexpected(handle.error());
-    }
-    const auto value = handle->Borrow();
-    if (!value)
-    {
-        return std::unexpected(value.error());
-    }
-    return (*value)->BaseColor.GetProductId();
-}
-
-// 旧 Forge 入口消费文件键，产品的引用表和令牌保持不可变。这里只重写交给 Game 的副本。
-[[nodiscard]] Status BindForgeKeys(app::HostAssets& assets, const ecs::SceneAsset& sceneAsset,
-                                   scene::SceneRecipe& recipe, std::string& diagnostic)
+// 令牌只属于磁盘 Recipe。向 Game 投影副本，不改写已借用的场景。
+[[nodiscard]] Status BindProducts(const ecs::SceneAsset& sceneAsset, scene::SceneRecipe& recipe,
+                                  std::string& diagnostic)
 {
     std::size_t next{};
-    Status status;
     const auto bound = scene::VisitSceneResources(
         recipe,
         [&](scene::ResourceKey& token, std::string_view expected)
         {
-            if (next >= sceneAsset.Resources.size())
+            if (next >= sceneAsset.Resources.size() || token.Product)
             {
                 return false;
             }
             const auto& resource = sceneAsset.Resources.at(next++);
-            const auto* product = assets.Source().FindProduct(resource.Id);
-            if (product != nullptr && expected == "Material")
-            {
-                const auto texture = LoadBaseColor(assets, resource.Id);
-                if (!texture)
-                {
-                    diagnostic = std::format("{}: 材质加载失败 (code={})", product->Member, texture.error().Code());
-                    status = std::unexpected(texture.error());
-                    return false;
-                }
-                product = assets.Source().FindProduct(*texture);
-            }
-            if (product == nullptr)
+            if (resource.Scope != asset::ReferenceScope::kRuntime || resource.Id.Asset == asset::AssetId{} ||
+                resource.Kind.empty() || (!expected.empty() && resource.Kind != expected))
             {
                 return false;
             }
-            token.Value = product->Key ? *product->Key
-                                       : "asset:" + deployment::recipe::IdText(product->Id.Asset.Bytes) + "/" +
-                                             std::to_string(product->Id.SubId);
+            token.Value.clear();
+            token.Product.emplace(scene::ResourceProduct{
+                .Asset = resource.Id.Asset.Bytes,
+                .SubId = resource.Id.SubId,
+                .Kind = resource.Kind,
+                .Load =
+                    resource.Load == asset::LoadPolicy::kHard ? scene::ResourceLoad::kHard : scene::ResourceLoad::kSoft,
+                .Location = resource.Location == asset::LocationPolicy::kLocal ? scene::ResourceLocation::kLocal
+                                                                               : scene::ResourceLocation::kExternal,
+            });
             return true;
         });
-    if (!bound && status)
+    if (!bound || next != sceneAsset.Resources.size())
     {
-        return Fail(diagnostic, "无法解析场景资源");
+        return Fail(diagnostic, "场景资源令牌、产品或依赖不一致");
     }
-    return status;
+    return {};
 }
 
 [[nodiscard]] Result<std::string> ForgeRoot(const fs::path& root, const DeploymentView& view, std::string& diagnostic)
@@ -396,10 +390,9 @@ using Resources = std::map<Resource, std::size_t>;
     const auto path = (absolute / fs::path{std::u8string{name.begin(), name.end()}}).generic_u8string();
     return std::string{path.begin(), path.end()};
 }
-} // namespace
 
-Result<LoadedStage> LoadStageStartup(app::HostAssets& assets, const Startup& startup, std::string_view scene,
-                                     std::string& diagnostic)
+[[nodiscard]] Result<LoadedStage> LoadProducts(app::HostAssets& assets, const Startup& startup, std::string_view scene,
+                                               std::string& diagnostic)
 {
     LoadedStage loaded;
     if (auto status = LoadStageMappings(assets, startup, loaded, diagnostic); !status)
@@ -428,12 +421,54 @@ Result<LoadedStage> LoadStageStartup(app::HostAssets& assets, const Startup& sta
         return std::unexpected(decoded.error());
     }
     loaded.Recipe = (*decoded)->Recipe;
-    if (const auto bound = BindForgeKeys(assets, **decoded, *loaded.Recipe, diagnostic); !bound)
+    if (const auto bound = BindProducts(**decoded, *loaded.Recipe, diagnostic); !bound)
     {
         diagnostic = selected->Member + ": " + diagnostic;
         return std::unexpected(bound.error());
     }
     loaded.Scene = std::move(*handle);
+    return loaded;
+}
+} // namespace
+
+Result<LoadedStage> LoadStageStartup(app::HostAssets& assets, const Startup& startup, std::string_view scene,
+                                     std::string& diagnostic)
+{
+    auto loaded = LoadProducts(assets, startup, scene, diagnostic);
+    if (!loaded || !startup.RenderDefaults)
+    {
+        return loaded;
+    }
+    const auto& defaults = *startup.RenderDefaults;
+    if (auto valid = ValidateRenderDefaults(defaults); !valid)
+    {
+        return Fail(diagnostic, Describe(valid.error()));
+    }
+    const auto role = [&](std::string_view name)
+    {
+        const auto found = defaults.Roles.find(name);
+        return found == defaults.Roles.end() ? std::nullopt : ToProductId(found->second);
+    };
+    app::detail::DefaultSelection selection{
+        .BaseColor = role("baseColor"),
+        .Normal = role("normal"),
+        .Geometry = role("geometry"),
+        .ErrorMaterial = role("errorMaterial"),
+        .OptionalTextures = {},
+    };
+    for (const auto& key : defaults.OptionalTextures)
+    {
+        const auto id = ToProductId(key);
+        if (!id)
+        {
+            return Fail(diagnostic, "Stage 可选纹理身份无效");
+        }
+        selection.OptionalTextures.insert(*id);
+    }
+    if (const auto ready = assets.AcquireRenderDefaults(selection, diagnostic); !ready)
+    {
+        return std::unexpected(ready.error());
+    }
     return loaded;
 }
 
@@ -468,6 +503,7 @@ Result<StageSession> StartStageSession(engine::EngineHost& host, DeploymentView 
         return std::unexpected(rendererRoot.error());
     }
     StageSession session;
+    session.SelectedScene = scene;
     session.View = std::move(fixed);
     session.Assets = std::move(*assets);
     session.Loaded = std::move(*loaded);
@@ -475,6 +511,137 @@ Result<StageSession> StartStageSession(engine::EngineHost& host, DeploymentView 
     session.AssetFiles = ForgeFiles(*session.View);
     session.Assets->RecordStartup();
     return session;
+}
+
+namespace
+{
+[[nodiscard]] bool SameStartupProduct(const asset::AssetSource& previous, const asset::AssetSource& next,
+                                      asset::ProductId id)
+{
+    const auto* before = previous.FindProduct(id);
+    const auto* after = next.FindProduct(id);
+    const asset::ChunkId chunk{.Owner = id};
+    return before != nullptr && after != nullptr && before->Kind == after->Kind &&
+           before->Dependencies == after->Dependencies && before->Encoding == after->Encoding &&
+           before->EncodingVersion == after->EncodingVersion && before->RecipeDigest == after->RecipeDigest &&
+           before->BlockSize == after->BlockSize && previous.FindChunk(chunk)->Sha256 == next.FindChunk(chunk)->Sha256;
+}
+
+[[nodiscard]] Result<asset::AssetSource> RefreshCatalog(const StageSession& session,
+                                                        const std::shared_ptr<const DeploymentView>& view)
+{
+    const auto invalid = std::unexpected(asset::MakeAssetError(asset::AssetError::kInvalidSource));
+    const auto& initial = session.View->Entry;
+    const auto& proposal = view->Entry;
+    const auto& startup = proposal.Startup;
+    // InputManifestHash 覆盖整轮 Cook，单独更新纹理也会变化。只固定布局，输入系统的索引和映射在下方单独校验。
+    if (startup.RenderDefaults != initial.Startup.RenderDefaults || proposal.Identity != initial.Identity ||
+        startup.Window != initial.Startup.Window ||
+        proposal.InputManifestHash.has_value() != initial.InputManifestHash.has_value() ||
+        startup.Mappings != initial.Startup.Mappings ||
+        !std::ranges::equal(startup.InitialMappings, initial.Startup.InitialMappings,
+                            [](const auto& left, const auto& right)
+                            { return left.Id == right.Id && left.Priority == right.Priority; }))
+    {
+        return invalid;
+    }
+    auto source = MakeAssetSource(view);
+    if (!source)
+    {
+        return std::unexpected(source.error());
+    }
+    const auto& previous = session.Assets->Source();
+    const auto* oldScene = FindScene(previous, session.SelectedScene);
+    const auto* newScene = FindScene(*source, session.SelectedScene);
+    if ((oldScene == nullptr) != (newScene == nullptr) ||
+        (oldScene != nullptr && (oldScene->Id != newScene->Id || !newScene->Member.ends_with(".recipe") ||
+                                 !SameStartupProduct(previous, *source, oldScene->Id))))
+    {
+        return invalid;
+    }
+
+    std::vector<input::MappingMember> members;
+    if (!startup.Mappings.empty())
+    {
+        const BlockKey index{.Owner = Package{}, .Kind = BlockKind::kInputIndex};
+        auto bytes = ReadBlock(*view, index);
+        if (!bytes)
+        {
+            return invalid;
+        }
+        std::string diagnostic;
+        auto checked = input::ValidateCookedIndex(*bytes, startup.Mappings, startup.InitialMappings, diagnostic);
+        if (!checked)
+        {
+            return std::unexpected(checked.error());
+        }
+        members = std::move(*checked);
+    }
+    auto bound = input::BindMappingIndex(*source, members);
+    if (!bound)
+    {
+        return std::unexpected(bound.error());
+    }
+    for (const auto& member : members)
+    {
+        const asset::ProductId id{.Asset = std::bit_cast<asset::AssetId>(member.Id)};
+        if (!SameStartupProduct(previous, *bound, id))
+        {
+            return invalid;
+        }
+    }
+    return bound;
+}
+} // namespace
+
+bool StageSession::RequiresSceneShaders() const noexcept
+{
+    if (!Loaded.Recipe)
+    {
+        return false;
+    }
+    for (const auto& instance : Loaded.Recipe->Instances)
+    {
+        for (const auto& node : instance.Nodes)
+        {
+            if (std::ranges::contains(node.Components, scene::kSceneRenderableComponent, &scene::ComponentRecipe::Id))
+            {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+Status StageSession::Refresh(DeploymentView view, asset::UpdateReason reason)
+{
+    if (Owner != std::this_thread::get_id())
+    {
+        return std::unexpected(task::MakeTaskError(task::TaskError::kWrongThread));
+    }
+    if (!Assets || !View)
+    {
+        return std::unexpected(asset::MakeAssetError(asset::AssetError::kInvalidHandle));
+    }
+    auto fixed = std::make_shared<const DeploymentView>(std::move(view));
+    auto catalog = RefreshCatalog(*this, fixed);
+    if (!catalog)
+    {
+        return std::unexpected(catalog.error());
+    }
+    auto& manager = Assets->Manager();
+    auto ticket = manager.PrepareUpdate(*catalog, reason);
+    if (!ticket)
+    {
+        return std::unexpected(ticket.error());
+    }
+    auto committed = manager.CommitUpdate(*ticket);
+    // 部分提交仍可能切换目录。保留最新参与批次，旧读取器由拒绝组及在途读取独立保护。
+    if (Assets->UsesCatalog(*catalog))
+    {
+        View = std::move(fixed);
+    }
+    return committed;
 }
 
 Result<StageStartup> ReadStageStartup(DeploymentView view, std::string_view scene, std::string& diagnostic)

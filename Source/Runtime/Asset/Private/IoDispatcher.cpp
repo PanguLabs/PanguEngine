@@ -527,6 +527,15 @@ Result<task::Priority> IoDispatcher::EffectivePriority(const ReadTicket& ticket)
 std::uint64_t IoDispatcher::ReservedBytes() const noexcept { return Data->Used->load(); }
 std::uint64_t IoDispatcher::LogicalChecks() const noexcept { return Data->Checks.load(); }
 
+bool IoDispatcher::HasReadSlots(std::size_t required) const noexcept
+{
+    PG_CHECK(Data->CheckHost(), "IoDispatcher inspection requires the host");
+    const auto occupied = Data->Active.size() + Data->Retiring.size();
+    return !Data->Closing && required <= Data->Limits.Waiters - Data->Waiters &&
+           required <= Data->Limits.Operations - occupied &&
+           required <= std::numeric_limits<std::uint64_t>::max() - Data->Sequence;
+}
+
 IoCounts IoDispatcher::Inspect() const noexcept
 {
     PG_CHECK(Data->CheckHost(), "IoDispatcher inspection requires the host");

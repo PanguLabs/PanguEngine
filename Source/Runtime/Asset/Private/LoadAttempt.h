@@ -53,6 +53,7 @@ private:
     task::TaskScheduler& Scheduler;
     task::Priority Priority{task::Priority::kNormal};
     std::shared_ptr<LoaderLease> Loader;
+    std::uint64_t ColdBytes{};
     Reservation Budget;
     std::optional<ReadTicket> Read;
     std::optional<Result<BlockLease>> Block;

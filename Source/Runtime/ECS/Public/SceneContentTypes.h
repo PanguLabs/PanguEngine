@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <compare>
 #include <cstddef>
 #include <cstdint>
@@ -185,9 +186,32 @@ struct ReferenceRecipe
     bool operator==(const ReferenceRecipe&) const = default;
 };
 
+enum class ResourceLoad : std::uint8_t
+{
+    kSoft,
+    kHard,
+};
+enum class ResourceLocation : std::uint8_t
+{
+    kLocal,
+    kExternal,
+};
+
+// 仅用于运行时投影，SceneContent 工具无需链接 Asset。
+struct ResourceProduct
+{
+    std::array<std::byte, 16> Asset{};
+    std::uint32_t SubId{};
+    std::string Kind;
+    ResourceLoad Load{};
+    ResourceLocation Location{};
+    bool operator==(const ResourceProduct&) const = default;
+};
+
 struct ResourceKey
 {
     std::string Value;
+    std::optional<ResourceProduct> Product = std::nullopt;
 
     bool operator==(const ResourceKey&) const = default;
 };

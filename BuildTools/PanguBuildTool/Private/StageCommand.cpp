@@ -171,6 +171,9 @@ int ReportError(const ddc::Error& error)
 }
 } // namespace
 
+std::string EncodeStageReceipt(const StageReceipt& receipt) { return ToJson(receipt).dump() + "\n"; }
+ddc::Result<StageReceipt> ReadStageReceipt(const fs::path& path) { return ReadReceipt(path); }
+
 ddc::Result<StageReceipt> RunStageRequest(const fs::path& path, std::string_view batch,
                                           const DesktopPublishObserver& observe, CookReport* report)
 {
@@ -243,7 +246,7 @@ int RunAssetStage(std::span<const std::string_view> args, const DesktopPublishOb
             return ReportError(checked.error());
         }
     }
-    std::cout << ToJson(*result).dump() << '\n' << std::flush;
+    std::cout << EncodeStageReceipt(*result) << std::flush;
     if (!std::cout)
     {
         std::cerr << "成功回执未交付，提交结果待核对。\n";

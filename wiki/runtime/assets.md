@@ -1,8 +1,8 @@
 # 资产系统
 
-> Partially Frozen · 2026-12-28 · [资产域与 Cook](../decisions/0041-asset-domains-and-cook.md)、[加载与驻留](../decisions/0042-asset-loading-and-residency.md)已确认。阶段 3 提供 Catalog v1、原子发布、平台包和固定启动来源。
+> Partially Frozen · 2026-12-29 · [资产域与 Cook](../decisions/0041-asset-domains-and-cook.md)、[加载与驻留](../decisions/0042-asset-loading-and-residency.md)已确认。阶段 3 提供 Catalog v1、原子发布、平台包和固定启动来源。
 
-阶段 1 的磁盘扫描、产品声明、域检查、依赖图、诊断和可重建分析缓存已接入宿主工具与桌面编辑器的内部适配。现有项目发现、编辑器索引及 Cook 默认入口保留原有格式。阶段 2 已接入通用 DDC 和显式内建 Cook，交接复核通过的分域产品候选、成员表和工具侧输入清单。阶段 3 将同轮校验后的候选分域发布，桌面 Game 和移动包共用固定启动来源。阶段 4 已接入共享 CPU 产品、整块调度与宿主安全点更新。Renderer 上传与恢复、编辑器未保存视图和项目迁移仍待后续阶段完成。[阶段 4 验收与交接](../../docs/superpowers/plans/2026-12-28-asset-stage-four.md#验收记录与交接) · [阶段 3 验收与交接](../../docs/superpowers/plans/2026-12-27-asset-stage-three.md#验收记录与交接) · [阶段 2 验收](../../docs/superpowers/plans/2026-12-27-asset-stage-two.md#阶段验收记录) · [AssetTools](../../Source/Developer/AssetTools/README.md) · [阶段 1 验收](../../docs/superpowers/plans/2026-12-26-asset-stage-one.md)
+阶段 1 的磁盘扫描、产品声明、域检查、依赖图、诊断和可重建分析缓存已接入宿主工具与桌面编辑器的内部适配。现有项目发现、编辑器索引及 Cook 默认入口保留原有格式。阶段 2 已接入通用 DDC 和显式内建 Cook，交接复核通过的分域产品候选、成员表和工具侧输入清单。阶段 3 将同轮校验后的候选分域发布，桌面 Game 和移动包共用固定启动来源。阶段 4 已接入共享 CPU 产品、整块调度与宿主安全点更新。阶段 5 已在 OriginGame 隔离副本中接入 Renderer 上传、更新和设备恢复。编辑器未保存视图和正式项目迁移留给阶段 6。[阶段 5 验收记录](../../docs/superpowers/plans/2026-12-29-asset-stage-five.md#执行记录) · [阶段 4 验收与交接](../../docs/superpowers/plans/2026-12-28-asset-stage-four.md#验收记录与交接) · [阶段 3 验收与交接](../../docs/superpowers/plans/2026-12-27-asset-stage-three.md#验收记录与交接) · [阶段 2 验收](../../docs/superpowers/plans/2026-12-27-asset-stage-two.md#阶段验收记录) · [AssetTools](../../Source/Developer/AssetTools/README.md) · [阶段 1 验收](../../docs/superpowers/plans/2026-12-26-asset-stage-one.md)
 
 [设计规格](../../docs/superpowers/specs/2026-12-25-asset-system-design.md) · [编辑器](asset-editor.md) · [任务](../core/task-system.md) · [缓存](../foundation/derived-data-cache.md) · [I/O](io-system.md) · [发行](../foundation/shipping.md)
 
@@ -214,13 +214,17 @@ flowchart TD
 
 按 [ADR-0037](../decisions/0037-soft-asset-references-and-load-handles.md) 使用加载句柄控制请求，按 [ADR-0038](../decisions/0038-stable-asset-records.md) 维持稳定资产记录。Editor、PIE 和预览均解析同一个当前产品，不向调用方提供固定 Catalog 或历史版本参数。
 
-### 阶段 4 实现和阶段 5 接入点
+### 共享加载与场景装配（阶段 4–5）
 
 [StageSession](../../Source/Runtime/ProjectHost/StageStartup.h) 固定部署视图并持有 [HostAssets](../../Source/Runtime/Application/Public/HostAssets.h) 和启动产品句柄。宿主的同一槽位只允许一个管理器。启动预算的常驻和硬上限均为 512 MiB。应用可选登记只读观察者，在管理器排空后获得装配、启动交付、释放消费者和完成关闭四份快照。`Domain` 和 `InitialBatch` 标识创建时的宿主和来源，分组更新后按实际产品的 `LoadReport::Batch` 追踪。成功预留一次计入 `CpuReservations`，扩大、复查和拆出块不重复计数。`Decodes` 包括执行后失败的解码。
 
-[渲染 CPU 载荷](../../Source/Runtime/Application/Public/RenderAssets.h) 仅在对应的 `AssetBorrow` 有效期间可读。网格提供 Draw、索引、小端 float3 位置和 half2 UV 字节视图。纹理提供宽高和单层 RGBA8 sRGB 像素。材质保留 BaseColor 身份，Hard 子纹理受父版本保护，Soft 只保留引用。场景的内建渲染字段由启动适配器显式加载材质并取得纹理键。当前正式 Forge 入口仍按文件键消费。上传使用借用时，需让保护覆盖最后一次 CPU 读取。
+[渲染 CPU 载荷](../../Source/Runtime/Application/Public/RenderAssets.h) 仅在对应的 `AssetBorrow` 有效期间可读。网格提供 Draw、索引、小端 float3 位置和 half2 UV 字节视图。纹理提供宽高和单层 RGBA8 sRGB 像素。材质保留 BaseColor 身份，Hard 子纹理受父版本保护，Soft 只保留引用。
 
-桌面与 iOS 的固定文件根、Android 的包成员读取回调可在来源和提供方仍存活时重开。Stage 的入口视图只表示启动批次。阶段 5 须将每组最近成功提交的来源与设备绑定一起保存，覆盖移动端提供方寿命、GPU 完成和设备恢复。完整 OriginGame 副本、移动设备实测及编辑器迁移尚未由本阶段覆盖。
+Stage 场景在启动时将 Recipe 的引用序号还原为完整产品身份。内置 `SceneRenderable` 的 Mesh 和 Material 默认 Soft、Local、Runtime，显式 Hard 由 CPU 加载器装配。材质的必需基色默认 Hard、Local、Runtime。内置字段策略计入场景和 Prefab 的分析缓存指纹。无窗口加载不会触发 GPU 创建。首次可见时，[Application](../../Source/Runtime/Application/Private/RenderAssetBinding.cpp) 按 World 申请资源，在当前场景按产品和用途共享设备槽。每个 World 只撤销自己的请求。
+
+`StageSession::Refresh` 在宿主帧间复核启动契约和输入集合。各依赖组独立接纳。组内所有可见场景准备成功后，设备绑定和 CPU 版本一同提交。混合批次下取每个产品最近接纳的来源，设备恢复通过 `ReopenBlock` 重读和校验。只换批次不增加内容修订号。旧借用、在途上传和已提交绘制分别按各自寿命释放。
+
+已显示的视图遇到必需资源的可恢复错误时暂停同步，恢复时使用最新的 World。显式同源重试需要匹配的失败报告，排队等待者加入同一次尝试。预算和读取槽不足时按 Hard 闭包尚需的额度和槽位判断是否重新申请。只有部署声明的可选 Soft 纹理在未安装或读取失败时可以显示常驻基色。原引用与失败报告保留，必需项的失败优先报告。原件在所有相关场景完成 GPU 准备后才解除替代。
 
 [UpdateParticipant](../../Source/Runtime/Asset/Public/AssetUpdate.h) 只在 Prepare 期间借用候选。失败方自行清理，成功准备的参与方只能得到一次 Commit 或 Abort。组回滚按准备逆序撤销。Commit 不可失败或回调管理器，整组可见后才 Notify，通知失败单独报告。旧借用继续使用旧子版本，提交时复查预算。
 

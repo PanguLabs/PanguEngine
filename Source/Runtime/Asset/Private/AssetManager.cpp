@@ -8,6 +8,7 @@
 #include <AssetHandle.h>
 #include <AssetIdentityTypes.h>
 #include <AssetLoadHandle.h>
+#include <AssetLoader.h>
 #include <AssetManager.h>
 #include <AssetSource.h>
 #include <AssetUpdate.h>
@@ -78,6 +79,11 @@ Status AssetManager::AddUpdateParticipant(ProductId id, std::shared_ptr<UpdatePa
 {
     return Requests->AddParticipant(id, std::move(participant));
 }
+Status AssetManager::SetGroupParticipant(std::weak_ptr<GroupParticipant> participant)
+{
+    return Requests->SetGroupParticipant(std::move(participant));
+}
+Result<BlockLease> AssetManager::ReopenBlock(ProductId id) { return Requests->ReopenBlock(id); }
 Result<UpdateTicket> AssetManager::PrepareUpdate(AssetSource source, UpdateReason reason)
 {
     return Requests->PrepareUpdate(std::move(source), reason);
@@ -97,6 +103,10 @@ Result<AssetLoadHandle> AssetManager::LoadAsync(LoadSpec spec, LoadOptions optio
 Result<AssetLoadHandle> AssetManager::Retry(const LoadReport& failure, LoadOptions options)
 {
     return Requests->Submit(failure.Requested, std::move(options), &failure);
+}
+bool AssetManager::ShouldRefreshFailure(const LoadReport& failure) const
+{
+    return Requests->ShouldRefreshFailure(failure);
 }
 Result<std::size_t> AssetManager::Pump(std::size_t limit) { return Requests->Pump(limit); }
 

@@ -1,6 +1,8 @@
 # ADR-0042 领域加载、持有与闲置回收
 
-**状态**　Accepted，2026-12-26。补充 [0036](0036-host-shared-asset-manager.md)、[0037](0037-soft-asset-references-and-load-handles.md) 和 [0038](0038-stable-asset-records.md)。替代 [0032](0032-asset-importer-and-builder.md) 的直接解码器接线提案与 [0033](0033-runtime-asset-manager.md) 的零持有立即回收基线。尚未实施。
+**状态**　Accepted，2026-12-26。补充 [0036](0036-host-shared-asset-manager.md)、[0037](0037-soft-asset-references-and-load-handles.md) 和 [0038](0038-stable-asset-records.md)。替代 [0032](0032-asset-importer-and-builder.md) 的直接解码器接线提案与 [0033](0033-runtime-asset-manager.md) 的零持有立即回收基线。
+
+**实施进度**　阶段 4 已接入宿主共享加载、显式借用和预算回收。阶段 5 在 Game 迁移副本中接入首次可见装配、跨场景组提交和按设备完成证据回收。编辑器未保存视图与正式项目切换留给后续阶段。[平台验证边界](../../docs/superpowers/plans/2026-12-29-asset-stage-five.md#执行记录)
 
 ## 背景
 

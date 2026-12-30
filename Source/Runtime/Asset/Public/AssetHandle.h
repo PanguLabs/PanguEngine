@@ -22,6 +22,8 @@ template <class T>
 class AssetHandle;
 template <class T>
 class AssetWeakHandle;
+template <class T>
+class GroupHold;
 
 namespace detail
 {
@@ -103,6 +105,7 @@ private:
     friend class AssetRef<T>;
     friend class AssetLoadHandle;
     friend class AssetWeakHandle<T>;
+    friend class GroupHold<T>;
     explicit AssetHandle(detail::External held) noexcept
         : Held(std::move(held))
     {

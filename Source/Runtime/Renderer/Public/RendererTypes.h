@@ -41,6 +41,8 @@ struct RendererOpenDesc
     std::string AssetRoot{};
     // NOLINTNEXTLINE(readability-redundant-member-init)
     std::map<std::string, std::string> AssetFiles{};
+    // Stage 场景在启动和重开时即校验必需的 FSL 产物。
+    bool RequireSceneShaders{};
 };
 
 struct LinearColor

@@ -1,5 +1,7 @@
 #include "ForgeSceneResources.h"
+#include "../FrameBackend.h"
 #include "../SceneDrawData.h"
+#include "../SceneTransfers.h"
 #include "PanguForgeFileLoad.h"
 #include "RenderScene.h"
 #include "Result.h"
@@ -7,6 +9,7 @@
 #include <Common_3/Resources/ResourceLoader/ThirdParty/OpenSource/tinyimageformat/tinyimageformat_base.h>
 #include <PanguPlatform.h>
 #include <RendererTypes.h>
+#include <SceneResourceSource.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -141,7 +144,7 @@ struct MeshFileLayout
         }
         if (semantic == SEMANTIC_POSITION || semantic == SEMANTIC_TEXCOORD0)
         {
-            if (bytes > static_cast<std::uint64_t>(fileSize - payloadOffset))
+            if (std::cmp_greater(bytes, fileSize - payloadOffset))
             {
                 return Failure(RendererError::kInvalidVertex);
             }
@@ -171,6 +174,20 @@ Number ReadElement(const void* bytes, std::size_t index)
     return value;
 }
 
+void ExpandIndices(void* indices, std::uint32_t count, std::size_t stride)
+{
+
+    if (stride == sizeof(std::uint16_t))
+    {
+        // 从后向前扩宽索引，避免覆盖尚未读取的 uint16 数据。
+        const auto expanded = std::span(static_cast<std::uint32_t*>(indices), count);
+        for (std::size_t i = expanded.size(); i > 0; --i)
+        {
+            expanded.subspan(i - 1, 1).front() = ReadElement<std::uint16_t>(indices, i - 1);
+        }
+    }
+}
+
 bool ReadMeshPayload(FileStream& stream, const MeshFileLayout& file, const std::array<Buffer*, 3>& mapped)
 {
     const auto& layout = file.Draw;
@@ -189,15 +206,7 @@ bool ReadMeshPayload(FileStream& stream, const MeshFileLayout& file, const std::
     }
 
     auto* const indices = mapped.at(0)->pCpuMappedAddress;
-    if (file.IndexStride == sizeof(std::uint16_t))
-    {
-        // 从后向前扩宽索引，避免覆盖尚未读取的 uint16 数据。
-        const auto expanded = std::span(static_cast<std::uint32_t*>(indices), layout.IndexCount);
-        for (std::size_t i = expanded.size(); i > 0; --i)
-        {
-            expanded.subspan(i - 1, 1).front() = ReadElement<std::uint16_t>(indices, i - 1);
-        }
-    }
+    ExpandIndices(indices, layout.IndexCount, file.IndexStride);
     for (const auto& range : layout.Ranges)
     {
         for (auto i = range.FirstIndex; i < range.FirstIndex + range.IndexCount; ++i)
@@ -239,11 +248,27 @@ bool ReadMeshPayload(FileStream& stream, const MeshFileLayout& file, const std::
     // Metal 特性表按实际 GPU family 规定二维尺寸。旧 SDK 仍可查询稳定的 family 编号。
     constexpr auto kApple10 = static_cast<MTLGPUFamily>(1010);
     if ([device.pGpu->pGPU supportsFamily:kApple10])
+    {
         return 32768;
+    }
     if ([device.pGpu->pGPU supportsFamily:MTLGPUFamilyApple3] || [device.pGpu->pGPU supportsFamily:MTLGPUFamilyMac2])
+    {
         return 16384;
+    }
     return 8192;
 #endif
+}
+
+bool Supported(const TextureDesc& desc, const Renderer& device)
+{
+    const auto& gpu = *device.pGpu;
+    const forge::TextureUploadAlignment alignment{
+        .Row = gpu.mUploadBufferTextureRowAlignment,
+        .Texture = gpu.mUploadBufferTextureAlignment,
+        .Upload = gpu.mUploadBufferAlignment,
+    };
+    return forge::ValidTextureExtent(desc.mWidth, desc.mHeight, TextureDimensionLimit(device)) &&
+           forge::TextureUploadSize(desc.mWidth, desc.mHeight, alignment).has_value();
 }
 
 [[nodiscard]] Result<TextureDesc> ReadTextureDesc(FileStream& stream, const Renderer& device)
@@ -261,14 +286,7 @@ bool ReadMeshPayload(FileStream& stream, const MeshFileLayout& file, const std::
     {
         return Failure(RendererError::kInvalidAsset);
     }
-    const auto& gpu = *device.pGpu;
-    const forge::TextureUploadAlignment alignment{
-        .Row = gpu.mUploadBufferTextureRowAlignment,
-        .Texture = gpu.mUploadBufferTextureAlignment,
-        .Upload = gpu.mUploadBufferAlignment,
-    };
-    if (!forge::ValidTextureExtent(desc.mWidth, desc.mHeight, TextureDimensionLimit(device)) ||
-        !forge::TextureUploadSize(desc.mWidth, desc.mHeight, alignment))
+    if (!Supported(desc, device))
     {
         return Failure(RendererError::kTextureExtentUnsupported);
     }
@@ -348,12 +366,13 @@ private:
     Cmd* Command{};
 };
 
-bool ReadTextureRows(FileStream& stream, const TextureSubresourceUpdate& rows)
+template <typename ReadRow>
+bool ReadTextureRows(const TextureSubresourceUpdate& rows, ReadRow readRow)
 {
     auto* row = rows.pMappedData;
     for (unsigned index = 0; index < rows.mRowCount; ++index)
     {
-        if (fsReadFromStream(&stream, row, rows.mSrcRowStride) != rows.mSrcRowStride)
+        if (!readRow(std::span(row, rows.mSrcRowStride)))
         {
             return false;
         }
@@ -381,14 +400,29 @@ bool HasNativeTexture(const Texture* texture)
 }
 
 template <typename Id, typename Objects>
-void ReleaseAfterUse(Objects& objects, Id id, Queue* queue)
+void Retire(Objects& objects, Id id, SceneTransfers& transfers)
 {
     const auto found = objects.find(id);
     if (found != objects.end())
     {
-        waitQueueIdle(queue);
+        transfers.Retire(found->second.Key);
         objects.erase(found);
     }
+}
+// 预建绑定节点，组提交时仅退役旧分配并接入新节点，不再分配或调用驱动。
+template <typename Objects, typename Id, typename T>
+[[nodiscard]] Result<ResourceCommit> StageBinding(SceneTransfers& transfers, Objects& objects, Id id,
+                                                  const std::shared_ptr<T>& allocation, const SceneMeshLayout* layout)
+{
+    const auto pending = std::make_shared<Objects>();
+    pending->emplace(id, typename Objects::mapped_type{.Key = {}, .View = allocation.get()});
+    return TrackResource(transfers, allocation, layout,
+                         [&transfers, &objects, pending, id](AllocationKey key) noexcept
+                         {
+                             pending->begin()->second.Key = key;
+                             Retire(objects, id, transfers);
+                             objects.merge(*pending);
+                         });
 }
 } // namespace
 
@@ -410,7 +444,7 @@ bool HasNativeBuffer(const Buffer* buffer) noexcept
 void ForgeSceneResources::Remove::operator()(Buffer* value) const noexcept { removeResource(value); }
 void ForgeSceneResources::Remove::operator()(Texture* value) const noexcept { removeResource(value); }
 
-Status ForgeSceneResources::LoadMesh(MeshId id, std::string_view member, Queue* queue, Renderer& device) noexcept
+Result<ResourceCommit> ForgeSceneResources::LoadMesh(MeshId id, std::string_view member, UploadContext context) noexcept
 {
     const std::string filename{member};
     FileStream stream{.pIO = nullptr, .mMode = FM_READ, .mUser = {}};
@@ -424,8 +458,30 @@ Status ForgeSceneResources::LoadMesh(MeshId id, std::string_view member, Queue* 
     {
         return Failure(RendererError::kInvalidAsset);
     }
-    Mesh mesh;
-    const auto& layout = file->Draw;
+    return UploadMesh(id, file->Draw, context,
+                      [&](const auto& mapped) { return ReadMeshPayload(stream, *file, mapped); });
+}
+
+Result<ResourceCommit> ForgeSceneResources::PrepareMesh(MeshId id, const MeshInput& input, SceneMeshLayout layout,
+                                                        UploadContext context) noexcept
+{
+    return UploadMesh(id, std::move(layout), context,
+                      [&](const auto& mapped)
+                      {
+                          auto* indices = mapped.at(0)->pCpuMappedAddress;
+                          std::memcpy(indices, input.Indices.data(), input.Indices.size());
+                          ExpandIndices(indices, input.IndexCount, input.IndexStride);
+                          std::memcpy(mapped.at(1)->pCpuMappedAddress, input.Positions.data(), input.Positions.size());
+                          std::memcpy(mapped.at(2)->pCpuMappedAddress, input.Texcoords.data(), input.Texcoords.size());
+                          return true;
+                      });
+}
+
+template <typename Fill>
+Result<ResourceCommit> ForgeSceneResources::UploadMesh(MeshId id, SceneMeshLayout layout, UploadContext context,
+                                                       Fill fill) noexcept
+{
+    const auto mesh = std::make_shared<Mesh>();
     const std::array sizes{
         std::uint64_t{layout.IndexCount} * sizeof(std::uint32_t),
         std::uint64_t{layout.VertexCount} * kPositionBytes,
@@ -462,7 +518,7 @@ Status ForgeSceneResources::LoadMesh(MeshId id, std::string_view member, Queue* 
         load.mDesc = desc;
         load.ppBuffer = &buffer;
         addResource(&load, nullptr);
-        mesh.Buffers.at(i).reset(buffer);
+        mesh->Buffers.at(i).reset(buffer);
         if (!HasNativeBuffer(buffer))
         {
             return Failure();
@@ -486,13 +542,13 @@ Status ForgeSceneResources::LoadMesh(MeshId id, std::string_view member, Queue* 
         }
         mapped.at(i) = buffer;
     }
-    if (!ReadMeshPayload(stream, *file, mapped))
+    if (!fill(mapped))
     {
         return Failure(RendererError::kInvalidAsset);
     }
     if (!unified)
     {
-        const SceneUpload upload(device, queue);
+        const SceneUpload upload(*context.Device, context.Graphics);
         if (upload.Get() == nullptr)
         {
             return Failure();
@@ -500,7 +556,7 @@ Status ForgeSceneResources::LoadMesh(MeshId id, std::string_view member, Queue* 
         for (std::size_t i = 0; i < sizes.size(); ++i)
         {
             BufferUpdateDesc update{};
-            update.pBuffer = mesh.Buffers.at(i).get();
+            update.pBuffer = mesh->Buffers.at(i).get();
             update.mSize = sizes.at(i);
             update.pSrcBuffer = mapped.at(i);
             update.mCurrentState = kStates.at(i);
@@ -514,7 +570,7 @@ Status ForgeSceneResources::LoadMesh(MeshId id, std::string_view member, Queue* 
         for (std::size_t i = 0; i < barriers.size(); ++i)
         {
             auto& barrier = barriers.at(i);
-            barrier.pBuffer = mesh.Buffers.at(i).get();
+            barrier.pBuffer = mesh->Buffers.at(i).get();
             barrier.mCurrentState = RESOURCE_STATE_COPY_DEST;
             barrier.mNewState = kStates.at(i);
         }
@@ -523,13 +579,12 @@ Status ForgeSceneResources::LoadMesh(MeshId id, std::string_view member, Queue* 
 #endif
         upload.Submit();
     }
-    mesh.Layout = std::move(file->Draw);
-    Release(id, queue);
-    Meshes.emplace(id, std::move(mesh));
-    return {};
+    mesh->Layout = std::move(layout);
+    return StageBinding(*context.Transfers, Meshes, id, mesh, &mesh->Layout);
 }
 
-Status ForgeSceneResources::LoadTexture(TextureId id, std::string_view member, Queue* queue, Renderer& device) noexcept
+Result<ResourceCommit> ForgeSceneResources::LoadTexture(TextureId id, std::string_view member,
+                                                        UploadContext context) noexcept
 {
     const std::string filename{member};
     FileStream stream{.pIO = nullptr, .mMode = FM_READ, .mUser = {}};
@@ -538,22 +593,73 @@ Status ForgeSceneResources::LoadTexture(TextureId id, std::string_view member, Q
         return Failure(RendererError::kAssetNotFound);
     }
     const std::unique_ptr<FileStream, CloseStream> close(&stream);
-    auto desc = ReadTextureDesc(stream, device);
+    auto desc = ReadTextureDesc(stream, *context.Device);
     if (!desc)
     {
         return std::unexpected(desc.error());
     }
-    desc->mFlags |= TEXTURE_CREATION_FLAG_FORCE_2D;
-    desc->mStartState = RESOURCE_STATE_COPY_DEST;
+    return UploadTexture(id, *desc, context, [&](auto row)
+                         { return fsReadFromStream(&stream, row.data(), row.size_bytes()) == row.size_bytes(); });
+}
+
+Result<ResourceCommit> ForgeSceneResources::PrepareTexture(TextureId id, const TextureInput& input,
+                                                           UploadContext context) noexcept
+{
+    // Forge 的 SampleCount 没有零值，显式指定单采样。
+    TextureDesc desc{}; // NOLINT(bugprone-invalid-enum-default-initialization)
+    desc.mWidth = input.Width;
+    desc.mHeight = input.Height;
+    desc.mDepth = 1;
+    desc.mArraySize = 1;
+    desc.mMipLevels = 1;
+    desc.mSampleCount = SAMPLE_COUNT_1;
+    desc.mFormat = TinyImageFormat_R8G8B8A8_SRGB;
+    desc.mDescriptors = DESCRIPTOR_TYPE_TEXTURE;
+    if (!Supported(desc, *context.Device))
+    {
+        return Failure(RendererError::kTextureExtentUnsupported);
+    }
+    auto pixels = input.Pixels;
+    return UploadTexture(id, desc, context,
+                         [&](auto row)
+                         {
+                             if (row.size_bytes() != std::size_t{input.Width} * 4 || row.size_bytes() > pixels.size())
+                             {
+                                 return false;
+                             }
+                             std::memcpy(row.data(), pixels.data(), row.size_bytes());
+                             pixels = pixels.subspan(row.size_bytes());
+                             return true;
+                         });
+}
+
+template <typename ReadRow>
+Result<ResourceCommit> ForgeSceneResources::UploadTexture(TextureId id, TextureDesc desc, UploadContext context,
+                                                          ReadRow readRow) noexcept
+{
+    auto owned = CreateTexture(desc, context, readRow);
+    if (!owned)
+    {
+        return std::unexpected(owned.error());
+    }
+    return StageBinding(*context.Transfers, Textures, id, std::shared_ptr<Texture>(std::move(*owned)), nullptr);
+}
+
+template <typename ReadRow>
+Result<ForgeSceneResources::Image> ForgeSceneResources::CreateTexture(TextureDesc desc, UploadContext context,
+                                                                      ReadRow readRow) noexcept
+{
+    desc.mFlags |= TEXTURE_CREATION_FLAG_FORCE_2D;
+    desc.mStartState = RESOURCE_STATE_COPY_DEST;
     Texture* texture{};
 #ifdef VULKAN
-    addTexture(&device, &*desc, &texture);
+    addTexture(context.Device, &desc, &texture);
 #else
     TextureLoadDesc load{};
     load.ppTexture = &texture;
     // 描述符分支使用 TextureLoadDesc 的 pDesc 成员。
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-union-access)
-    load.pDesc = &*desc;
+    load.pDesc = &desc;
     addResource(&load, nullptr);
 #endif
     std::unique_ptr<Texture, Remove> owned(texture);
@@ -561,7 +667,7 @@ Status ForgeSceneResources::LoadTexture(TextureId id, std::string_view member, Q
     {
         return Failure();
     }
-    const SceneUpload upload(device, queue);
+    const SceneUpload upload(*context.Device, context.Graphics);
     auto* cmd = upload.Get();
     if (cmd == nullptr)
     {
@@ -574,7 +680,7 @@ Status ForgeSceneResources::LoadTexture(TextureId id, std::string_view member, Q
     beginUpdateResource(&update);
     const auto& range = update.mInternal.mMappedRange;
     const bool mapped = range.pData != nullptr;
-    const bool read = mapped && ReadTextureRows(stream, update.getSubresourceUpdateDesc(0, 0));
+    const bool read = mapped && ReadTextureRows(update.getSubresourceUpdateDesc(0, 0), readRow);
     if (!read)
     {
         // beginUpdateResource 持有临时 staging 空间，完成本批后可回收。
@@ -583,8 +689,8 @@ Status ForgeSceneResources::LoadTexture(TextureId id, std::string_view member, Q
         return mapped ? Failure(RendererError::kInvalidAsset) : Failure();
     }
 #ifdef VULKAN
-    const auto flushed =
-        vmaFlushAllocation(device.mVk.pVmaAllocator, range.pBuffer->mVk.pAllocation, range.mOffset, range.mSize);
+    const auto flushed = vmaFlushAllocation(context.Device->mVk.pVmaAllocator, range.pBuffer->mVk.pAllocation,
+                                            range.mOffset, range.mSize);
     if (flushed == VK_ERROR_DEVICE_LOST)
     {
         return std::unexpected(MakeRendererError(RendererStage::kScene, RendererError::kDeviceLost,
@@ -614,12 +720,106 @@ Status ForgeSceneResources::LoadTexture(TextureId id, std::string_view member, Q
     cmdResourceBarrier(cmd, 0, nullptr, 1, &sampled, 0, nullptr);
 #endif
     upload.Submit();
-    Release(id, queue);
-    Textures.emplace(id, std::move(owned));
+    return owned;
+}
+
+void ForgeSceneResources::RemoveSampler::operator()(Sampler* value) const noexcept { removeSampler(Device, value); }
+
+Status ForgeSceneResources::CreateDefaults(Renderer& device, Queue* graphics) noexcept
+{
+    if (Defaults)
+    {
+        return std::unexpected(MakeRendererError(RendererStage::kOpen, RendererError::kInvalidState));
+    }
+    const auto texture = [&](ConstantPixel pixel) -> Result<Image>
+    {
+        // Forge 要求显式设置非零采样数。
+        TextureDesc desc{}; // NOLINT(bugprone-invalid-enum-default-initialization)
+        desc.mWidth = 1;
+        desc.mHeight = 1;
+        desc.mDepth = 1;
+        desc.mArraySize = 1;
+        desc.mMipLevels = 1;
+        desc.mSampleCount = SAMPLE_COUNT_1;
+        desc.mFormat = TinyImageFormat_R8G8B8A8_SRGB;
+        desc.mDescriptors = DESCRIPTOR_TYPE_TEXTURE;
+        return CreateTexture(desc, {.Graphics = graphics, .Device = &device, .Transfers = nullptr},
+                             [&](auto row)
+                             {
+                                 if (row.size_bytes() != pixel.size())
+                                 {
+                                     return false;
+                                 }
+                                 std::memcpy(row.data(), pixel.data(), pixel.size());
+                                 return true;
+                             });
+    };
+    const auto buffer = [](std::uint32_t value) -> Result<Storage>
+    {
+        Buffer* raw{};
+        BufferLoadDesc load{};
+        load.ppBuffer = &raw;
+        load.mDesc.mSize = sizeof(value);
+        load.mDesc.mStructStride = sizeof(value);
+        load.mDesc.mElementCount = 1;
+        load.mDesc.mDescriptors = DESCRIPTOR_TYPE_BUFFER_RAW;
+        load.mDesc.mMemoryUsage = RESOURCE_MEMORY_USAGE_CPU_TO_GPU;
+        load.mDesc.mFlags = BUFFER_CREATION_FLAG_PERSISTENT_MAP_BIT;
+#ifdef VULKAN
+        load.mDesc.mFlags |= BUFFER_CREATION_FLAG_HOST_COHERENT;
+#endif
+        load.mDesc.mStartState = RESOURCE_STATE_GENERIC_READ;
+        load.mDesc.pName = "Device zero";
+        addResource(&load, nullptr);
+        Storage owned(raw);
+        if (!HasNativeBuffer(raw) || raw->pCpuMappedAddress == nullptr)
+        {
+            return Failure();
+        }
+        std::memcpy(raw->pCpuMappedAddress, &value, sizeof(value));
+        return owned;
+    };
+    const auto sampler = [&] -> Result<Filter>
+    {
+        SamplerDesc desc{};
+        desc.mMinFilter = FILTER_LINEAR;
+        desc.mMagFilter = FILTER_LINEAR;
+        desc.mMipMapMode = MIPMAP_MODE_LINEAR;
+        desc.mAddressU = ADDRESS_MODE_CLAMP_TO_EDGE;
+        desc.mAddressV = ADDRESS_MODE_CLAMP_TO_EDGE;
+        desc.mAddressW = ADDRESS_MODE_CLAMP_TO_EDGE;
+        desc.mCompareFunc = CMP_NEVER;
+        Sampler* raw{};
+        addSampler(&device, &desc, &raw);
+        Filter owned(raw, RemoveSampler{.Device = &device});
+        if (!owned)
+        {
+            return Failure();
+        }
+#ifdef VULKAN
+        if (raw->mVk.pSampler == VK_NULL_HANDLE)
+        {
+            return Failure();
+        }
+#elifdef METAL
+        if (raw->pSamplerState == nil)
+        {
+            return Failure();
+        }
+#endif
+        return owned;
+    };
+    auto defaults = Constants::Create(texture, buffer, sampler);
+    if (!defaults)
+    {
+        const auto& error = defaults.error();
+        return std::unexpected(MakeRendererError(RendererStage::kOpen, GetRendererCause(error), error.Native()));
+    }
+    Defaults.emplace(std::move(*defaults));
     return {};
 }
 
-const SceneMeshLayout& ForgeSceneResources::MeshLayout(MeshId id) const noexcept { return Meshes.at(id).Layout; }
+const SceneMeshLayout& ForgeSceneResources::MeshLayout(MeshId id) const noexcept { return Meshes.at(id).View->Layout; }
 std::optional<ForgeSceneMeshBuffers> ForgeSceneResources::FindMesh(MeshId id) const noexcept
 {
     const auto it = Meshes.find(id);
@@ -627,7 +827,7 @@ std::optional<ForgeSceneMeshBuffers> ForgeSceneResources::FindMesh(MeshId id) co
     {
         return std::nullopt;
     }
-    const auto& buffers = it->second.Buffers;
+    const auto& buffers = it->second.View->Buffers;
     return ForgeSceneMeshBuffers{
         .Indices = buffers.at(0).get(),
         .Positions = buffers.at(1).get(),
@@ -637,16 +837,41 @@ std::optional<ForgeSceneMeshBuffers> ForgeSceneResources::FindMesh(MeshId id) co
 Texture* ForgeSceneResources::FindTexture(TextureId id) const noexcept
 {
     const auto it = Textures.find(id);
-    return it == Textures.end() ? nullptr : it->second.get();
+    return it == Textures.end() ? nullptr : it->second.View;
 }
-void ForgeSceneResources::Release(MeshId id, Queue* queue) noexcept { ReleaseAfterUse(Meshes, id, queue); }
-void ForgeSceneResources::Release(TextureId id, Queue* queue) noexcept { ReleaseAfterUse(Textures, id, queue); }
-void ForgeSceneResources::Clear(Queue* queue) noexcept
+Status ForgeSceneResources::Record(const SceneDrawData& scene, FrameCommands& commands) const noexcept
 {
-    if (queue != nullptr && (!Meshes.empty() || !Textures.empty()))
+    const auto record = [&](const auto& resources, auto id) -> Status
     {
-        waitQueueIdle(queue);
+        const auto it = resources.find(id);
+        if (it == resources.end())
+        {
+            return Failure(RendererError::kInvalidReference);
+        }
+        return commands.Record(it->second.Key);
+    };
+    for (const auto& draw : scene.Records)
+    {
+        if (const auto result = record(Meshes, draw.Mesh); !result)
+        {
+            return result;
+        }
     }
+    for (const auto texture : scene.Materials)
+    {
+        if (const auto result = record(Textures, texture); !result)
+        {
+            return result;
+        }
+    }
+    return {};
+}
+
+void ForgeSceneResources::Release(MeshId id, SceneTransfers& transfers) noexcept { Retire(Meshes, id, transfers); }
+void ForgeSceneResources::Release(TextureId id, SceneTransfers& transfers) noexcept { Retire(Textures, id, transfers); }
+
+void ForgeSceneResources::Clear() noexcept
+{
     Meshes.clear();
     Textures.clear();
 }

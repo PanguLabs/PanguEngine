@@ -221,8 +221,54 @@ private:
     return {};
 }
 
+constexpr std::string_view kRenderField = "startup.renderDefaults";
+
+} // namespace
+
+Checked<void> ValidateRenderDefaults(const RenderDefaults& defaults)
+{
+    if (defaults.Roles.empty() || (!defaults.OptionalTextures.empty() && !defaults.Roles.contains("baseColor")))
+    {
+        return Fail(Code::kField, kRenderField);
+    }
+    std::set<ProductKey> seen;
+    for (const auto& [name, key] : defaults.Roles)
+    {
+        const auto role = std::ranges::find(kRenderRoles, name, &RenderRole::Name);
+        const auto engine = std::ranges::find(kRenderRoles, key.Asset, &RenderRole::EngineAsset);
+        if (role == kRenderRoles.end() || !Id(key.Asset) ||
+            (engine != kRenderRoles.end() && (role != engine || key.SubId != 0)))
+        {
+            return Fail(Code::kField, kRenderField, name);
+        }
+        if (!seen.insert(key).second || defaults.OptionalTextures.contains(key))
+        {
+            return Fail(Code::kDuplicate, kRenderField, key.Asset);
+        }
+    }
+    for (const auto& key : defaults.OptionalTextures)
+    {
+        // 未交付的内置主产品仍有确定的 Kind，不能只依赖包中存在的记录或边。
+        const auto engine = std::ranges::find(kRenderRoles, key.Asset, &RenderRole::EngineAsset);
+        if (!Id(key.Asset) || (key.SubId == 0 && engine != kRenderRoles.end() && engine->Kind != "Texture"))
+        {
+            return Fail(Code::kField, kRenderField, key.Asset);
+        }
+    }
+    return CheckDeploymentBound(DeploymentBound::kRecords, defaults.OptionalTextures.size(), kRenderField);
+}
+
+namespace
+{
 [[nodiscard]] Checked<void> ValidateStartup(const Startup& startup)
 {
+    if (startup.RenderDefaults)
+    {
+        if (auto valid = ValidateRenderDefaults(*startup.RenderDefaults); !valid)
+        {
+            return valid;
+        }
+    }
     const auto& settings = startup.Window;
     if (!TextValid(settings.Title) || settings.Content.Width == 0 || settings.Content.Height == 0 ||
         !std::in_range<std::int32_t>(settings.Content.Width) || !std::in_range<std::int32_t>(settings.Content.Height) ||
@@ -329,6 +375,17 @@ private:
     {
         return valid;
     }
+    if (entry.Startup.RenderDefaults)
+    {
+        for (const auto& key : entry.Startup.RenderDefaults->OptionalTextures)
+        {
+            const auto product = entry.Install.ExternalProducts.find(key);
+            if (product != entry.Install.ExternalProducts.end() && product->second.Kind != "Texture")
+            {
+                return Fail(Code::kConflict, kRenderField, key.Asset);
+            }
+        }
+    }
     return ValidateBindings(entry);
 }
 
@@ -376,7 +433,12 @@ using Field = std::pair<std::string_view, Predicate>;
 
 [[nodiscard]] Checked<Startup> ReadStartup(const Json& row)
 {
-    if (auto valid = Fields(row, "startup", {{"window", Object}, {"mappings", Array}, {"initialMappings", Array}});
+    if (auto valid =
+            row.contains("renderDefaults")
+                ? Fields(
+                      row, "startup",
+                      {{"window", Object}, {"mappings", Array}, {"initialMappings", Array}, {"renderDefaults", Object}})
+                : Fields(row, "startup", {{"window", Object}, {"mappings", Array}, {"initialMappings", Array}});
         !valid)
     {
         return std::unexpected(valid.error());
@@ -434,6 +496,49 @@ using Field = std::pair<std::string_view, Predicate>;
             return Fail(Code::kField, "startup.initialMappings", id);
         }
         startup.InitialMappings.push_back({.Id = *parsed, .Priority = activation.at("priority").get<std::int32_t>()});
+    }
+    if (row.contains("renderDefaults"))
+    {
+        auto& defaults = startup.RenderDefaults.emplace();
+        const auto readKey = [](const Json& value) -> std::optional<ProductKey>
+        {
+            if (!Fields(value, kRenderField, {{"asset", String}, {"subId", Uint32}}))
+            {
+                return std::nullopt;
+            }
+            return ProductKey{.Asset = Text(value, "asset"), .SubId = value.at("subId").get<std::uint32_t>()};
+        };
+        for (const auto& [name, value] : row.at("renderDefaults").items())
+        {
+            if (name == "optionalTextures")
+            {
+                if (!value.is_array())
+                {
+                    return Fail(Code::kField, kRenderField, name);
+                }
+                for (const auto& element : value)
+                {
+                    auto key = readKey(element);
+                    if (!key)
+                    {
+                        return Fail(Code::kField, kRenderField, name);
+                    }
+                    if (!defaults.OptionalTextures.insert(std::move(*key)).second)
+                    {
+                        return Fail(Code::kDuplicate, kRenderField, name);
+                    }
+                }
+            }
+            else
+            {
+                auto key = readKey(value);
+                if (!key)
+                {
+                    return Fail(Code::kField, kRenderField, name);
+                }
+                defaults.Roles.emplace(name, std::move(*key));
+            }
+        }
     }
     return startup;
 }
@@ -556,7 +661,7 @@ using Field = std::pair<std::string_view, Predicate>;
     {
         initial.push_back({{"id", input::content::FormatMappingId(activation.Id)}, {"priority", activation.Priority}});
     }
-    return {
+    Json result{
         {
             "window",
             {
@@ -570,6 +675,23 @@ using Field = std::pair<std::string_view, Predicate>;
         {"mappings", std::move(mappings)},
         {"initialMappings", std::move(initial)},
     };
+    if (startup.RenderDefaults)
+    {
+        const auto encode = [](const ProductKey& key) { return Json{{"asset", key.Asset}, {"subId", key.SubId}}; };
+        auto defaults = Json::object();
+        for (const auto& [name, key] : startup.RenderDefaults->Roles)
+        {
+            defaults.emplace(name, encode(key));
+        }
+        auto optional = Json::array();
+        for (const auto& key : startup.RenderDefaults->OptionalTextures)
+        {
+            optional.push_back(encode(key));
+        }
+        defaults.emplace("optionalTextures", std::move(optional));
+        result.emplace("renderDefaults", std::move(defaults));
+    }
+    return result;
 }
 
 [[nodiscard]] Checked<Bytes> ReadVerified(const Source& source, std::string_view path, std::uint64_t size,
@@ -761,6 +883,46 @@ Checked<Entry> DecodeEntry(std::span<const std::byte> bytes, const Identity& exp
     return entry;
 }
 
+Checked<void> CheckRenderDefaults(const RenderDefaults& defaults, const CatalogIndex& index)
+{
+    if (auto valid = ValidateRenderDefaults(defaults); !valid)
+    {
+        return valid;
+    }
+    for (const auto& [name, key] : defaults.Roles)
+    {
+        const auto role = std::ranges::find(kRenderRoles, name, &RenderRole::Name);
+        const auto product = index.Products.find(key);
+        const auto* owner = key.Asset == role->EngineAsset ? "Engine" : "Project";
+        if (product == index.Products.end() || product->second.Product.Kind != role->Kind ||
+            product->second.CatalogOrdinal >= index.Owners.size() ||
+            index.Owners.at(product->second.CatalogOrdinal) != owner)
+        {
+            return Fail(Code::kConflict, kRenderField, name);
+        }
+    }
+    if (defaults.OptionalTextures.empty())
+    {
+        return {};
+    }
+    // Soft 纹理可以暂缺，已知类型及任何 Hard 边都不能被显示策略覆盖。
+    for (const auto& [key, item] : index.Products)
+    {
+        if (defaults.OptionalTextures.contains(key) && item.Product.Kind != "Texture")
+        {
+            return Fail(Code::kConflict, kRenderField, key.Asset);
+        }
+        for (const auto& edge : item.Product.Dependencies)
+        {
+            if (defaults.OptionalTextures.contains(edge.Id) && (edge.Kind != "Texture" || edge.Load == "Hard"))
+            {
+                return Fail(Code::kConflict, kRenderField, edge.Id.Asset);
+            }
+        }
+    }
+    return {};
+}
+
 Checked<DeploymentView> OpenDeployment(Source source, const Identity& expected, Layout layout)
 {
     auto bytes = source.Read(kEntryName, kMaxEntryBytes);
@@ -822,6 +984,13 @@ Checked<DeploymentView> OpenDeployment(Source source, const Identity& expected, 
     if (auto providers = CheckStartupProviders(*index); !providers)
     {
         return std::unexpected(providers.error());
+    }
+    if (entry->Startup.RenderDefaults)
+    {
+        if (auto checked = CheckRenderDefaults(*entry->Startup.RenderDefaults, *index); !checked)
+        {
+            return std::unexpected(std::move(checked.error()));
+        }
     }
     return DeploymentView{.Source = std::move(*root), .Entry = std::move(*entry), .Index = std::move(*index)};
 }

@@ -50,6 +50,10 @@ public:
                                           bool executable = false, const std::function<bool()>& afterPrefix = {}) const;
     [[nodiscard]] ddc::Result<StageRenameResult> Rename(std::string_view from, std::string_view to,
                                                         StageRenameMode mode = StageRenameMode::kExclusive) const;
+    // 仅执行同卷原子改名，跨卷失败不回退到复制。目录发布始终独占。
+    [[nodiscard]] ddc::Result<StageRenameResult> MoveTo(std::string_view from, const StageDirectory& destination,
+                                                        std::string_view to, StageMember kind,
+                                                        StageRenameMode mode = StageRenameMode::kExclusive) const;
     [[nodiscard]] ddc::Result<StageMember> Inspect(std::string_view name) const;
     [[nodiscard]] ddc::Result<deployment::PhysicalFileIdentity> Identity() const;
     [[nodiscard]] ddc::Result<std::vector<std::string>> RootFiles() const;

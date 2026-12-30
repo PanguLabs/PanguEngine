@@ -62,18 +62,22 @@ endif()
 pangu_stage_host_runtime(TARGET PanguAssetLoaderTests)
 pangu_register_gtest(TARGET PanguAssetLoaderTests AREA asset BOUNDARY integration TIER fast REQUIRES ${loaderRequires})
 
-add_executable(PanguAssetDomainTests AssetDomainTests.cpp AssetUpdateTests.cpp
+add_executable(PanguAssetDomainTests AssetDomainTests.cpp AssetUpdateTests.cpp RenderBindingTests.cpp RenderUpdateTests.cpp RenderFixture.h
+    RenderFallbackTests.cpp MobileRenderSourceTests.cpp
+    ../Renderer/RenderWorldFixture.h
     "${PROJECT_SOURCE_DIR}/Source/Runtime/Application/Private/AssetLoaderBridge.cpp"
-    "${PROJECT_SOURCE_DIR}/Source/Runtime/ProjectHost/Deployment/AssetSourceAdapter.cpp")
+    "${PROJECT_SOURCE_DIR}/Source/Runtime/ProjectHost/GameInputAssets.cpp")
 target_link_libraries(PanguAssetDomainTests PRIVATE
     PanguBuildOptions Pangu::Application Pangu::EngineHost Pangu::Asset ThirdParty::GoogleTestMain)
 target_include_directories(PanguAssetDomainTests PRIVATE
+    "${PROJECT_SOURCE_DIR}/Tests/Renderer"
+    "${PROJECT_SOURCE_DIR}/Source/Runtime/Renderer/Private"
     "${PROJECT_SOURCE_DIR}/Source/Runtime/Asset/Private"
     "${PROJECT_SOURCE_DIR}/Source/Runtime/Application/Private")
 add_dependencies(PanguAssetDomainTests PanguInputParityAssets)
 target_compile_definitions(PanguAssetDomainTests PRIVATE
     PG_INPUT_PARITY_ROOT="${CMAKE_CURRENT_BINARY_DIR}/../Input/Parity/CompiledAssets")
-_pangu_attach_deployment(PanguAssetDomainTests)
+_pangu_attach_stage_startup(PanguAssetDomainTests)
 # 仅此目标装配真实 Application 与冷 Renderer，会加载平台运行库。独立目录避免污染纯 Asset 测试。
 set_target_properties(PanguAssetDomainTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/Bin")
 _pangu_set_platform_graphics_runtime_files(PanguAssetDomainTests)

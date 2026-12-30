@@ -9,6 +9,7 @@
 #include <expected>
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
@@ -397,10 +398,42 @@ struct Source::FileDirectory
     bool ListDirectories{};
 };
 
-Source::Source(Reader reader)
-    : Pack(std::move(reader))
+struct Source::Package
 {
+    std::mutex Mutex;
+    std::shared_ptr<const Reader> Callback;
+};
+
+Source::Source(Reader reader)
+    : Pack(std::make_shared<Package>())
+{
+    if (reader)
+    {
+        Pack->Callback = std::make_shared<const Reader>(std::move(reader));
+    }
 }
+
+void Source::RetirePackage() const
+{
+    // 在锁外析构最后一个回调，允许提供方归还 JNI 引用。
+    std::shared_ptr<const Reader> retired;
+    if (Pack)
+    {
+        const std::scoped_lock lock(Pack->Mutex);
+        retired = std::move(Pack->Callback);
+    }
+}
+
+bool Source::HasReader() const
+{
+    if (!Pack)
+    {
+        return Directory != nullptr;
+    }
+    const std::scoped_lock lock(Pack->Mutex);
+    return Pack->Callback != nullptr;
+}
+
 Source::Source(std::shared_ptr<const FileDirectory> directory)
     : Directory(std::move(directory))
 {
@@ -421,11 +454,17 @@ Checked<Bytes> Source::Read(std::string_view name, std::uint64_t limit) const
         }
         return ReadWhole(*file, name, limit);
     }
-    if (!Pack)
+    std::shared_ptr<const Reader> reader;
+    if (Pack)
+    {
+        const std::scoped_lock lock(Pack->Mutex);
+        reader = Pack->Callback;
+    }
+    if (!reader)
     {
         return Fail(DeploymentErrorCode::kPath, name);
     }
-    auto bytes = Pack(Prefix + std::string{name}, limit);
+    auto bytes = (*reader)(Prefix + std::string{name}, limit);
     if (bytes && bytes->size() > limit)
     {
         return Fail(DeploymentErrorCode::kLimit, name);

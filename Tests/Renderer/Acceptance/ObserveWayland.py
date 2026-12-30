@@ -158,6 +158,12 @@ class Foreground:
             raise RuntimeError("Unverifiable foreground screenshot after window moved")
         return node, screenshot, screenshot[len(header):]
 
+    def sample_origin(self, points):
+        node, _, rgb = self.photograph()
+        width, height = node["rect"]["width"], node["rect"]["height"]
+        offsets = (3 * ((height * y // 100) * width + width * x // 100) for x, y in points)
+        return node["pid"], [rgb[index:index + 3] for index in offsets]
+
     def key(self, *arguments):
         if any(argument in ("-s", "-d") for argument in arguments):
             raise ValueError("Delayed input requires a fresh foreground check")

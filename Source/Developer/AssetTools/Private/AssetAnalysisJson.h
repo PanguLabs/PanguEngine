@@ -20,6 +20,9 @@ void ReportAnalysisIssue(SourceAnalysis& result, AssetIssueCategory category, st
 [[nodiscard]] bool ReadSourceHeader(SourceAnalysis& result, const FileRecord& file, const Json& root,
                                     std::uint32_t version);
 void AnalyzeExternal(SourceAnalysis& result, const FileRecord& file, const AnalysisContext& context);
+// 旧项目没有伴随文件，预演仍需遵守正式导入器的 URI 和读取边界。
+void ReadGltfInputs(SourceAnalysis& result, const FileRecord& file, std::string_view bytes,
+                    std::span<const FileRecord> scannedFiles);
 void AnalyzeImportPreset(SourceAnalysis& result, const FileRecord& file, const Json& root,
                          const AnalysisContext& context);
 } // namespace pg::asset_tools::detail

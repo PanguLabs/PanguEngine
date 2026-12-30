@@ -88,6 +88,14 @@ TEST_F(AssetRequest, ColdHardClosureExceedsReadCapacity)
     ASSERT_TRUE(Until([&] { return Manager->Inspect().ReservedBytes == 0; }));
     EXPECT_EQ(Manager->Inspect().InFlight, 0U);
     EXPECT_EQ(Manager->Inspect().Requests, 0U);
+    // 释放同组已经撤销的 256 个读取槽，仍然无法容纳 257 个冷项。
+    EXPECT_FALSE(Manager->ShouldRefreshFailure(*report));
+    const auto held = Ref({.Asset = Main.Asset, .SubId = 4}).LoadSynchronous(*Manager);
+    ASSERT_TRUE(held);
+    EXPECT_TRUE(Manager->ShouldRefreshFailure(*report));
+    const auto resumed = Ref(Main).LoadAsync(*Manager, {.Client = Client});
+    ASSERT_TRUE(resumed && Wait(*resumed));
+    EXPECT_TRUE(resumed->Get<Sample>());
 }
 
 TEST_F(AssetRequest, ThreeConsumers)

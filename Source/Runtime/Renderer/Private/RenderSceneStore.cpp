@@ -2,10 +2,12 @@
 #include "FrameBackend.h"
 #include "SceneDrawData.h"
 
+#include <Check.h>
 #include <Error.h>
 #include <RenderScene.h>
 #include <RendererTypes.h>
 #include <Result.h>
+#include <SceneResourceSource.h>
 
 #include <algorithm>
 #include <atomic>
@@ -16,7 +18,9 @@
 #include <print>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace pg::renderer::detail
@@ -78,7 +82,7 @@ template <typename Id, typename Resource>
         return Reject();
     }
     Resource file{};
-    file.Key = key;
+    file.Source = std::string(key);
     return Id{.Scene = scene, .Key = (records->*table).Insert(std::move(file))};
 }
 
@@ -86,7 +90,7 @@ template <typename Id, typename Resource>
 [[nodiscard]] Status ReleaseFile(SceneRecords* records, SceneId scene, Id id,
                                  RenderSlots<Resource> SceneRecords::* table) noexcept
 {
-    const auto* resource = FindRecord(records, scene, id, table);
+    auto* resource = FindRecord(records, scene, id, table);
     if (resource == nullptr)
     {
         return Reject();
@@ -95,6 +99,7 @@ template <typename Id, typename Resource>
     {
         return Reject(RendererError::kBusy);
     }
+    resource->State = ResourceState::kRetiring;
     (records->*table).Erase(id.Key);
     return {};
 }
@@ -175,6 +180,7 @@ Status RenderSceneStore::SetMeshLayout(MeshId mesh, const SceneMeshLayout& layou
         [&]
         {
             resource->Layout = layout;
+            ++resource->Revision;
             ++records->DrawRevision;
         });
 }
@@ -227,9 +233,9 @@ Status RenderSceneStore::ReplaceTexture(FrameBackend& backend, std::string_view 
         [&](RenderSlot scene, const SceneRecords& records)
         {
             records.Textures.Visit(
-                [&](RenderSlot slot, const SceneFileResource& texture)
+                [&](RenderSlot slot, const SceneTexture& texture)
                 {
-                    if (texture.Key == key)
+                    if (const auto* name = std::get_if<std::string>(&texture.Source); name && *name == key)
                     {
                         matches.push_back({.Scene = {.Key = scene}, .Key = slot});
                     }
@@ -256,7 +262,7 @@ Status RenderSceneStore::ReplaceTexture(FrameBackend& backend, std::string_view 
     // 会话线程独占，所有可能失败的准备工作均在第一次切换之前完成。
     std::string source(member);
     UpdatedTextures.insert(file->first);
-    for (auto& commit : commits)
+    for (const auto& commit : commits)
     {
         commit->Commit();
     }
@@ -264,59 +270,169 @@ Status RenderSceneStore::ReplaceTexture(FrameBackend& backend, std::string_view 
     return {};
 }
 
+namespace
+{
+template <typename Id, typename Input>
+[[nodiscard]] Result<ResourceCommit> Prepare(FrameBackend& backend, Id id, Input input) noexcept
+{
+    auto candidate = [&]
+    {
+        if constexpr (std::is_same_v<Id, MeshId>)
+        {
+            return backend.PrepareMesh(id, std::move(input));
+        }
+        else
+        {
+            return backend.PrepareTexture(id, std::move(input));
+        }
+    }();
+    if (!candidate)
+    {
+        return candidate;
+    }
+    if (!*candidate || (((*candidate)->Layout() != nullptr) != std::is_same_v<Id, MeshId>))
+    {
+        return Reject(RendererError::kInvalidState);
+    }
+    return candidate;
+}
+
+template <typename Id, typename Input, typename Resource>
+[[nodiscard]] Result<Id> LoadMemory(FrameBackend& backend, SceneRecords* records, SceneId scene, Input input,
+                                    SceneSource<Input> source, RenderSlots<Resource> SceneRecords::* table) noexcept
+{
+    if (records == nullptr || !source.Reopen)
+    {
+        return Reject();
+    }
+    auto& slots = records->*table;
+    const Id id{.Scene = scene, .Key = slots.Next()};
+    Resource resource{};
+    resource.Source = std::move(source);
+    resource.State = ResourceState::kUploading;
+    auto prepared = Prepare(backend, id, std::move(input));
+    if (!prepared)
+    {
+        resource.State = ResourceState::kFailed;
+        return std::unexpected(prepared.error());
+    }
+    if constexpr (std::is_same_v<Id, MeshId>)
+    {
+        resource.Layout = *(*prepared)->Layout();
+        ++records->DrawRevision;
+    }
+    (*prepared)->Commit();
+    resource.State = ResourceState::kReady;
+    const auto key = slots.Insert(std::move(resource));
+    PG_CHECK(key == id.Key, "Scene slot changed during upload");
+    return id;
+}
+} // namespace
+
+Result<MeshId> RenderSceneStore::LoadMesh(FrameBackend& backend, SceneId scene, MeshInput input,
+                                          SceneSource<MeshInput> source) noexcept
+{
+    return LoadMemory<MeshId>(backend, Scenes.Find(scene.Key), scene, std::move(input), std::move(source),
+                              &SceneRecords::Meshes);
+}
+
+Result<TextureId> RenderSceneStore::LoadTexture(FrameBackend& backend, SceneId scene, TextureInput input,
+                                                SceneSource<TextureInput> source) noexcept
+{
+    return LoadMemory<TextureId>(backend, Scenes.Find(scene.Key), scene, std::move(input), std::move(source),
+                                 &SceneRecords::Textures);
+}
+
 Status RenderSceneStore::RestoreResources(FrameBackend& backend) noexcept
 {
     Status restored;
-    std::vector<std::pair<MeshId, SceneMeshLayout>> layouts;
-    const auto reload = [&](const SceneFileResource& resource, std::string_view prefix, const auto& load)
+    std::vector<std::pair<SceneMesh*, SceneMeshLayout>> layouts;
+    std::vector<ResourceCommit> candidates;
+    const auto reload = [&]<typename Id>(Id id, auto& resource, std::string_view prefix) -> Status
     {
-        if (!restored)
+        if (const auto* key = std::get_if<std::string>(&resource.Source))
         {
-            return;
+            const auto* member = ResolveMember(*key, prefix);
+            std::string_view detail;
+            const auto loaded = [&] -> Status
+            {
+                if (member == nullptr)
+                {
+                    return Reject();
+                }
+                if constexpr (std::is_same_v<Id, MeshId>)
+                {
+                    return backend.LoadMeshResource(id, *member, detail)
+                        .and_then(
+                            [&]
+                            {
+                                const auto& layout = backend.MeshLayout(id);
+                                return ValidateSceneMesh(layout).transform(
+                                    [&] { layouts.emplace_back(&resource, layout); });
+                            });
+                }
+                else
+                {
+                    return backend.LoadTextureResource(id, *member, detail);
+                }
+            }();
+            if (!loaded)
+            {
+                ReportAssetFailure("recovery", *key, loaded.error(), detail);
+            }
+            return loaded;
         }
-        const auto* member = ResolveMember(resource.Key, prefix);
-        std::string_view detail;
-        restored = member != nullptr ? load(*member, detail) : Status{Reject()};
-        if (!restored)
+        auto input = std::get<1>(resource.Source).Reopen();
+        if (!input)
         {
-            ReportAssetFailure("recovery", resource.Key, restored.error(), detail);
+            return std::unexpected(input.error());
         }
+        auto candidate = Prepare(backend, id, std::move(*input));
+        if (!candidate)
+        {
+            return std::unexpected(candidate.error());
+        }
+        if constexpr (std::is_same_v<Id, MeshId>)
+        {
+            layouts.emplace_back(&resource, *(*candidate)->Layout());
+        }
+        candidates.push_back(std::move(*candidate));
+        return {};
     };
-    Scenes.Visit(
-        [&](RenderSlot slot, const SceneRecords& scene)
+    const auto visit = [&](const auto& operation)
+    {
+        Scenes.Visit(
+            [&](RenderSlot slot, SceneRecords& records)
+            {
+                const SceneId owner{.Key = slot};
+                records.Meshes.Visit([&](RenderSlot key, SceneMesh& mesh)
+                                     { operation(MeshId{.Scene = owner, .Key = key}, mesh, "Meshes/"); });
+                records.Textures.Visit([&](RenderSlot key, SceneTexture& texture)
+                                       { operation(TextureId{.Scene = owner, .Key = key}, texture, "Textures/"); });
+            });
+    };
+    visit(
+        [&](auto id, auto& resource, std::string_view prefix)
         {
-            const SceneId owner{.Key = slot};
-            scene.Meshes.Visit(
-                [&](RenderSlot key, const SceneMesh& mesh)
-                {
-                    reload(mesh, "Meshes/",
-                           [&](std::string_view member, std::string_view& detail) -> Status
-                           {
-                               const MeshId id{.Scene = owner, .Key = key};
-                               const auto loaded = backend.LoadMeshResource(id, member, detail);
-                               if (!loaded)
-                               {
-                                   return loaded;
-                               }
-                               const auto& layout = backend.MeshLayout(id);
-                               return ValidateSceneMesh(layout).transform([&] { layouts.emplace_back(id, layout); });
-                           });
-                });
-            scene.Textures.Visit(
-                [&](RenderSlot key, const SceneFileResource& texture)
-                {
-                    reload(
-                        texture, "Textures/", [&](std::string_view member, std::string_view& detail)
-                        { return backend.LoadTextureResource(TextureId{.Scene = owner, .Key = key}, member, detail); });
-                });
+            if (restored)
+            {
+                resource.State = ResourceState::kUploading;
+                restored = reload(id, resource, prefix);
+            }
         });
     if (restored)
     {
-        for (auto& [id, layout] : layouts)
+        for (const auto& candidate : candidates)
         {
-            Scenes.Find(id.Scene.Key)->Meshes.Find(id.Key)->Layout = std::move(layout);
+            candidate->Commit();
+        }
+        for (auto& [mesh, layout] : layouts)
+        {
+            mesh->Layout = std::move(layout);
         }
     }
+    visit([&](auto, auto& resource, auto)
+          { resource.State = restored ? ResourceState::kReady : ResourceState::kFailed; });
     return restored;
 }
 
@@ -358,6 +474,7 @@ Result<MaterialId> RenderSceneStore::CreateMaterial(SceneId scene, TextureId tex
     }
     const auto slot = records->Materials.Insert({.Texture = texture});
     ++resource->Users;
+    ++resource->Revision;
     return MaterialId{.Scene = scene, .Key = slot};
 }
 
@@ -436,6 +553,7 @@ Status RenderSceneStore::Release(SceneId scene, MaterialId material) noexcept
         return Reject(RendererError::kBusy);
     }
     --records->Textures.Find(resource->Texture.Key)->Users;
+    ++records->Textures.Find(resource->Texture.Key)->Revision;
     records->Materials.Erase(material.Key);
     return {};
 }

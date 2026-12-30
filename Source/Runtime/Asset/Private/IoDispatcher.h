@@ -82,6 +82,7 @@ public:
 
     [[nodiscard]] Result<task::Priority> EffectivePriority(const ReadTicket& ticket) const;
     [[nodiscard]] IoCounts Inspect() const noexcept;
+    [[nodiscard]] bool HasReadSlots(std::size_t required) const noexcept;
     [[nodiscard]] std::uint64_t ReservedBytes() const noexcept;
     [[nodiscard]] std::uint64_t LogicalChecks() const noexcept;
 

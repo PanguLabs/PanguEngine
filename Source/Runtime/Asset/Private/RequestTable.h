@@ -72,6 +72,8 @@ public:
     RequestTable& operator=(RequestTable&&) = delete;
 
     [[nodiscard]] Status AddParticipant(ProductId id, std::shared_ptr<UpdateParticipant> participant);
+    [[nodiscard]] Status SetGroupParticipant(std::weak_ptr<GroupParticipant> participant);
+    [[nodiscard]] Result<BlockLease> ReopenBlock(ProductId id);
     [[nodiscard]] Result<UpdateTicket> PrepareUpdate(AssetSource source, UpdateReason reason);
     [[nodiscard]] Status FinishUpdate(const UpdateTicket& ticket, bool commit);
     [[nodiscard]] Result<ClientId> OpenClient();
@@ -83,6 +85,7 @@ public:
                                                       LoadOptions options, const LoadReport* retry = nullptr);
     [[nodiscard]] Result<External> LoadSynchronous(LoadSpec spec, const std::type_info& type);
     [[nodiscard]] Result<std::size_t> Pump(std::size_t limit);
+    [[nodiscard]] bool ShouldRefreshFailure(const LoadReport& failure) const;
 
 private:
     [[nodiscard]] Status CheckUpdate() const;
@@ -101,6 +104,7 @@ private:
     std::optional<ProductId> SyncTarget;
     bool Driving{};
     Participants Listeners;
+    std::weak_ptr<GroupParticipant> GroupListener;
     std::uint64_t UpdateSequence{};
     std::unique_ptr<UpdateTransaction> PendingUpdate;
 };

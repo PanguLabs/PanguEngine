@@ -1,5 +1,6 @@
 #include <DocumentSceneFrame.h>
 
+#include <AssetError.h>
 #include <EcsError.h>
 #include <Error.h>
 #include <PanguApplication.h>
@@ -16,6 +17,14 @@ namespace
 {
 [[nodiscard]] bool RetrySync(Error error, bool synced) noexcept
 {
+    if (error.Domain() == asset::kAssetErrorDomain)
+    {
+        // 尚未齐备时等待下一帧。首次必需资源失败须交还启动方，已有画面时只暂停视图。
+        // 同步会重新读取 World，缓存的读取故障仅由宿主显式恢复。
+        return error == asset::MakeAssetError(asset::AssetError::kBusy) ||
+               (synced && error != asset::MakeAssetError(asset::AssetError::kClosed) &&
+                error != asset::MakeAssetError(asset::AssetError::kInvalidHandle));
+    }
     if (error.Domain() != renderer::kRendererErrorDomain)
     {
         return synced && error.Domain() == ecs::kEcsErrorDomain;

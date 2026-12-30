@@ -100,6 +100,7 @@ Status RequestTable::BeginClose()
         Graph.Failed.clear();
     }
     StopUpdates();
+    GroupListener.reset();
     revoked.clear();
     Graph.Prune();
     Driving = false;

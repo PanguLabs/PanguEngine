@@ -55,6 +55,9 @@ public:
 
     explicit Source(Reader reader);
 
+    // 关闭同一包的所有别名。仅已借到读取器的任务可完成，文件目录不受影响。
+    void RetirePackage() const;
+    [[nodiscard]] bool HasReader() const;
     [[nodiscard]] Checked<Bytes> Read(std::string_view name, std::uint64_t limit) const;
     // 工具校验真实来源时，文件身份和字节均从同一个固定句柄取得。
     [[nodiscard]] Checked<IdentifiedFile> ReadIdentifiedFile(std::string_view name, std::uint64_t limit) const;
@@ -65,13 +68,14 @@ public:
 
 private:
     struct FileDirectory;
+    struct Package;
     explicit Source(std::shared_ptr<const FileDirectory> directory);
     friend Checked<Source> OpenFiles(const std::filesystem::path& root);
     friend Checked<Source> OpenFilesFromHandle(NativeDirectoryHandle directory);
     friend std::optional<NativeDirectoryHandle> BorrowFileDirectory(const Source& source);
 
     std::shared_ptr<const FileDirectory> Directory;
-    Reader Pack;
+    std::shared_ptr<Package> Pack;
     std::string Prefix;
 };
 

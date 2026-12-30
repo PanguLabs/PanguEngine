@@ -115,7 +115,9 @@ public:
             .Entry = std::string{app::detail::kStageEntry},
         };
         std::string diagnostic;
-        auto startup = project::OpenStageView(path, request, deployment::Layout::kBundle, diagnostic);
+        // 仅在启动时解析 NSBundle。设备重开沿用 StageSession 固定的目录句柄。
+        const std::filesystem::path bundleRoot{path};
+        auto startup = project::OpenStageView(bundleRoot, request, deployment::Layout::kBundle, diagnostic);
         if (!startup)
         {
             std::println(stderr, "Game Stage {}: {}", app::detail::kGameName, diagnostic);
@@ -170,7 +172,7 @@ public:
             return status;
         }
 #ifdef PG_PROJECT_STAGE_STARTUP
-        auto loaded = project::StartStageSession(Host, std::move(*startup), *selected, path, diagnostic);
+        auto loaded = project::StartStageSession(Host, std::move(*startup), *selected, bundleRoot, diagnostic);
         if (!loaded)
         {
             std::println(stderr, "Game Stage {}: {}", app::detail::kGameName, diagnostic);
@@ -218,6 +220,9 @@ public:
                                         .ShaderFiles = app::detail::GameShaders(),
                                         .AssetRoot = std::move(assetRoot),
                                         .AssetFiles = std::move(assets),
+#ifdef PG_PROJECT_STAGE_STARTUP
+                                        .RequireSceneShaders = Stage->RequiresSceneShaders(),
+#endif
                                     });
         Graphics->GetSurface().BindRequests(&Inputs.Game().Queue());
         return Graphics->Open();

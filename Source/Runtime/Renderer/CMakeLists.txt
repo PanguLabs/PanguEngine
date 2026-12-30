@@ -16,7 +16,13 @@ add_library(
     Private/RendererModule.cpp
     Private/RendererSession.cpp
     Private/RenderSceneStore.cpp
+    Private/SceneReplacement.cpp
+    Private/SceneReplacement.h
     Private/SceneDrawData.cpp
+    Public/SceneResourceSource.h
+    Private/SceneResourceSource.cpp
+    Private/SceneTransfers.cpp
+    Private/SceneTransfers.h
     Private/Backends/ForgeSceneResources.cpp
     Private/Backends/ForgeVisibilityBuffer2.cpp
     Private/Backends/ForgeBackend.cpp

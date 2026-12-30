@@ -1,5 +1,7 @@
 #include "ProjectManifest.h"
 #include "MappingIdentity.h"
+#include "MigrationDocuments.h"
+#include "MigrationJournal.h"
 #include "PathEncoding.h"
 #include "PluginJson.h"
 #include "PluginManifest.h"
@@ -591,6 +593,10 @@ template <typename Add>
         return Failure(path, "Project manifest path is not valid UTF-8");
     }
     std::error_code error;
+    if (migration::Pending(path.parent_path()))
+    {
+        return Failure(path, "Unfinished migration: run migrate-assets recover before opening this project");
+    }
     if (!fs::is_regular_file(path, error))
     {
         return Failure(path, error ? error.message() : "Project manifest must be a regular file");
@@ -661,6 +667,14 @@ template <typename Add>
     }
     if (assetStage)
     {
+        const auto assets = Field(&root, "assets");
+        for (const auto* key : migration::kLegacyRegistrations)
+        {
+            if (Field(assets.as_table(), key))
+            {
+                return Failure(path, std::string("Stage forbids legacy registration assets.") + key);
+            }
+        }
         const auto id = asset_tools::ParseAssetId(Field(project.as_table(), "id").value_or(std::string_view{}));
         if (!id || path.filename() != "Project.toml")
         {

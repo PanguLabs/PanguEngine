@@ -299,6 +299,13 @@ constexpr std::string_view kRawDirectory = "Assets";
     {
         return Fail(providers.error());
     }
+    if (manifest.Entry.Startup.RenderDefaults)
+    {
+        if (auto valid = CheckRenderDefaults(*manifest.Entry.Startup.RenderDefaults, *index); !valid)
+        {
+            return Fail(valid.error());
+        }
+    }
     DeploymentView view{.Source = std::move(*root), .Entry = manifest.Entry, .Index = std::move(*index)};
     if (auto startup = CheckIndexEntry(view); !startup)
     {
@@ -363,11 +370,19 @@ struct PayloadInputs
     {
         return std::unexpected(std::move(startup.error()));
     }
+    if (request.RenderDefaults)
+    {
+        if (auto valid = CheckRenderDefaults(*request.RenderDefaults, *index); !valid)
+        {
+            return Fail(valid.error());
+        }
+    }
     manifest.Entry.Install = std::move(*install);
     manifest.Entry.Startup = {
         .Window = request.Window,
         .Mappings = std::move(startup->Mappings),
         .InitialMappings = std::move(startup->InitialMappings),
+        .RenderDefaults = request.RenderDefaults,
     };
     for (const auto& catalog : *catalogs)
     {

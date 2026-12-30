@@ -1,6 +1,7 @@
 #include "UpdateGroup.h"
 #include "AssetSourceAccess.h"
 #include "BudgetLedger.h"
+#include "IoDispatcher.h"
 #include "LoadGraph.h"
 #include "LoaderRegistry.h"
 #include "Payload.h"
@@ -36,6 +37,22 @@ namespace pg::asset::detail
 namespace
 {
 constexpr auto kMax = std::numeric_limits<std::uint64_t>::max();
+constexpr auto kDeadline = std::chrono::steady_clock::time_point::max();
+
+[[nodiscard]] Result<BlockLease> ReadMain(IoDispatcher& io, const AssetSource& source, ProductId id, Charge& held)
+{
+    auto read = io.Request(source, {.Owner = id}, task::Priority::kCritical, [](Result<BlockLease>) noexcept {}, &held);
+    if (!read)
+    {
+        return std::unexpected(read.error());
+    }
+    auto block = io.Wait(*read, kDeadline);
+    if (!block && io.EffectivePriority(*read))
+    {
+        PG_CHECK(io.Cancel(*read), "Missing asset read");
+    }
+    return block;
+}
 
 bool Equivalent(const AssetSource& old, const AssetSource& next, ProductId id)
 {
@@ -53,10 +70,24 @@ bool Equivalent(const AssetSource& old, const AssetSource& next, ProductId id)
 }
 } // namespace
 
+UpdateTransaction::~UpdateTransaction()
+{
+    // 按准备的逆序撤销尚未提交的组，全部结束后才释放宿主与提案。
+    while (!Groups.empty())
+    {
+        Groups.pop_back();
+    }
+}
+
 UpdateGroup::~UpdateGroup()
 {
     if (!Committed)
     {
+        if (Change)
+        {
+            Change->Abort();
+            Change.reset();
+        }
         for (const auto& participant : Ready | std::views::reverse)
         {
             participant->Abort();
@@ -69,7 +100,8 @@ UpdateGroup::~UpdateGroup()
     }
 }
 
-std::vector<std::unique_ptr<UpdateGroup>> UpdateGroup::Partition(const RecordTable& records, const AssetSource& source)
+std::vector<std::unique_ptr<UpdateGroup>> UpdateGroup::Partition(const RecordTable& records, const AssetSource& source,
+                                                                 const GroupParticipant* host)
 {
     // 新旧两侧的 Hard 边都参加分组，切断旧边也不能暴露半组状态。
     std::map<ProductId, std::set<ProductId>> links;
@@ -89,9 +121,32 @@ std::vector<std::unique_ptr<UpdateGroup>> UpdateGroup::Partition(const RecordTab
     {
         connect(*old.FindProduct(id));
     }
+    std::set<ProductId> requested;
     for (const auto& [id, _] : AssetSourceAccess::Products(source))
     {
-        connect(*source.FindProduct(id));
+        const auto& product = *source.FindProduct(id);
+        connect(product);
+        if (host == nullptr || !records.Sources.contains(id) || Equivalent(records.Sources.at(id), source, id))
+        {
+            continue;
+        }
+        for (const auto& edge : product.Dependencies)
+        {
+            if (edge.Load != LoadPolicy::kSoft || source.FindProduct(edge.Id) == nullptr ||
+                !host->NeedsSoftTarget(product, edge))
+            {
+                continue;
+            }
+            // 已就绪且版本相同的目标仍独立迁移，消费者在提交前复核持有。
+            const auto* record = records.Find(edge.Id);
+            if (record != nullptr && record->Current && Equivalent(records.Sources.at(edge.Id), source, edge.Id))
+            {
+                continue;
+            }
+            links[id].insert(edge.Id);
+            links[edge.Id].insert(id);
+            requested.insert(edge.Id);
+        }
     }
     std::vector<std::unique_ptr<UpdateGroup>> groups;
     while (!links.empty())
@@ -109,6 +164,10 @@ std::vector<std::unique_ptr<UpdateGroup>> UpdateGroup::Partition(const RecordTab
                 continue;
             }
             group->Members.insert(id);
+            if (requested.contains(id))
+            {
+                group->Requested.insert(id);
+            }
             pending.insert(pending.end(), entry.mapped().begin(), entry.mapped().end());
             const auto it = records.Sources.find(id);
             if (it == records.Sources.end() || !Equivalent(it->second, source, id))
@@ -129,13 +188,13 @@ std::vector<std::unique_ptr<UpdateGroup>> UpdateGroup::Partition(const RecordTab
 }
 
 Status UpdateGroup::Prepare(LoadGraph& graph, const AssetSource& source, UpdateReason reason,
-                            const Participants& participants)
+                            const Participants& participants, GroupParticipant* host)
 {
     const auto& records = graph.Records;
     std::map<ProductId, std::set<ProductId>> parents;
     std::map<ProductId, std::size_t> remaining;
     std::vector<ProductId> sorted;
-    std::set<ProductId> required;
+    auto required = std::move(Requested);
     for (const auto id : Members)
     {
         if (records.Blocked.contains(id))
@@ -260,8 +319,36 @@ Status UpdateGroup::Prepare(LoadGraph& graph, const AssetSource& source, UpdateR
             }
         }
     }
+    if (host != nullptr)
+    {
+        // Order 只包含重装项，来源迁移、删除和未驻留成员也必须参与整组决策。
+        std::vector<GroupItem> view;
+        view.reserve(Items.size());
+        for (auto& [id, item] : Items)
+        {
+            const auto* candidate = item.Version ? &item.Version->Value : nullptr;
+            view.push_back({
+                .Id = id,
+                .Candidate = candidate,
+                .ContentChanged = Changed.contains(id),
+                .Reservations = GroupReservations(candidate, item.Holds),
+            });
+        }
+        auto change = host->PrepareGroup(reason, source, view);
+        if (!change)
+        {
+            return std::unexpected(change.error());
+        }
+        if (!*change)
+        {
+            return std::unexpected(MakeAssetError(AssetError::kInvalidHandle));
+        }
+        Change = std::move(*change);
+    }
     return {};
 }
+
+Status UpdateGroup::Validate() const { return Change ? Change->Validate() : Status{}; }
 
 Status UpdateGroup::Assemble(LoadGraph& graph, const AssetSource& source, ProductId id)
 {
@@ -297,20 +384,9 @@ Status UpdateGroup::Assemble(LoadGraph& graph, const AssetSource& source, Produc
         return std::unexpected(reserved.error());
     }
     item.Held = std::move(*reserved);
-    constexpr auto kDeadline = std::chrono::steady_clock::time_point::max();
-    auto read = graph.Io->Request(
-        source, {.Owner = id}, task::Priority::kCritical, [](Result<BlockLease>) noexcept {}, item.Held.get());
-    if (!read)
-    {
-        return std::unexpected(read.error());
-    }
-    auto block = graph.Io->Wait(*read, kDeadline);
+    auto block = ReadMain(*graph.Io, source, id, *item.Held);
     if (!block)
     {
-        if (graph.Io->EffectivePriority(*read))
-        {
-            PG_CHECK(graph.Io->Cancel(*read), "Missing update read");
-        }
         return std::unexpected(block.error());
     }
     auto& scheduler = records.Config.Scheduler.get();
@@ -414,7 +490,8 @@ Status UpdateGroup::PublishLocked(LoadGraph& graph, const AssetSource& source)
         {
             return std::unexpected(MakeAssetError(AssetError::kBusy));
         }
-        if (item.Version && (item.Revision == kMax || graph.Sequence == kMax))
+        if (item.Version && (item.Revision == kMax || graph.Sequence == kMax ||
+                             item.Holds.size() > kMax - item.Version->Owner->Counts.External))
         {
             return std::unexpected(MakeAssetError(AssetError::kCapacityExhausted));
         }
@@ -474,6 +551,11 @@ Status UpdateGroup::PublishLocked(LoadGraph& graph, const AssetSource& source)
         records.Ledger.TransferLocked(item.Held);
         item.Version->Value.Object.get_deleter().Budget.reset();
         record.Current = std::move(item.Version);
+        for (const auto& hold : item.Holds)
+        {
+            ++record.Counts.External;
+            hold->reset(&record);
+        }
         ++record.Counts.Revision;
         record.Attempt = ++graph.Sequence;
         record.PendingAttempt = record.Attempt;
@@ -490,11 +572,16 @@ void UpdateGroup::Commit()
     {
         participant->Commit();
     }
+    if (Change)
+    {
+        Change->Commit();
+    }
     Committed = true;
 }
 
 void UpdateGroup::Notify()
 {
+    Change.reset();
     for (const auto& participant : Ready)
     {
         if (auto result = participant->Notify(); !result)
@@ -550,6 +637,63 @@ Status RequestTable::AddParticipant(ProductId id, std::shared_ptr<UpdateParticip
     return {};
 }
 
+Status RequestTable::SetGroupParticipant(std::weak_ptr<GroupParticipant> participant)
+{
+    if (auto status = CheckUpdate(); !status)
+    {
+        return status;
+    }
+    if (PendingUpdate)
+    {
+        return std::unexpected(MakeAssetError(AssetError::kBusy));
+    }
+    GroupListener = std::move(participant);
+    return {};
+}
+
+Result<BlockLease> RequestTable::ReopenBlock(ProductId id)
+{
+    if (auto status = CheckUpdate(); !status)
+    {
+        return std::unexpected(status.error());
+    }
+    std::unique_lock lock(Records.Gate->Mutex);
+    if (Records.Blocked.contains(id))
+    {
+        return std::unexpected(MakeAssetError(AssetError::kClosed));
+    }
+    if (Records.Gate->Publishing)
+    {
+        return std::unexpected(MakeAssetError(AssetError::kBusy));
+    }
+    if (!Records.Sources.contains(id))
+    {
+        return std::unexpected(
+            MakeAssetError(Records.Rejected.contains(id) ? AssetError::kNotAdmitted : AssetError::kUnknownProduct));
+    }
+    const auto* record = Records.Find(id);
+    if (record == nullptr || !record->Current)
+    {
+        return std::unexpected(MakeAssetError(AssetError::kInvalidHandle));
+    }
+    // 不同组可能停在不同批次。只固定本产品已提交的来源，不触碰 CPU 缓存和 LRU。
+    const auto source = Records.Sources.at(id);
+    const auto provider = record->Current->Provider;
+    lock.unlock();
+
+    // 只预留块，不为 CPU 记录设置 InFlight 或写入加载失败缓存。
+    const auto size = source.FindProduct(id)->BlockSize;
+    auto held = Records.Ledger.ReserveUpdate(std::make_shared<UpdateBudget>(), id, provider, Footprint(), size);
+    if (!held)
+    {
+        return std::unexpected(held.error());
+    }
+    Driving = true;
+    auto block = ReadMain(*Graph.Io, source, id, **held);
+    Driving = false;
+    return block;
+}
+
 Result<UpdateTicket> RequestTable::PrepareUpdate(AssetSource source, UpdateReason reason)
 {
     if (auto status = CheckUpdate(); !status)
@@ -571,12 +715,12 @@ Result<UpdateTicket> RequestTable::PrepareUpdate(AssetSource source, UpdateReaso
     Driving = true;
     PendingUpdate.reset();
     ++UpdateSequence;
-    auto transaction = std::make_unique<UpdateTransaction>(std::move(source),
-                                                           std::vector<std::unique_ptr<UpdateGroup>>{}, std::nullopt);
-    auto groups = UpdateGroup::Partition(Records, transaction->Source);
+    auto transaction = std::make_unique<UpdateTransaction>(std::move(source), GroupListener.lock());
+    auto groups = UpdateGroup::Partition(Records, transaction->Source, transaction->Host.get());
     for (auto& group : groups)
     {
-        if (auto result = group->Prepare(Graph, transaction->Source, reason, Listeners); !result)
+        if (auto result = group->Prepare(Graph, transaction->Source, reason, Listeners, transaction->Host.get());
+            !result)
         {
             if (!transaction->Failure)
             {
@@ -630,9 +774,14 @@ Status RequestTable::FinishUpdate(const UpdateTicket& ticket, bool commit)
         }
         for (const auto& group : transaction->Groups)
         {
+            auto result = group->Validate();
             {
                 const std::scoped_lock lock(Records.Gate->Mutex);
-                if (const auto result = group->PublishLocked(Graph, transaction->Source); !result)
+                if (result)
+                {
+                    result = group->PublishLocked(Graph, transaction->Source);
+                }
+                if (!result)
                 {
                     if (status)
                     {

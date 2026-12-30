@@ -113,6 +113,14 @@ struct LoadReport
 
 private:
     friend class detail::LoadGraph;
+    friend class detail::RequestTable;
+    // 同一 Hard 计划未驻留的其他成员。只记录身份及已核准的冷读峰值，不延长预留或载荷寿命。
+    struct ColdMember
+    {
+        ProductId Id;
+        std::uint64_t Bytes{};
+    };
+    std::vector<ColdMember> ColdPeers;
     // 只有进入失败缓存的报告才可重试，保留报告不延长管理器寿命。
     std::weak_ptr<detail::RecordGate> RetryGate;
 };

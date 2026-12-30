@@ -19,6 +19,43 @@ Windows 下的 `Window.IndependentProject` 使用独立 BuildRoot 验证 Modular
 | `DiagnosticsConfig/` | `DiagnosticsConfig.ConsumerMatrix` 验证 Engine 到 Project 的诊断配置传播、第三方宏隔离、Fatal 退出与 Log 零分配；`DiagnosticsConfig.InvalidLogLevel` 通过最小 CMake 工程验证非法日志级别的配置诊断 |
 | `EnvironmentTests.cmake` | 工具链环境变量缺失时的配置预检 |
 
+## 移动项目部署
+
+Windows 在仓库根运行第一条命令。macOS 在共享源码根运行第二条。两项均使用独立迁移的 OriginGame 副本，分别构建 Monolithic 和 Modular。原有同目录的 `AssetStageTests.cmake` 继续单独验证旧入口和 Stage 发布回归。
+
+```sh
+cmake -P Tests/BuildSystem/ProjectIntegration/Android/OriginAssetTests.cmake
+cmake -P Tests/BuildSystem/ProjectIntegration/iOS/OriginAssetTests.cmake
+```
+
+Android 的结果位于 `Build/Android/Tests/OriginAssets`，iOS 位于 `$HOME/PanguEngineBuild/iOS/Tests/ProjectIntegration/OriginAssets`。每模式检查本轮回执、最终链接和原生依赖，从 APK 或 App 实读入口、Catalog、输入索引、KTX 和整体网格。共用校验器还注入重复路径、错误目标、同长错纹理及前次迁移回执。iOS 缺少 Metal 编译器时要求包内没有残留字节码，并单列工具缺失。
+
+仅在已授权的 Android 真机上执行下列命令。按[真机操作指南](../../docs/misc/unlock-android-screen.md#选择设备)选择设备并确认已解锁。下例适用于单个在线连接。多个连接时，给选择脚本传入 `-Serial` 和完整设备标识。两模式先核对 APK 摘要，再依次安装、启动并关闭测试包 `org.panguengine.originassets`。以启动标记和 PID 隔离日志，用 ADB 合成触摸，核对 SurfaceFlinger 呈现、后台恢复、同一窗口中的设备重开与关停。此流程不验证实体触摸或像素。
+
+```powershell
+$serial = .\Scripts\resolve-android-serial.ps1
+cmake -DverifyDevice=ON "-DANDROID_SERIAL=$serial" -P Tests/BuildSystem/ProjectIntegration/Android/OriginAssetTests.cmake
+```
+
+### 手动安装后续验
+
+若 ADB 安装失败，按[真机操作指南](../../docs/misc/unlock-android-screen.md#adb-安装失败后手动安装)复制本轮已验包的 APK 到 Download，等待用户手动安装。保留原构建回执，避免重跑构建覆盖当前批次。仅在对应模式已通过验包后，从仓库根执行以下命令。脚本核对本地和已安装 APK 的完整摘要，随后执行相同的呈现与生命周期检查。
+
+```powershell
+# 复用上一步选择的 $serial。重新连接后先重新选择设备。
+$mode = 'Monolithic'
+$root = 'Build/Android/Tests/OriginAssets'
+$receipt = Get-Content -Raw "$root/Copy/Build/Android/Gradle/$mode/Verified/agdkDebug/LatestReceipt.json" | ConvertFrom-Json
+$run = [guid]::NewGuid().ToString('N').Substring(0, 24)
+.\Tests\Renderer\PresentationCheck\Observe.ps1 -Serial $serial -UseInstalledApk `
+    -ProjectPackage $receipt.applicationId -StageRun $run -Apk $receipt.apk `
+    -ApkHash $receipt.apkSha256 -LogPath "$root/$mode-$run.log"
+```
+
+如果设备拒绝 ADB 模拟触摸（`INJECT_EVENTS`），在上述命令末尾加 `-ManualTouch`。看到提示后在 90 秒内手动点一下游戏画面，等待脚本自动切换前后台、重开渲染设备并退出。仍需通过按下、抬起和触摸后呈现检查，记录时注明手动触摸。
+
+记录 `verified` 输出后，再安装另一个模式的 APK，修改 `$mode` 并重新执行。两种模式各自保留日志和启动标记。
+
 ## 桌面 Project 契约
 
 从仓库根运行 `cmake -Dcase=<名称> -P Tests/BuildSystem/ProjectContracts/Run.cmake`。

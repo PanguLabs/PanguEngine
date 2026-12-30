@@ -1,8 +1,12 @@
 #include "AssetLoaderBridge.h"
+#include "HostAssetAccess.h"
+#include "RenderAssetBinding.h"
+#include "RenderAssetUpdates.h"
 #include <ApplicationModule.h>
 #include <AssetBudget.h>
 #include <AssetError.h>
 #include <AssetIdentityTypes.h>
+#include <AssetLoadHandle.h>
 #include <AssetLoader.h>
 #include <AssetManager.h>
 #include <AssetModule.h>
@@ -34,10 +38,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <format>
+#include <map>
 #include <memory>
 #include <string>
 #include <thread>
 #include <utility>
+#include <vector>
 
 namespace pg::app
 {
@@ -53,6 +60,8 @@ struct Observer
 struct AssetSlot
 {
     bool Active{};
+    std::uint64_t LastInstance{};
+    std::shared_ptr<detail::HostAssetAccess> Access;
 };
 
 [[nodiscard]] Result<input::CookedMappingIndex> ReadMappingIndex(const asset::AssetSource& source,
@@ -84,6 +93,20 @@ struct AssetSlot
     return input::ParseCookedIndex(block->View(), diagnostic);
 }
 } // namespace
+
+std::weak_ptr<detail::HostAssetAccess> detail::FindHostAssets(const engine::EngineHost& host)
+{
+    auto access = engine::detail::HostResourceAccess::Acquire<AssetSlot>(
+        host, {.Scope = host.HostScope(), .Owner = kApplicationModuleId, .Declaration = kAssetSlot});
+    if (access)
+    {
+        if (const auto slot = access->TryBorrow())
+        {
+            return (*slot)->Access;
+        }
+    }
+    return {};
+}
 
 Status DeclareHostAssetObserver(module::RegistrationContext& registration, HostAssetObserver observer)
 {
@@ -128,6 +151,11 @@ struct HostAssets::State
     ~State()
     {
         // 失败回滚与正常退出都先归还管理器和任务，禁止清理回调重入装配。
+        if (Slot->Access)
+        {
+            Slot->Access->Revoke();
+            Slot->Access.reset();
+        }
         if (Manager)
         {
             if (Watch)
@@ -169,6 +197,127 @@ HostAssets::HostAssets(std::unique_ptr<State> state)
 }
 HostAssets::~HostAssets() = default;
 asset::AssetManager& HostAssets::Manager() noexcept { return *Data->Manager; }
+Status HostAssets::AcquireRenderDefaults(const detail::DefaultSelection& selection, std::string& diagnostic)
+{
+    if (!Data->Slot->Access->Bindings.empty())
+    {
+        return std::unexpected(asset::MakeAssetError(asset::AssetError::kBusy));
+    }
+    auto& defaults = Data->Slot->Access->Defaults;
+    const auto status = defaults.Acquire(Manager(), selection);
+    if (!status)
+    {
+        diagnostic = std::format("Stage 默认资产 {} 加载失败 (code={})", defaults.FailedRole(), status.error().Code());
+    }
+    return status;
+}
+
+Status HostAssets::RetryVisibleAsset(const asset::LoadReport& failure)
+{
+    return detail::RenderAssetBinding::RetryVisible(*Data->Slot->Access, failure);
+}
+
+Status detail::RenderAssetBinding::RetryVisible(HostAssetAccess& access, const asset::LoadReport& failure,
+                                                const RenderAssetBinding* required)
+{
+    const auto stale = std::unexpected(asset::MakeAssetError(asset::AssetError::kInvalidHandle));
+    if (failure.Stage != asset::LoadStage::kRead || !failure.Failure || failure.Attempt == 0)
+    {
+        return stale;
+    }
+    // 各 Client 可独立退出。同一 Client、同一入口只申请一次，管理器在下一次 Pump 合并物理读取。
+    struct Group
+    {
+        asset::ClientId Client;
+        asset::LoadReport Original;
+        std::vector<Candidate*> Waiters;
+        std::shared_ptr<asset::AssetLoadHandle> Request;
+    };
+    std::map<std::pair<std::uint64_t, asset::ProductId>, Group> groups;
+    std::vector<Candidate*> queued;
+    bool matched = required == nullptr;
+    for (auto* binding : access.Bindings)
+    {
+        if (!binding->Client)
+        {
+            continue;
+        }
+        const auto& client = *binding->Client;
+        for (auto& [entity, candidate] : binding->Pending)
+        {
+            // 另一场景可能已推进整组完成。本次只查看失败项，不领取无关的成功结果。
+            auto cached = candidate.Failure;
+            if (candidate.Request && !candidate.Request->IsComplete())
+            {
+                if (binding->StillVisible(entity, candidate.Held))
+                {
+                    queued.push_back(&candidate);
+                }
+                continue;
+            }
+            if (candidate.Request)
+            {
+                for (std::size_t i = 0; i < candidate.Count; ++i)
+                {
+                    auto item = candidate.Request->InspectItem(i);
+                    if (item && item->Failure)
+                    {
+                        cached = std::move(*item);
+                        break;
+                    }
+                }
+            }
+            if (!cached || cached->Id != failure.Id || cached->Attempt != failure.Attempt ||
+                cached->Generation != failure.Generation || cached->Batch != failure.Batch ||
+                cached->Domain != failure.Domain || !binding->StillVisible(entity, candidate.Held))
+            {
+                continue;
+            }
+            matched = matched || required == binding;
+            auto& group = groups[{client.Value, cached->Requested.Id}];
+            group.Client = client;
+            group.Original = std::move(*cached);
+            group.Waiters.push_back(&candidate);
+        }
+    }
+    if (!matched || groups.empty())
+    {
+        return stale;
+    }
+    for (auto& [_, group] : groups)
+    {
+        // 保留调用者报告中的私有管理器凭证。相同失败成员可能由不同材质入口请求。
+        auto report = failure;
+        if (group.Original.Requested.Id != failure.Requested.Id)
+        {
+            report.Requested = group.Original.Requested;
+            report.Chain = group.Original.Chain;
+        }
+        auto request = access.Manager()->Retry(report, {.Client = group.Client});
+        if (!request)
+        {
+            return std::unexpected(request.error());
+        }
+        group.Request = std::make_shared<asset::AssetLoadHandle>(std::move(*request));
+    }
+    // 未完成的批次可能尚未解析到失败的 Hard 子项。等实际报告到达后再按本次尝试匹配。
+    for (auto* candidate : queued)
+    {
+        candidate->ApprovedRetries.insert(failure.Attempt);
+    }
+    for (const auto& [_, group] : groups)
+    {
+        for (auto* candidate : group.Waiters)
+        {
+            candidate->Failure.reset();
+            candidate->ApprovedRetries.clear();
+            candidate->Request = group.Request;
+            candidate->Count = 1;
+        }
+    }
+    return {};
+}
+
 void HostAssets::RecordStartup()
 {
     if (Data->Watch)
@@ -177,6 +326,11 @@ void HostAssets::RecordStartup()
     }
 }
 const asset::AssetSource& HostAssets::Source() const noexcept { return Data->Source; }
+bool HostAssets::UsesCatalog(const asset::AssetSource& source) const noexcept
+{
+    return asset::detail::AssetSourceAccess::Valid(source) &&
+           asset::detail::AssetSourceAccess::Batch(Data->Source) == asset::detail::AssetSourceAccess::Batch(source);
+}
 const input::CookedMappingIndex& HostAssets::MappingIndex() const noexcept { return Data->Index; }
 
 // 显式宿主装配会占用此 Host 的唯一槽位，并在销毁后交还。
@@ -293,6 +447,13 @@ Result<std::unique_ptr<HostAssets>> OpenHostAssets(engine::EngineHost& host, ass
         state->Watch->Stats.Opened = state->Manager->Inspect();
         break;
     }
+    auto updates = std::make_shared<detail::RenderAssetUpdates>(state->Source);
+    if (const auto registered = state->Manager->SetGroupParticipant(updates); !registered)
+    {
+        return std::unexpected(registered.error());
+    }
+    state->Slot->Access =
+        std::make_shared<detail::HostAssetAccess>(*state->Manager, ++state->Slot->LastInstance, std::move(updates));
     return std::unique_ptr<HostAssets>(new HostAssets(std::move(state)));
 }
 } // namespace pg::app

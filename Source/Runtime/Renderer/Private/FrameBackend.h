@@ -8,10 +8,12 @@
 #include <PanguRendererExport.h>
 #include <RendererTypes.h>
 #include <Result.h>
+#include <SceneResourceSource.h>
 
 #include <array>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <memory>
 
 namespace pg::renderer
@@ -20,6 +22,10 @@ class RendererSession;
 
 namespace detail
 {
+class FrameCommands;
+class SceneTransfers;
+struct AllocationKey;
+
 enum class AcquireResult : std::uint8_t
 {
     kReady,
@@ -41,7 +47,28 @@ struct FrameDraw
     const MeshTransform* Transform{};
     const SceneDrawData* Scene{};
     const OverlayDraw* Overlay{};
+    // 只在本次 PresentFrame 内借用。成功交付队列后立即登记，不能等 Present 返回。
+    FrameCommands* Commands{};
 };
+
+class PreparedResource
+{
+public:
+    PreparedResource() = default;
+    PreparedResource(const PreparedResource&) = delete;
+    PreparedResource& operator=(const PreparedResource&) = delete;
+    PreparedResource(PreparedResource&&) = delete;
+    PreparedResource& operator=(PreparedResource&&) = delete;
+    virtual ~PreparedResource() = default;
+    [[nodiscard]] virtual const SceneMeshLayout* Layout() const noexcept = 0;
+    virtual void Commit() noexcept = 0;
+};
+using ResourceCommit = std::unique_ptr<PreparedResource>;
+
+// 设备代次关闭后候选仍可被上层持有。只有分配仍受保护时才允许访问布局或调用后端。
+[[nodiscard]] PG_RENDERER_API Result<ResourceCommit> TrackResource(SceneTransfers& transfers, InputPin allocation,
+                                                                   const SceneMeshLayout* layout,
+                                                                   std::function<void(AllocationKey)> publish) noexcept;
 
 class FrameBackend
 {
@@ -58,7 +85,9 @@ public:
                                                   std::string_view& failureDetail) noexcept = 0;
     [[nodiscard]] virtual Status LoadTextureResource(TextureId id, std::string_view member,
                                                      std::string_view& failureDetail) noexcept = 0;
-    // 提交动作持有候选，未提交即析构表示撤销。真实设备接入前拒绝原位替换。
+    [[nodiscard]] PG_RENDERER_API Result<ResourceCommit> PrepareMesh(MeshId id, MeshInput input) noexcept;
+    [[nodiscard]] PG_RENDERER_API Result<ResourceCommit> PrepareTexture(TextureId id, TextureInput input) noexcept;
+    // 旧文件替换仍由支持此入口的后端实现。
     struct PreparedTexture
     {
         PreparedTexture() = default;
@@ -117,11 +146,18 @@ protected:
     FrameBackend() noexcept = default;
     [[nodiscard]] PG_RENDERER_API bool IsDetachRequested() const noexcept;
     [[nodiscard]] PG_RENDERER_API SurfaceId CurrentSurfaceId() const noexcept;
+    [[nodiscard]] PG_RENDERER_API SceneTransfers& Transfers() noexcept;
 
 private:
     friend class pg::renderer::RendererSession;
+    // 输入已校验并登记保护。两个后端都在返回前读完，候选只持设备分配。
+    [[nodiscard]] virtual Result<ResourceCommit> UploadMesh(MeshId id, const MeshInput& input,
+                                                            SceneMeshLayout layout) noexcept = 0;
+    [[nodiscard]] virtual Result<ResourceCommit> UploadTexture(TextureId id, const TextureInput& input) noexcept = 0;
     // 会话锁内只提交 CPU 图集状态。驱动调用与 GPU 等待在 PresentImage 完成。
     virtual void PublishOverlay() noexcept {}
+    // 关闭或受控重开时停止设备工作，须可重试。发出撤销不代表读取结束。
+    virtual void CancelTransfers() noexcept {}
     [[nodiscard]] virtual Status WaitForCommandFence(RendererStage stage) noexcept = 0;
     [[nodiscard]] virtual Status PrepareGeometry(FrameDraw draw) noexcept = 0;
     RendererSession* Session{};

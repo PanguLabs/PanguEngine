@@ -5,15 +5,23 @@
 #include "ForgeCook.h"
 #include "MappingIdentity.h"
 #include "PathEncoding.h"
+#include "RenderDefaults.h"
+#include "SceneDocumentCodec.h"
+#include <Deployment/Entry.h>
+#include <algorithm>
+#include <set>
 
 #include <AssetAnalysisTypes.h>
 #include <AssetCookPlan.h>
+#include <AssetFileSystem.h>
 #include <AssetIdentity.h>
+#include <AssetPath.h>
 #include <AssetRegistry.h>
 #include <AssetScan.h>
 #include <DerivedDataCache.h>
 #include <DerivedDataKey.h>
 #include <InputMapping.h>
+#include <SceneContentTypes.h>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -38,6 +46,33 @@ namespace fs = std::filesystem;
 using namespace asset_tools;
 
 [[nodiscard]] fs::path Utf8Path(std::string_view value) { return fs::path{std::u8string(value.begin(), value.end())}; }
+
+Json ParseRequest(std::string_view text)
+{
+    // DOM 默认后值覆盖前值，策略重复字段须在丢失信息之前拒绝。
+    std::vector<std::set<std::string>> keys;
+    bool duplicate{};
+    auto parsed = Json::parse(
+        text,
+        [&](int, Json::parse_event_t event, Json& value)
+        {
+            if (event == Json::parse_event_t::object_start)
+            {
+                keys.emplace_back();
+            }
+            else if (event == Json::parse_event_t::object_end)
+            {
+                keys.pop_back();
+            }
+            else if (event == Json::parse_event_t::key && !keys.back().insert(value.get<std::string>()).second)
+            {
+                duplicate = true;
+            }
+            return true;
+        },
+        false);
+    return duplicate ? Json{} : std::move(parsed);
+}
 
 [[nodiscard]] std::optional<std::string> ReadRequest(const fs::path& path)
 {
@@ -391,6 +426,8 @@ struct RuleStorage
 
 struct RequestStorage
 {
+    std::optional<scene::FieldSchema> Schema;
+    std::optional<FileRecord> SchemaInput;
     std::vector<AssetMount> Mounts;
     std::vector<std::vector<AssetDomainDependency>> Dependencies;
     std::vector<AssetOwnerPolicy> Owners;
@@ -398,9 +435,64 @@ struct RequestStorage
     std::vector<input::MappingActivation> InitialMappings;
     std::vector<ProductId> Roots;
     std::vector<ProductId> Defaults;
+    std::optional<RenderDefaults> Render;
     RuleStorage Always;
     RuleStorage Exclude;
 };
+
+[[nodiscard]] std::expected<void, std::string> ReadSchema(std::string_view key, RequestStorage& storage)
+{
+    const AssetMount* selected{};
+    for (const auto& mount : storage.Mounts)
+    {
+        if (key.starts_with(mount.VirtualPrefix + "/") &&
+            (selected == nullptr || selected->VirtualPrefix.size() < mount.VirtualPrefix.size()))
+        {
+            selected = &mount;
+        }
+    }
+    if (selected == nullptr)
+    {
+        return std::unexpected("/sceneSchema 必须是已挂载的虚拟键");
+    }
+    const auto tail = key.substr(selected->VirtualPrefix.size() + 1);
+    const auto relative = Utf8Path(tail);
+    std::error_code error;
+    const auto root = fs::canonical(selected->PhysicalRoot, error);
+    if (error || !HasPortableAssetPath(relative) || relative.lexically_normal() != relative ||
+        AssetPathUtf8(relative) != tail)
+    {
+        return std::unexpected("/sceneSchema 路径无效");
+    }
+    const auto directory = asset_tools::detail::OpenRoot(root);
+    if (!directory)
+    {
+        return std::unexpected("/sceneSchema " + directory.error().message());
+    }
+    const FileRecord anchor{
+        .MountPrefix = selected->VirtualPrefix,
+        .Root = root,
+        .RootIdentity = (*directory)->Identity,
+    };
+    auto file = ReadAssetInput(anchor, relative);
+    if (!file)
+    {
+        return std::unexpected("/sceneSchema " + file.error().Key + " " + file.error().Reason);
+    }
+    const auto bytes = ReadAssetInput(*file, scene::kMaxSceneSourceBytes);
+    if (!bytes)
+    {
+        return std::unexpected("/sceneSchema " + bytes.error().Reason);
+    }
+    auto schema = scene::detail::DecodeSceneSchema(*bytes);
+    if (!schema)
+    {
+        return std::unexpected("/sceneSchema " + std::string(key) + " " + schema.error().Path + " 无效的项目 Schema");
+    }
+    storage.Schema = std::move(*schema);
+    storage.SchemaInput = std::move(*file);
+    return {};
+}
 
 [[nodiscard]] std::expected<BuiltinCookRequest, std::string> DecodeRequest(const Json& root, RequestStorage& storage,
                                                                            const fs::path& base = {})
@@ -447,6 +539,43 @@ struct RequestStorage
     {
         return std::unexpected("/cook 需要有效的入口、默认资源及选择规则");
     }
+    if (root.contains("renderDefaults"))
+    {
+        RenderDefaults selected;
+        if (auto status = ResolveRenderDefaults(root.at("renderDefaults"), selected); !status)
+        {
+            return std::unexpected(std::move(status.error()));
+        }
+        for (const auto& [name, key] : selected.Roles)
+        {
+            if (std::ranges::contains(deployment::kRenderRoles, key.Asset, &deployment::RenderRole::EngineAsset))
+            {
+                const auto mount = std::ranges::find(storage.Mounts, "/Engine", &AssetMount::VirtualPrefix);
+                std::error_code error;
+                if (mount == storage.Mounts.end() ||
+                    !fs::equivalent(mount->PhysicalRoot, request.EngineRoot / "Assets", error) || error ||
+                    !std::ranges::any_of(storage.Owners,
+                                         [&](const auto& owner)
+                                         {
+                                             return owner.Owner.Domain == AssetDomain::kEngine &&
+                                                    owner.Owner.Id == mount->Owner && owner.Enabled && !owner.Dlc;
+                                         }))
+                {
+                    return std::unexpected("/renderDefaults/" + name +
+                                           " 需要 Engine 域显式挂载 /Engine 到 EngineRoot/Assets");
+                }
+            }
+            const ProductId id{.Asset = *ParseAssetId(key.Asset), .SubId = key.SubId};
+            if (!std::ranges::contains(storage.Defaults, id))
+            {
+                storage.Defaults.push_back(id);
+            }
+        }
+        if (!selected.Roles.empty())
+        {
+            storage.Render = std::move(selected);
+        }
+    }
     const auto& cache = Field(root, "cache");
     if (!ReadCache(cache, request.Cache))
     {
@@ -476,6 +605,15 @@ struct RequestStorage
         .Mounts = storage.Mounts,
         .Analysis = {.InitialMappings = storage.InitialMappings, .Target = target, .Domains = &storage.Domains},
         .Cache = {.Directory = std::move(database), .Access = AssetCacheAccess::kBuildToolWrite}};
+    if (root.contains("sceneSchema"))
+    {
+        if (auto loaded = ReadSchema(String(Field(root, "sceneSchema")), storage); !loaded)
+        {
+            return std::unexpected(loaded.error());
+        }
+        request.Scan.Analysis.SceneSchema = &*storage.Schema;
+        request.Scan.Analysis.SceneSchemaInput = &*storage.SchemaInput;
+    }
     request.Selection = {.Roots = storage.Roots,
                          .DefaultResources = storage.Defaults,
                          .AlwaysCook = storage.Always.View(),
@@ -544,7 +682,7 @@ ddc::Result<void> WithCookRequest(const Json& root, const fs::path& source, cons
             .Reason = std::move(request.error()),
         });
     }
-    return accept(std::move(*request));
+    return accept(std::move(*request), std::move(storage.Render));
 }
 } // namespace cook_request
 
@@ -563,7 +701,7 @@ int RunBuiltinCook(std::span<const std::string_view> args)
         std::cerr << args.back() << " 无法读取请求文件\n";
         return 2;
     }
-    const auto root = Json::parse(*text, nullptr, false);
+    const auto root = ParseRequest(*text);
     RequestStorage storage;
     const auto request = DecodeRequest(root, storage);
     if (!request)

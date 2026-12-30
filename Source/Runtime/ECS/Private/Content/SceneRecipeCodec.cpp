@@ -321,6 +321,13 @@ std::expected<TargetIndices, ContentIssue> IndexTargets(const SceneRecipe& recip
                 {
                     return Fail(Reason::kInvalidStructure, "/instances/nodes/components/fields");
                 }
+                for (const auto& field : component.Fields)
+                {
+                    if (const auto* key = std::get_if<ResourceKey>(&field.Data); key != nullptr && key->Product)
+                    {
+                        return Fail(Reason::kInvalidStructure, "/instances/nodes/components/fields/data");
+                    }
+                }
                 if (!record->second.Components.insert(component.Id).second)
                 {
                     return Fail(Reason::kDuplicateIdentity, "/instances/nodes/components/id");

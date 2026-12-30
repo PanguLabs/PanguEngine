@@ -11,8 +11,8 @@ set(legacy "${PANGU_TEST_ROOT}/Projects/Legacy")
 _pangu_prepare_stage_project("${legacy}" Legacy)
 _pangu_pin_integration_projects("${engine}" "${legacy}")
 
-function(configure)
-    _pangu_run_project_command(PASS ""
+function(configure expected diagnostic)
+    _pangu_run_project_command("${expected}" "${diagnostic}"
         "${CMAKE_COMMAND}" -S "${project}" -B "${binary}" -G Ninja
         ${projectCompilerArgs} ${toolArgs}
         "-DPANGU_ENGINE_SOURCE_DIR=${engine}" "-DPANGU_ENGINE_BUILD_ROOT=${producer}"
@@ -146,9 +146,12 @@ foreach(mode IN ITEMS Modular Monolithic)
     string(JSON request SET "${request}" supportFiles "[{\"source\":\"missing.txt\",\"path\":\"untrusted.txt\",\"role\":\"config\"}]")
     file(WRITE "${policy}" "${request}")
     file(COPY_FILE "${legacy}/Engine.commit" "${project}/Engine.commit")
-    # 旧图会因无效登记拒绝项目，Stage 模式从本轮的独立请求 Cook。
+    # 混合登记必须在配置阶段被拒绝。恢复干净清单后才允许按独立请求 Cook。
+    file(READ "${project}/Project.toml" cleanManifest)
     file(APPEND "${project}/Project.toml" "\n[assets]\nmeshes = ['LegacyOnly.invalid']\n")
-    configure("-DPANGU_ASSET_STAGE_REQUEST:FILEPATH=${policy}")
+    configure(FAIL "Stage forbids legacy registration assets.meshes" "-DPANGU_ASSET_STAGE_REQUEST:FILEPATH=${policy}")
+    file(WRITE "${project}/Project.toml" "${cleanManifest}")
+    configure(PASS "" "-DPANGU_ASSET_STAGE_REQUEST:FILEPATH=${policy}")
     if(mode STREQUAL Modular)
         set(host PanguGame)
     else()
@@ -212,7 +215,7 @@ set(mode Modular)
 set(project "${legacy}")
 set(binary "${PANGU_TEST_ROOT}/Consumer/Legacy")
 set(producer "${PANGU_TEST_ROOT}/Producer/Modular")
-configure()
+configure(PASS "")
 _pangu_build_project_fixture("${stageProjectName}DeployGame")
 if(EXISTS "${binary}/Deploy/current.json" OR NOT EXISTS "${binary}/Deploy/Assets/Readme.txt")
     message(FATAL_ERROR "The default build did not use legacy deployment")
@@ -220,7 +223,7 @@ endif()
 set(kind Editor)
 set(binary "${PANGU_TEST_ROOT}/Consumer/Editor")
 set(producer "${PANGU_TEST_ROOT}/Producer/Editor")
-configure("-DPANGU_ASSET_STAGE_REQUEST:FILEPATH=${PANGU_TEST_ROOT}/missing.json")
+configure(PASS "" "-DPANGU_ASSET_STAGE_REQUEST:FILEPATH=${PANGU_TEST_ROOT}/missing.json")
 _pangu_build_project_fixture("${stageProjectName}ForEditor")
 if(EXISTS "${binary}/Generated/AssetStage" OR EXISTS "${binary}/Development/current.json")
     message(FATAL_ERROR "Modular Editor selected the Game Stage request")

@@ -2,6 +2,8 @@
 #include "NativeSurface.h"
 #include "RenderSceneStore.h"
 #include "SceneDrawData.h"
+#include "SceneReplacement.h"
+#include "SceneTransfers.h"
 
 #include <Check.h>
 #include <Error.h>
@@ -10,6 +12,7 @@
 #include <RendererSession.h>
 #include <RendererTypes.h>
 #include <Result.h>
+#include <SceneResourceSource.h>
 
 #include <algorithm>
 #include <array>
@@ -155,7 +158,8 @@ using AtlasSizes = std::map<OverlayTextureId, PixelSize>;
 } // namespace
 
 RendererSession::RendererSession(std::unique_ptr<detail::FrameBackend> backend) noexcept
-    : Backend(std::move(backend))
+    : Transfers(std::make_unique<detail::SceneTransfers>())
+    , Backend(std::move(backend))
     , Scenes(std::make_unique<detail::RenderSceneStore>())
 {
     PG_CHECK(Backend != nullptr, "RendererSession requires a backend");
@@ -207,8 +211,14 @@ Status RendererSession::OpenDevice(RendererOpenDesc desc) noexcept
     const auto opened = Backend->Open(std::move(desc));
     if (opened)
     {
-        static constinit std::atomic<std::uint64_t> nextGeneration{1};
-        OverlayGeneration = nextGeneration.fetch_add(1, std::memory_order_relaxed);
+        // ProcessReservation 串行化设备打开，跨会话也不复用已发出的代次。
+        static std::uint64_t generation{};
+        if (generation == std::numeric_limits<std::uint64_t>::max())
+        {
+            return Reject(RendererStage::kOpen, RendererError::kInvalidState);
+        }
+        OverlayGeneration = ++generation;
+        return Transfers->Open(OverlayGeneration);
     }
     return opened;
 }
@@ -227,6 +237,10 @@ Status RendererSession::Reopen(RendererOpenDesc desc) noexcept
     if (const auto lost = DeviceLostError())
     {
         return std::unexpected(*lost);
+    }
+    if (ClosingSession)
+    {
+        return Reject(RendererStage::kOpen, RendererError::kInvalidState);
     }
     if (State != SessionState::kRecoveryPaused)
     {
@@ -300,6 +314,16 @@ Result<SceneId> RendererSession::CreateScene() noexcept
     return CanOperate(RendererStage::kScene).transform([&] { return Scenes->CreateScene(); });
 }
 
+Result<std::unique_ptr<SceneChange>> RendererSession::PrepareSceneChange(const SceneChangeDesc& desc) noexcept
+{
+    if (const auto ready = CanRender(RendererStage::kScene); !ready)
+    {
+        return std::unexpected(ready.error());
+    }
+    return detail::SceneReplacement::Prepare(*this, desc)
+        .transform_error([this](Error error) { return ObserveDeviceError(error); });
+}
+
 Status RendererSession::DestroyScene(SceneId scene) noexcept
 {
     if (const auto ready = CanOperate(RendererStage::kScene); !ready)
@@ -313,7 +337,8 @@ Status RendererSession::DestroyScene(SceneId scene) noexcept
         records->Textures.Visit([&](detail::RenderSlot slot, const auto&)
                                 { Backend->ReleaseResource(TextureId{.Scene = scene, .Key = slot}); });
     }
-    return Scenes->DestroyScene(scene);
+    // 无窗口会话可能永不呈现。整场景退役后统一领取，录制中及队列尚未完成的分配仍受保护。
+    return Scenes->DestroyScene(scene).transform([&] { Transfers->Collect(); });
 }
 
 template <typename Id, typename Register, typename Load>
@@ -341,9 +366,11 @@ Result<Id> RendererSession::LoadSceneFile(SceneId scene, std::string_view key, s
     {
         return id;
     }
+    Scenes->SetFileState(*id, detail::ResourceState::kUploading);
     std::string_view detail;
     if (const auto loaded = load(*id, *member, detail); !loaded)
     {
+        Scenes->SetFileState(*id, detail::ResourceState::kFailed);
         const auto error = ObserveDeviceError(loaded.error());
         Scenes->ReportAssetFailure("load", key, error, detail);
         if (State != SessionState::kDeviceLost)
@@ -351,8 +378,10 @@ Result<Id> RendererSession::LoadSceneFile(SceneId scene, std::string_view key, s
             Backend->ReleaseResource(*id);
         }
         [[maybe_unused]] const auto released = Scenes->Release(scene, *id);
+        Transfers->Collect();
         return std::unexpected(error);
     }
+    Scenes->SetFileState(*id, detail::ResourceState::kReady);
     return id;
 }
 
@@ -371,6 +400,29 @@ Result<TextureId> RendererSession::LoadTexture(SceneId scene, std::string_view k
     return LoadSceneFile<TextureId>(scene, key, "Textures/", &detail::RenderSceneStore::RegisterTexture,
                                     [&](TextureId id, std::string_view member, std::string_view& failureDetail)
                                     { return Backend->LoadTextureResource(id, member, failureDetail); });
+}
+
+Result<MeshId> RendererSession::LoadMesh(SceneId scene, MeshInput input, SceneSource<MeshInput> source) noexcept
+{
+    return CanRender(RendererStage::kScene)
+        .and_then(
+            [&]
+            {
+                return Scenes->LoadMesh(*Backend, scene, std::move(input), std::move(source))
+                    .transform_error([this](Error error) { return ObserveDeviceError(error); });
+            });
+}
+
+Result<TextureId> RendererSession::LoadTexture(SceneId scene, TextureInput input,
+                                               SceneSource<TextureInput> source) noexcept
+{
+    return CanRender(RendererStage::kScene)
+        .and_then(
+            [&]
+            {
+                return Scenes->LoadTexture(*Backend, scene, std::move(input), std::move(source))
+                    .transform_error([this](Error error) { return ObserveDeviceError(error); });
+            });
 }
 
 Result<MaterialId> RendererSession::CreateMaterial(SceneId scene, TextureId texture) noexcept
@@ -455,6 +507,7 @@ Status RendererSession::RetireResource(SceneId scene, Id id) noexcept
         if (State == SessionState::kOpen)
         {
             Backend->ReleaseResource(id);
+            Transfers->Collect();
         }
     }
     return {};
@@ -482,6 +535,7 @@ Status RendererSession::Release(SceneId scene, MeshId mesh) noexcept
                 if (State == SessionState::kOpen)
                 {
                     Backend->ReleaseResource(mesh);
+                    Transfers->Collect();
                 }
             });
 }
@@ -496,6 +550,7 @@ Status RendererSession::Release(SceneId scene, TextureId texture) noexcept
                 if (State == SessionState::kOpen)
                 {
                     Backend->ReleaseResource(texture);
+                    Transfers->Collect();
                 }
             });
 }
@@ -653,6 +708,7 @@ Result<FrameResult> RendererSession::PresentFrame(LinearColor color, detail::Fra
     {
         return std::unexpected(ready.error());
     }
+    Transfers->Collect();
     if (IsDetachRequested())
     {
         return RetireForReattach();
@@ -688,6 +744,8 @@ Result<FrameResult> RendererSession::PresentFrame(LinearColor color, detail::Fra
         clipped.Ranges = visible;
         draw.Overlay = !clipped.Ranges.empty() || !clipped.AtlasUpdates.empty() ? &clipped : nullptr;
     }
+    detail::FrameCommands commands(*Transfers);
+    draw.Commands = &commands;
     if (draw.Triangle != nullptr || draw.Indexed || draw.Scene != nullptr || draw.Overlay != nullptr)
     {
         if (draw.Triangle != nullptr && !std::ranges::all_of(*draw.Triangle, IsFinite))
@@ -720,6 +778,7 @@ Result<FrameResult> RendererSession::PresentFrame(LinearColor color, detail::Fra
     {
         return FailFrame(submitted.error());
     }
+    PG_CHECK(!commands.HasUnsubmittedWork(), "Submitted scene allocations require queue evidence");
     if (IsDetachRequested())
     {
         return RetireForReattach();
@@ -769,15 +828,24 @@ Status RendererSession::Close() noexcept
         return Reject(RendererStage::kDrain, RendererError::kWrongThread);
     }
 
+    ClosingSession = true;
     const bool recoveryPaused = State == SessionState::kRecoveryPaused;
     if (!recoveryPaused && State != SessionState::kDeviceLostClosed)
     {
         if (const auto retired = RetireAttachment(); !retired && Attachment != AttachmentState::kNone)
         {
             State = SessionState::kClosing;
+            Transfers->Collect();
             return retired;
         }
-        [[maybe_unused]] const auto closed = CloseDevice();
+        if (const auto closed = CloseDevice(); !closed && State != SessionState::kDeviceLostClosed)
+        {
+            return closed;
+        }
+    }
+    else if (const auto drained = Transfers->Drain(); !drained)
+    {
+        return drained;
     }
 
     const auto error = std::exchange(FirstCloseError, std::nullopt);
@@ -785,6 +853,7 @@ Status RendererSession::Close() noexcept
     HasIndexedMesh = false;
     Paused = false;
     State = SessionState::kClosed;
+    ClosingSession = false;
     SetOwner({});
     ProcessReservation().clear(std::memory_order_release);
     return error && !recoveryPaused ? Status{std::unexpected(*error)} : Status{};
@@ -848,7 +917,7 @@ Status RendererSession::CanOperate(RendererStage stage) const noexcept
     {
         return Reject(stage, RendererError::kWrongThread);
     }
-    if (State == SessionState::kClosing || DeviceLostError())
+    if (ClosingSession || State == SessionState::kClosing || DeviceLostError())
     {
         return FirstCloseError ? std::unexpected(*FirstCloseError) : Reject(stage, RendererError::kInvalidState);
     }
@@ -890,6 +959,15 @@ Status RendererSession::RetireAttachment() noexcept
 
 Status RendererSession::CloseDevice() noexcept
 {
+    Backend->CancelTransfers();
+    if (const auto drained = Transfers->DrainDevice(DeviceLostError().has_value(), ClosingSession); !drained)
+    {
+        if (!DeviceLostError())
+        {
+            State = SessionState::kClosing;
+        }
+        return drained;
+    }
     OverlayAtlasSizes.clear();
     OverlayGeneration = 0;
     if (const auto closed = Backend->Close(); !closed)
@@ -923,4 +1001,6 @@ void RendererSession::SetActiveSurface(SurfaceId id) noexcept
 bool detail::FrameBackend::IsDetachRequested() const noexcept { return Session->IsDetachRequested(); }
 
 SurfaceId detail::FrameBackend::CurrentSurfaceId() const noexcept { return Session->ActiveSurface; }
+
+detail::SceneTransfers& detail::FrameBackend::Transfers() noexcept { return *Session->Transfers; }
 } // namespace pg::renderer

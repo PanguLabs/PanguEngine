@@ -377,10 +377,15 @@ inline void ExpectRegistryEdges(const RegistrySnapshot& snapshot, RegistryFixtur
     placementField.Object.Placements.push_back(kPlacement);
     const auto placement = FixtureEdge(kScene, kPanel, GraphEdgeKind::kPrefabPlacement, kSceneKey,
                                        "/placements/0/asset", kMounted, placementField);
-    const auto override = FixtureEdge(kScene, invalid ? kBrick : kTileMaterial, kReference, kSceneKey,
-                                      "/overrides/0/original/json", invalid ? kRejected : kMounted, overrideField);
-    const auto panelMesh = FixtureEdge(kPanel, kWall, kReference, kPanelKey,
-                                       "/nodes/0/components/0/fields/0/value/json", kMounted, meshField);
+    auto override = FixtureEdge(kScene, invalid ? kBrick : kTileMaterial, kReference, kSceneKey,
+                                "/overrides/0/original/json", invalid ? kRejected : kMounted, overrideField);
+    auto panelMesh = FixtureEdge(kPanel, kWall, kReference, kPanelKey, "/nodes/0/components/0/fields/0/value/json",
+                                 kMounted, meshField);
+    auto panelMaterial = FixtureEdge(kPanel, kBrickMaterial, kReference, kPanelKey,
+                                     "/nodes/0/components/0/fields/1/value/json", kMounted, materialField);
+    override.Policy.Load = ReferenceLoad::kSoft;
+    panelMesh.Policy.Load = ReferenceLoad::kSoft;
+    panelMaterial.Policy.Load = ReferenceLoad::kSoft;
     const auto brickTexture = FixtureEdge(kBrickMaterial, kBrick, kReference, "/Game/materials/brick.material",
                                           "/baseColorTexture", kMounted);
     const auto tileTexture = FixtureEdge(kTileMaterial, kTile, kReference, "/Game/materials/tile.material",
@@ -389,8 +394,7 @@ inline void ExpectRegistryEdges(const RegistrySnapshot& snapshot, RegistryFixtur
         placement,
         override,
         panelMesh,
-        FixtureEdge(kPanel, kBrickMaterial, kReference, kPanelKey, "/nodes/0/components/0/fields/1/value/json",
-                    kMounted, materialField),
+        panelMaterial,
         brickTexture,
         tileTexture,
         FixtureEdge(ProjectPolicyNode{.Key = std::string(kPolicyKey)}, kMapping, GraphEdgeKind::kInitialMapping,
@@ -436,11 +440,8 @@ inline void ExpectRegistryEdges(const RegistrySnapshot& snapshot, RegistryFixtur
     composedMesh.From = kScene;
     composedMesh.Location.Field.Object.Placements = {kPlacement};
     const std::array effective{composedMesh, override, brickTexture, tileTexture};
-    std::vector load{composedMesh, brickTexture};
-    if (!invalid)
-    {
-        load.push_back(override);
-    }
+    // Soft 场景引用仍参与影响分析，只有材质的必需纹理进入等待与强持有图。
+    std::vector load{brickTexture};
     if (!deleted)
     {
         load.push_back(tileTexture);

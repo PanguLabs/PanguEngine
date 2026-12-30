@@ -1,3 +1,4 @@
+#include "AssetMigration.h"
 #include "BuildLayout.h"
 #include "BuiltinCookCommand.h"
 #include "InputCook.h"
@@ -249,7 +250,7 @@ int main(int argc, char** argv)
             }
             return pg::build::RunRecoverIosReceipt(arguments.at(2));
         }
-        if (command == "stage-assets" || command == "verify-stage")
+        if (command == "stage-assets" || command == "verify-stage" || command == "migrate-assets")
         {
             std::vector<std::string> encoded;
             for (const auto& value : std::span(arguments).subspan(2))
@@ -257,6 +258,10 @@ int main(int argc, char** argv)
                 encoded.push_back(PathToUtf8(value));
             }
             const std::vector<std::string_view> args(encoded.begin(), encoded.end());
+            if (command == "migrate-assets")
+            {
+                return pg::build::RunAssetMigration(args);
+            }
             return command == "stage-assets" ? pg::build::RunAssetStage(args) : pg::build::RunVerifyStage(args);
         }
     }

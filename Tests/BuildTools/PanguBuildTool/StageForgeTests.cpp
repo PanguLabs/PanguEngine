@@ -19,10 +19,12 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <gtest/gtest.h>
+#include <iostream>
 #include <map>
 #include <nlohmann/json.hpp>
 #include <span>
@@ -133,7 +135,8 @@ void ExpectSamePublication(const PublishedFiles& expected, const PublishedFiles&
     EXPECT_EQ(actual.Description, expected.Description) << actual.Root;
 }
 
-void ReadPublished(const fs::path& root, const DeploymentManifest& manifest, PublishedFiles& published)
+void ReadPublished(const fs::path& root, const DeploymentManifest& manifest, PublishedFiles& published,
+                   std::size_t extraProducts = 0)
 {
     SCOPED_TRACE(root);
     const auto source = deployment::OpenFiles(root);
@@ -143,7 +146,7 @@ void ReadPublished(const fs::path& root, const DeploymentManifest& manifest, Pub
     ASSERT_EQ(deployed->Entry.Root, manifest.Entry.Root);
     constexpr ProductId kTileMaterial{.Asset = {.Low = 0x6001}};
     constexpr std::array kExpectedProducts{kWorld, kMapping, kWall, kTile, kTileMaterial};
-    ASSERT_EQ(deployed->Index.Products.size(), kExpectedProducts.size());
+    ASSERT_EQ(deployed->Index.Products.size(), kExpectedProducts.size() + extraProducts);
     for (const auto product : kExpectedProducts)
     {
         const deployment::BlockKey key{
@@ -312,7 +315,8 @@ protected:
 
     [[nodiscard]] const fs::path& Workspace() const { return Root; }
 
-    void RunRound(std::string_view label, std::string_view batchId, const Json& request, StageRun& result) const
+    void RunRound(std::string_view label, std::string_view batchId, const Json& request, StageRun& result,
+                  std::size_t extraProducts = 0) const
     {
         SCOPED_TRACE(label);
         const auto requestPath = Root / "Stage.json";
@@ -342,13 +346,90 @@ protected:
         result.Receipt = *receipt;
         result.Manifest = batch->Manifest;
         ASSERT_NO_FATAL_FAILURE(RecordRound(label, *batch, result.Cook, elapsed));
-        ASSERT_NO_FATAL_FAILURE(ReadPublished(output, result.Manifest, result.Published));
+        ASSERT_NO_FATAL_FAILURE(ReadPublished(output, result.Manifest, result.Published, extraProducts));
     }
 
 private:
     fs::path Root;
     fs::path Patch;
 };
+
+TEST_F(StageForge, RenderDefaults)
+{
+    const auto folder = Workspace() / "Engine/Assets/Defaults";
+    std::error_code error;
+    fs::copy(fs::path(PANGU_FORGE_FIXTURE_ROOT) / "Assets/Defaults", folder, fs::copy_options::recursive, error);
+    ASSERT_FALSE(error) << error.message();
+    auto request = Request("bundle", "shipping");
+    request.at("mounts").push_back(
+        {{"virtualPrefix", "/Engine"}, {"physicalRoot", "Engine/Assets"}, {"owner", "engine"}});
+    request.at("owners").push_back({{"domain", "Engine"}, {"id", "engine"}});
+    request.at("cook").emplace("defaults", Json::array({FormatAssetId(kBrick.Asset)}));
+    request.emplace("renderDefaults", Json::object());
+    request.at("renderDefaults") = {
+        {"consumers", {"baseColor", "geometry", "errorMaterial"}},
+        {"overrides", {{"baseColor", {{"asset", FormatAssetId(kTile.Asset)}, {"subId", 0U}}}}},
+    };
+    StageRun round;
+    ASSERT_NO_FATAL_FAILURE(RunRound("Defaults", "00000000000000000000000000000011", request, round, 4));
+    const auto source = deployment::OpenFiles(round.Published.Root);
+    ASSERT_TRUE(source);
+    const auto view = deployment::OpenDeployment(*source, round.Manifest.Identity, deployment::Layout::kBundle);
+    ASSERT_TRUE(view);
+    EXPECT_TRUE(view->Index.Products.contains({.Asset = FormatAssetId(kBrick.Asset)}));
+    if (!view->Entry.Startup.RenderDefaults)
+    {
+        FAIL() << "missing renderDefaults";
+    }
+    const auto& roles = view->Entry.Startup.RenderDefaults->Roles;
+    EXPECT_EQ(roles.at("baseColor").Asset, FormatAssetId(kTile.Asset));
+    EXPECT_FALSE(roles.contains("normal"));
+    const auto& material = view->Index.Products.at(roles.at("errorMaterial")).Product;
+    ASSERT_EQ(material.Dependencies.size(), 1U);
+    const auto& checker = material.Dependencies.front().Id;
+    EXPECT_NE(checker, roles.at("baseColor"));
+    EXPECT_EQ(view->Index.Owners.at(view->Index.Products.at(checker).CatalogOrdinal), "Engine");
+    EXPECT_EQ(view->Index.Products.at(roles.at("geometry")).Product.Kind, "Mesh");
+    for (const auto& item : round.Manifest.Members)
+    {
+        std::cout << item.Owner << " " << item.Source << " " << item.Path << '\n';
+        EXPECT_FALSE(item.Source.contains("flatnormal"));
+        EXPECT_NE(item.Category, MemberCategory::kShader);
+    }
+    request.at("renderDefaults") = {{"consumers", {"normal"}}};
+    StageRun normal;
+    ASSERT_NO_FATAL_FAILURE(RunRound("Normal", "00000000000000000000000000000012", request, normal, 2));
+    const auto normalSource = deployment::OpenFiles(normal.Published.Root);
+    ASSERT_TRUE(normalSource);
+    const auto normalView =
+        deployment::OpenDeployment(*normalSource, normal.Manifest.Identity, deployment::Layout::kBundle);
+    ASSERT_TRUE(normalView);
+    if (!normalView->Entry.Startup.RenderDefaults)
+    {
+        FAIL() << "missing normal";
+    }
+    const auto& normalKey = normalView->Entry.Startup.RenderDefaults->Roles.at("normal");
+    const auto bytes = deployment::ReadBlock(*normalView, {.Owner = normalKey, .Kind = deployment::BlockKind::kMain});
+    ASSERT_TRUE(bytes);
+    ASSERT_GE(bytes->size(), 4U);
+    EXPECT_EQ(bytes->at(bytes->size() - 4U), std::byte{128});
+    EXPECT_EQ(bytes->at(bytes->size() - 3U), std::byte{128});
+    EXPECT_EQ(bytes->at(bytes->size() - 2U), std::byte{255});
+    EXPECT_EQ(bytes->back(), std::byte{255});
+    EXPECT_FALSE(normalView->Index.Products.contains(checker));
+
+    const auto path = Workspace() / "Stage.json";
+    request.at("renderDefaults") = {{"consumers", {"baseColor"}}, {"optionalTextures", {FormatAssetId(kTile.Asset)}}};
+    WriteAssetFixture(path, request.dump());
+    const auto hard = RunStageRequest(path, "00000000000000000000000000000013", {});
+    ASSERT_FALSE(hard);
+    EXPECT_EQ(hard.error().Key, "startup.renderDefaults") << Explain(hard.error());
+    request.at("renderDefaults") = {{"consumers", {"errorMaterial"}}};
+    fs::remove(folder / "Checker.png", error);
+    ASSERT_FALSE(error);
+    WriteAssetFixture(path, request.dump());
+    EXPECT_FALSE(RunStageRequest(path, "00000000000000000000000000000014", {}));
+}
 
 TEST_F(StageForge, PublishedBytes)
 {

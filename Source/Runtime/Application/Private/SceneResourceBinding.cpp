@@ -1,16 +1,20 @@
 #include "SceneResourceBinding.h"
 
+#include <Error.h>
 #include <RenderScene.h>
 #include <RendererSession.h>
 #include <RendererTypes.h>
 #include <Result.h>
 #include <SceneComponentBinding.h>
 #include <SceneTransform.h>
+#include <WorldRenderScene.h>
 #include <algorithm>
 #include <cmath>
 #include <expected>
 #include <limits>
+#include <optional>
 #include <set>
+#include <string>
 
 namespace pg::app::detail
 {
@@ -26,10 +30,7 @@ void RecordFailure(std::optional<SceneResourceFailure>* failure, SceneResourceKi
 }
 } // namespace
 
-Result<renderer::InstanceDesc>
-SceneResourceBinding::Resolve(renderer::RendererSession& session, renderer::SceneId scene,
-                              const scene::SceneRenderable& renderable, const scene::AffineTransform& transform,
-                              std::optional<SceneResourceFailure>* resourceFailure) noexcept
+Result<renderer::MeshTransform> ToMeshTransform(const scene::AffineTransform& transform) noexcept
 {
     renderer::MeshTransform world;
     if (!transform.IsValid() || std::ranges::any_of(transform.Elements, [](double value)
@@ -41,6 +42,23 @@ SceneResourceBinding::Resolve(renderer::RendererSession& session, renderer::Scen
     std::ranges::transform(transform.Elements, world.Elements.begin(),
                            [](double value) { return static_cast<float>(value); });
 
+    return world;
+}
+
+Result<renderer::InstanceDesc>
+SceneResourceBinding::Resolve(renderer::RendererSession& session, renderer::SceneId scene,
+                              const scene::SceneRenderable& renderable, const scene::AffineTransform& transform,
+                              std::optional<SceneResourceFailure>* resourceFailure) noexcept
+{
+    if (renderable.Mesh.Product || renderable.Material.Product)
+    {
+        return Products.Resolve(session, scene, renderable, transform, resourceFailure);
+    }
+    const auto world = ToMeshTransform(transform);
+    if (!world)
+    {
+        return std::unexpected(world.error());
+    }
     auto mesh = Meshes.find(renderable.Mesh.Value);
     if (mesh == Meshes.end())
     {
@@ -76,7 +94,7 @@ SceneResourceBinding::Resolve(renderer::RendererSession& session, renderer::Scen
         }
         record.Material = *created;
     }
-    return renderer::InstanceDesc{.Mesh = mesh->second, .Material = record.Material, .World = world};
+    return renderer::InstanceDesc{.Mesh = mesh->second, .Material = record.Material, .World = *world};
 }
 
 Status SceneResourceBinding::Sweep(renderer::RendererSession& session, renderer::SceneId scene,
@@ -92,9 +110,6 @@ Status SceneResourceBinding::Sweep(renderer::RendererSession& session, renderer:
         }
         return result.has_value();
     };
-    std::erase_if(
-        Meshes, [&](const auto& entry)
-        { return !meshes.contains(entry.second) && release(session.RetireSceneResource(scene, entry.second)); });
     for (auto it = Materials.begin(); it != Materials.end();)
     {
         auto& record = it->second;
@@ -121,6 +136,9 @@ Status SceneResourceBinding::Sweep(renderer::RendererSession& session, renderer:
             ++it;
         }
     }
+    std::erase_if(
+        Meshes, [&](const auto& entry)
+        { return !meshes.contains(entry.second) && release(session.RetireSceneResource(scene, entry.second)); });
     return outcome;
 }
 } // namespace pg::app::detail

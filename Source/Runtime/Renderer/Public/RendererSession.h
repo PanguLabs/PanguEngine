@@ -5,6 +5,7 @@
 #include <RenderScene.h>
 #include <RendererTypes.h>
 #include <Result.h>
+#include <SceneResourceSource.h>
 
 #include <array>
 #include <cstdint>
@@ -22,6 +23,8 @@ namespace detail
 {
 class FrameBackend;
 class RenderSceneStore;
+class SceneReplacement;
+class SceneTransfers;
 struct FrameDraw;
 class RendererSessionFactory;
 class RendererSessionTestAccess;
@@ -48,8 +51,13 @@ public:
     // 场景操作由已打开会话的线程串行调用。标识跨设备重开保留，销毁场景或会话时失效。
     [[nodiscard]] Result<SceneId> CreateScene() noexcept;
     [[nodiscard]] Status DestroyScene(SceneId scene) noexcept;
+    [[nodiscard]] Result<std::unique_ptr<SceneChange>> PrepareSceneChange(const SceneChangeDesc& desc) noexcept;
     [[nodiscard]] Result<MeshId> LoadMesh(SceneId scene, std::string_view key) noexcept;
     [[nodiscard]] Result<TextureId> LoadTexture(SceneId scene, std::string_view key) noexcept;
+    // 同步上传成功后发布新槽，受控重开使用已提交的来源重新取得输入。
+    [[nodiscard]] Result<MeshId> LoadMesh(SceneId scene, MeshInput input, SceneSource<MeshInput> source) noexcept;
+    [[nodiscard]] Result<TextureId> LoadTexture(SceneId scene, TextureInput input,
+                                                SceneSource<TextureInput> source) noexcept;
     [[nodiscard]] Result<MaterialId> CreateMaterial(SceneId scene, TextureId texture) noexcept;
     [[nodiscard]] Result<InstanceId> AddInstance(SceneId scene, const InstanceDesc& desc) noexcept;
     [[nodiscard]] Status UpdateInstance(SceneId scene, InstanceId instance, const InstanceDesc& desc) noexcept;
@@ -84,13 +92,14 @@ public:
     [[nodiscard]] Result<FrameResult> PresentTriangle(LinearColor clearColor,
                                                       const std::array<TriangleVertex, 3>& vertices) noexcept;
     // 会话线程同步清理并释放进程占用，返回已记录的首个错误。完成关闭后场景及资源引用失效。
-    // 队列等待失败时保留进程占用和窗口借用，须重试关闭再销毁会话。
+    // 队列等待失败或上传未排空时保留进程占用，须重试关闭再销毁会话和窗口。
     [[nodiscard]] Status Close() noexcept;
 
 private:
     friend class detail::FrameBackend;
     friend class detail::RendererSessionFactory;
     friend class detail::RendererSessionTestAccess;
+    friend class detail::SceneReplacement;
     explicit RendererSession(std::unique_ptr<detail::FrameBackend> backend) noexcept;
 
     enum class SessionState : std::uint8_t
@@ -139,6 +148,7 @@ private:
     [[nodiscard]] Result<FrameResult> FailFrame(Error error) noexcept;
     void SetActiveSurface(SurfaceId id) noexcept;
 
+    std::unique_ptr<detail::SceneTransfers> Transfers;
     std::unique_ptr<detail::FrameBackend> Backend;
     std::unique_ptr<detail::RenderSceneStore> Scenes;
     std::optional<Error> FirstCloseError;
@@ -149,6 +159,7 @@ private:
     std::map<OverlayTextureId, PixelSize> OverlayAtlasSizes;
     bool Paused{};
     bool HasIndexedMesh{};
+    bool ClosingSession{};
 
     mutable std::mutex PublicationMutex;
     std::thread::id Owner;

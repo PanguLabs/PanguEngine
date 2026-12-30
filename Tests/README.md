@@ -253,3 +253,13 @@ ctest --preset windows-full -R 'Asset(Loader|Record|Budget|Request|Sync|Batch|Do
 `PanguAssetHostTests` 通过 TEST_LAUNCHER 在独立用例目录执行生产 `stage-assets`。precommit 复用 PanguBuiltinForge 子图的两个转换工具，运行时目标不链接 Cook。移动目录并移除生产者后，`AssetOrigin.Interact` 对照 OriginGame 输入副本，`AssetHost.ForgeDds` 与 `ForgeKtx` 在桌面无窗口宿主读取真实 Windows 和 Android 格式的网格、材质与纹理。两 World 与预览先只加载同一纹理，核对物理读取、摘要、成功预留与解码各一次，再验证材质复用这份纹理。关停时检查阻塞持有和未交付回调的捕获，XML 中的 `peakBytes` 为管理器预算峰值。
 
 桌面迁移启动检查同一域与来源的四份快照，空场景选择仍须加载已登记输入。Android 与 iOS 的宿主检查只确认观察代码进入最终产物。Android 的设备专项另按本次启动标记和进程号核对运行计数。诊断通过夹具进程输出，不向交付目录写统计文件。[阶段 4 验收与交接](../docs/superpowers/plans/2026-12-28-asset-stage-four.md#验收记录与交接)
+
+### 移动渲染来源与 OriginGame 副本
+
+构建对应桌面测试图后，运行以下无窗口验证。两项 `MobileRenderSource` 测试分别阻塞包读取并撤销旧回调、在真实固定目录上重开测试设备。后者检查两个实例只重读一份网格和一张纹理，且旧设备提交失败。设备代次由测试后端提供。
+
+```powershell
+ctest --preset windows-full --parallel 1 --no-tests=error --output-on-failure -R 'MobileRenderSource[.]|Asset(Close|Host|Update)[.]|SceneTransfers[.]'
+```
+
+Android 与 iOS 双模式实包使用[移动项目部署专项](BuildSystem/README.md#移动项目部署)。默认只执行构建和宿主检查。Android 设备运行、实体触摸、像素以及 iOS 签名与呈现分别记录。

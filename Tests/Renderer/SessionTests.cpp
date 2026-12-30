@@ -1,3 +1,4 @@
+#include "Backends/ForgeSceneResources.h"
 #include "FakeFrameBackend.h"
 #include "FrameBackend.h"
 #include "NativeSurface.h"
@@ -18,6 +19,7 @@
 #include <RendererSession.h>
 #include <RendererTypes.h>
 #include <Result.h>
+#include <SceneResourceSource.h>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -25,6 +27,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -72,6 +75,45 @@ void ExpectError(const Result<T>& result, RendererStage stage, RendererError cau
     return std::ranges::count(backend.Observations().Events, call, &BackendEvent::Call);
 }
 
+TEST(Session, DeviceConstants)
+{
+    SessionRig rig;
+    const auto& history = rig.Backend().Observations();
+    auto& session = rig.Session();
+    ASSERT_TRUE(session.Open());
+    ASSERT_EQ(history.ConstantPixels.size(), 2U);
+    EXPECT_EQ(history.ConstantPixels.at(0), (std::array<unsigned char, 4>{0, 0, 0, 255}));
+    EXPECT_EQ(history.ConstantPixels.at(1), (std::array<unsigned char, 4>{255, 255, 255, 255}));
+    EXPECT_EQ(history.ZeroBuffer, 0U);
+    EXPECT_EQ(history.DefaultSets, 1U);
+    ASSERT_TRUE(session.Reopen({}));
+    EXPECT_EQ(history.ConstantPixels.size(), 4U);
+    EXPECT_EQ(history.DefaultSets, 1U);
+    ASSERT_TRUE(session.Close());
+    EXPECT_EQ(history.DefaultSets, 0U);
+}
+
+TEST(Session, DeviceConstantRollback)
+{
+    std::vector<unsigned> retired;
+    struct Retire
+    {
+        std::vector<unsigned>* Retired;
+        void operator()(unsigned* id) const noexcept { Retired->push_back(*id); }
+    };
+    using Allocation = std::unique_ptr<unsigned, Retire>;
+    using Set = DeviceConstants<Allocation, Allocation, Allocation>;
+    std::array<unsigned, 3> ids{1, 2, 3};
+    std::size_t next{};
+    const auto allocate = [&](auto) -> Result<Allocation>
+    { return Allocation(&ids.at(next++), Retire{.Retired = &retired}); };
+    const auto failed = Set::Create(
+        allocate, allocate, [] -> Result<Allocation>
+        { return std::unexpected(MakeRendererError(RendererStage::kOpen, RendererError::kAssetUploadFailed)); });
+    ASSERT_FALSE(failed);
+    EXPECT_EQ(retired, (std::vector<unsigned>{3, 2, 1}));
+}
+
 void ExpectBusyOpen(RendererSession& session)
 {
     const auto opened = session.Open();
@@ -80,6 +122,119 @@ void ExpectBusyOpen(RendererSession& session)
     {
         EXPECT_TRUE(session.Close());
     }
+}
+
+TextureInput Pixel(std::byte value)
+{
+    const auto data = std::make_shared<std::array<std::byte, 4>>();
+    data->front() = value;
+    return {.Width = 1, .Height = 1, .Pixels = *data, .Pin = data};
+}
+
+TEST(Session, SceneChangeInvalidatesCompetingCandidate)
+{
+    SessionRig rig;
+    auto& session = rig.Session();
+    ASSERT_TRUE(session.Open());
+    const auto scene = session.CreateScene();
+    ASSERT_TRUE(scene);
+    const auto id = session.LoadTexture(*scene, Pixel(std::byte{1}), {[] { return Pixel(std::byte{1}); }});
+    ASSERT_TRUE(id);
+    const auto replace = [&](std::byte value)
+    {
+        const std::array textures{
+            TextureChange{.Id = *id, .Upload = Pixel(value), .Source = {[value] { return Pixel(value); }}},
+        };
+        return session.PrepareSceneChange(
+            {.Scene = *scene, .Meshes = {}, .Textures = textures, .Materials = {}, .Retire = {}});
+    };
+    const auto first = replace(std::byte{2});
+    auto stale = replace(std::byte{3});
+    ASSERT_TRUE(first && stale);
+    ASSERT_TRUE((*first)->Validate());
+    ASSERT_TRUE((*stale)->Validate());
+    (*first)->Commit();
+    EXPECT_FALSE((*stale)->Validate());
+    stale->reset();
+    EXPECT_EQ(rig.Backend().TextureContent(*id).front(), 2);
+    ASSERT_TRUE(session.Reopen({}));
+    EXPECT_EQ(rig.Backend().TextureContent(*id).front(), 2);
+    ASSERT_TRUE(session.Close());
+}
+
+TEST(Session, SceneChangeRejectsStaleSource)
+{
+    SessionRig rig;
+    auto& session = rig.Session();
+    ASSERT_TRUE(session.Open());
+    const auto scene = session.CreateScene();
+    ASSERT_TRUE(scene);
+    const auto id = session.LoadTexture(*scene, Pixel(std::byte{1}), {[] { return Pixel(std::byte{1}); }});
+    ASSERT_TRUE(id);
+    const auto migrate = [&](std::byte value)
+    {
+        const std::array textures{
+            TextureChange{.Id = *id, .Upload = std::nullopt, .Source = {[value] { return Pixel(value); }}},
+        };
+        return session.PrepareSceneChange(
+            {.Scene = *scene, .Meshes = {}, .Textures = textures, .Materials = {}, .Retire = {}});
+    };
+    const auto first = migrate(std::byte{2});
+    const auto stale = migrate(std::byte{3});
+    ASSERT_TRUE(first && stale);
+    ASSERT_TRUE((*first)->Validate());
+    (*first)->Commit();
+    EXPECT_FALSE((*stale)->Validate());
+    EXPECT_EQ(rig.Backend().TextureContent(*id).front(), 1);
+    ASSERT_TRUE(session.Reopen({}));
+    EXPECT_EQ(rig.Backend().TextureContent(*id).front(), 2);
+    ASSERT_TRUE(session.Close());
+}
+
+TEST(Session, ReservedTextureRemainsHiddenUntilCommit)
+{
+    SessionRig rig;
+    auto& session = rig.Session();
+    ASSERT_TRUE(session.Open());
+    const auto scene = session.CreateScene();
+    ASSERT_TRUE(scene);
+    const auto original = session.LoadTexture(*scene, Pixel(std::byte{1}), {[] { return Pixel(std::byte{1}); }});
+    ASSERT_TRUE(original);
+    const auto material = session.CreateMaterial(*scene, *original);
+    ASSERT_TRUE(material);
+    const auto& records = *RendererSessionTestAccess::Scenes(session).Find(*scene);
+    const auto revision = records.DrawRevision;
+    constexpr TextureId kNewTexture{};
+    const std::array textures{
+        TextureChange{.Id = kNewTexture, .Upload = Pixel(std::byte{2}), .Source = {[] { return Pixel(std::byte{2}); }}},
+    };
+    const std::array bindings{MaterialChange{.Id = *material, .TextureIndex = 0}};
+    const std::array retire{*original};
+    const SceneChangeDesc desc{
+        .Scene = *scene,
+        .Meshes = {},
+        .Textures = textures,
+        .Materials = bindings,
+        .Retire = retire,
+    };
+    auto aborted = session.PrepareSceneChange(desc);
+    ASSERT_TRUE(aborted);
+    const auto hidden = (*aborted)->TextureIds().front();
+    EXPECT_FALSE(session.CreateMaterial(*scene, hidden));
+    EXPECT_EQ(records.Materials.Find(material->Key)->Texture, *original);
+    aborted->reset();
+    EXPECT_EQ(records.DrawRevision, revision);
+    const auto change = session.PrepareSceneChange(desc);
+    ASSERT_TRUE(change);
+    const auto next = (*change)->TextureIds().front();
+    EXPECT_NE(hidden, next);
+    ASSERT_TRUE((*change)->Validate());
+    (*change)->Commit();
+    EXPECT_GT(records.DrawRevision, revision);
+    EXPECT_EQ(records.Materials.Find(material->Key)->Texture, next);
+    EXPECT_EQ(records.Textures.Find(original->Key), nullptr);
+    EXPECT_EQ(records.Textures.Find(next.Key)->Users, 1U);
+    ASSERT_TRUE(session.Close());
 }
 
 TEST(Session, BusyAndRollback)

@@ -5,9 +5,11 @@
 #include <GameEntry.h>
 #include <PanguPlatform.h>
 
+#if PG_PLATFORM_ANDROID || defined(PG_ORIGIN_ASSET_OBSERVATION)
+#include "MobileObservation.h"
+#endif
 #if PG_PLATFORM_ANDROID
 #include "MobileInputSession.h"
-#include "MobileObservation.h"
 #include <InputAssets.h>
 #include <format>
 #endif
@@ -42,7 +44,7 @@
 
 namespace pg::app
 {
-#if PG_PLATFORM_ANDROID
+#if PG_PLATFORM_ANDROID || defined(PG_ORIGIN_ASSET_OBSERVATION)
 namespace
 {
 detail::MobileObservation*& MobileObservationSlot() noexcept
@@ -141,7 +143,7 @@ Status GameEntry::StartWorld(engine::EngineHost& host, module::ModuleId owner,
     else
     {
         SimulationWorld = *access;
-#if PG_PLATFORM_ANDROID
+#if PG_PLATFORM_ANDROID || defined(PG_ORIGIN_ASSET_OBSERVATION)
         if (auto* const observer = detail::GetMobileObservation())
         {
             observer->Loaded(**borrowed, published);
@@ -206,7 +208,7 @@ Result<bool> GameEntry::AdvanceInput(double deltaSeconds, input::InputSystem& sy
     }
 #endif
     const auto advanced = app::AdvanceInputSimulation(**world, deltaSeconds, system, id, std::move(requests));
-#if PG_PLATFORM_ANDROID
+#if PG_PLATFORM_ANDROID || defined(PG_ORIGIN_ASSET_OBSERVATION)
     if (advanced)
     {
         if (auto* const observer = detail::GetMobileObservation())

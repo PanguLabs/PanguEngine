@@ -9,6 +9,7 @@
 #include <AssetManager.h>
 #include <AssetRef.h>
 #include <AssetSource.h>
+#include <AssetSourceAccess.h>
 #include <AssetUpdate.h>
 #include <Deployment/AssetSourceAdapter.h>
 #include <EcsModule.h>
@@ -24,6 +25,7 @@
 #include <RenderAssets.h>
 #include <RendererModule.h>
 #include <Result.h>
+#include <TaskError.h>
 #include <TaskScheduler.h>
 #include <algorithm>
 #include <array>
@@ -35,8 +37,10 @@
 #include <functional>
 #include <gtest/gtest.h>
 #include <latch>
+#include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -113,7 +117,7 @@ struct Edition
             }));
     }
     Result<AssetSource> Open(std::string_view child = kA, char color = 'A', std::optional<char> other = 'X',
-                             ControlledSource* backend = nullptr)
+                             ControlledSource* backend = nullptr, bool forwardReads = false)
     {
         Files.Entry.Catalogs.clear();
         Files.Entry.Install = {};
@@ -137,10 +141,19 @@ struct Edition
         }
         if (backend != nullptr)
         {
+            if (forwardReads)
+            {
+                backend->State->Package.emplace(std::move(view->Source));
+            }
             view->Source = deployment::Source{[state = backend->State](std::string_view name, std::uint64_t limit)
                                               { return state->Receive(name, limit); }};
         }
-        return deployment::MakeAssetSource(std::make_shared<deployment::DeploymentView>(std::move(*view)));
+        auto source = deployment::MakeAssetSource(std::make_shared<deployment::DeploymentView>(std::move(*view)));
+        if (source && backend != nullptr)
+        {
+            backend->State->Batch = detail::AssetSourceAccess::Batch(*source).Value;
+        }
+        return source;
     }
 };
 
@@ -255,6 +268,291 @@ struct AssetUpdate : testing::Test
 protected:
     void TearDown() override { Primary.Stop(); }
 };
+
+struct GroupTrace
+{
+    unsigned Prepares{};
+    unsigned Commits{};
+    unsigned Aborts{};
+    std::vector<ProductId> Members;
+    std::vector<ProductId> Changed;
+    std::vector<ProductId> Candidates;
+    std::function<Status()> Check;
+    std::function<void()> OnAbort;
+};
+
+struct HostChange final : GroupChange
+{
+    explicit HostChange(GroupTrace& trace)
+        : Trace(&trace)
+    {
+    }
+    GroupTrace* Trace;
+    Status Validate() const noexcept override { return Trace->Check ? Trace->Check() : Status{}; }
+    void Commit() noexcept override { ++Trace->Commits; }
+    void Abort() noexcept override
+    {
+        ++Trace->Aborts;
+        if (Trace->OnAbort)
+        {
+            Trace->OnAbort();
+        }
+    }
+};
+
+struct HostGroups final : GroupParticipant
+{
+    std::map<ProductId, GroupTrace> Groups;
+    Result<std::unique_ptr<GroupChange>> PrepareGroup(UpdateReason /*reason*/, const AssetSource& source,
+                                                      std::span<const GroupItem> items) noexcept override
+    {
+        if (items.empty())
+        {
+            return std::unexpected(MakeAssetError(AssetError::kInvalidSource));
+        }
+        auto& trace = Groups[std::ranges::min(items, {}, &GroupItem::Id).Id];
+        ++trace.Prepares;
+        for (const auto& item : items)
+        {
+            trace.Members.push_back(item.Id);
+            if (item.ContentChanged)
+            {
+                trace.Changed.push_back(item.Id);
+            }
+            if (item.Candidate != nullptr)
+            {
+                EXPECT_NE(source.FindProduct(item.Id), nullptr);
+                trace.Candidates.push_back(item.Id);
+            }
+        }
+        return std::make_unique<HostChange>(trace);
+    }
+};
+
+TEST_F(AssetUpdate, SourceOnlyGroup)
+{
+    auto a = Edition{}.Open();
+    auto b = Edition{}.Open();
+    ASSERT_TRUE(a && b);
+    ASSERT_NO_FATAL_FAILURE(Start(*a));
+    auto material = Material.LoadSynchronous(*Manager);
+    ASSERT_TRUE(material);
+    const auto host = std::make_shared<HostGroups>();
+    ASSERT_TRUE(Manager->SetGroupParticipant(host));
+    const auto before = Manager->Inspect();
+    for (int i = 0; i < 2; ++i)
+    {
+        auto ticket = Manager->PrepareUpdate(*b, UpdateReason::kMigration);
+        ASSERT_TRUE(ticket);
+        ASSERT_TRUE(Manager->CommitUpdate(*ticket));
+    }
+    const auto& sourceOnly = host->Groups.at(Id(5));
+    EXPECT_EQ(sourceOnly.Prepares, 1U);
+    EXPECT_EQ(sourceOnly.Commits, 1U);
+    EXPECT_EQ(sourceOnly.Aborts, 0U);
+    EXPECT_TRUE(std::ranges::is_permutation(sourceOnly.Members, std::array{Id(5), Id(6)}));
+    EXPECT_TRUE(sourceOnly.Candidates.empty());
+    EXPECT_TRUE(sourceOnly.Changed.empty());
+    EXPECT_EQ(host->Groups.size(), 3U);
+    EXPECT_EQ(Manager->Inspect().Decodes - before.Decodes, 0U);
+    EXPECT_EQ(Manager->Inspect().PhysicalReads - before.PhysicalReads, 0U);
+    const auto revisionAfterRepack = material->Revision();
+    EXPECT_EQ(revisionAfterRepack, 1U);
+}
+
+TEST_F(AssetUpdate, IndependentReopen)
+{
+    ControlledSource old;
+    ControlledSource next;
+    Edition original;
+    Edition repacked;
+    auto a = original.Open(kA, 'A', 'X', &old, true);
+    auto b = repacked.Open(kA, 'A', 'X', &next, true);
+    ASSERT_TRUE(a && b);
+    ASSERT_NO_FATAL_FAILURE(Start(std::move(*a)));
+    const auto batchA = Manager->Inspect().InitialBatch;
+    auto material = Material.LoadSynchronous(*Manager);
+    auto other = Other.LoadSynchronous(*Manager);
+    ASSERT_TRUE(material && other);
+    const auto host = std::make_shared<HostGroups>();
+    ASSERT_TRUE(Manager->SetGroupParticipant(host));
+    auto& rejected = host->Groups[Id(5)];
+    rejected.Check = [] -> Status { return std::unexpected(MakeAssetError(AssetError::kBusy)); };
+    auto ticket = Manager->PrepareUpdate(*b, UpdateReason::kMigration);
+    ASSERT_TRUE(ticket);
+    EXPECT_EQ(Manager->CommitUpdate(*ticket), std::unexpected(MakeAssetError(AssetError::kBusy)));
+    EXPECT_EQ(rejected.Aborts, 1U);
+    EXPECT_EQ(host->Groups.at(Id(8)).Commits, 1U);
+    original.Files.Pack->Files.erase("CompiledAssets/Other.tex");
+    const auto checksBeforeRead = Manager->Inspect().HashChecks;
+    const auto block = Manager->ReopenBlock(Id(8));
+    ASSERT_TRUE(block);
+    const auto checksAfterRead = Manager->Inspect().HashChecks;
+    EXPECT_EQ(checksAfterRead - checksBeforeRead, 1U);
+    const Bytes reopenedB(block->View().begin(), block->View().end());
+    const auto bytesB = AsBytes(Texture('X'));
+    EXPECT_EQ(reopenedB, bytesB);
+    ASSERT_EQ(next.PhysicalReads(), 1U);
+    EXPECT_EQ(next.At(0).Batch, detail::AssetSourceAccess::Batch(*b).Value);
+    EXPECT_EQ(next.At(0).Name, "Other.tex");
+    const auto index = old.PhysicalReads();
+    const std::weak_ptr lifetime = old.State;
+    old.State.reset();
+    ASSERT_FALSE(lifetime.expired());
+    ASSERT_TRUE(Manager->ReopenBlock(Id(6)));
+    ASSERT_FALSE(lifetime.expired());
+    {
+        const ControlledSource observed{lifetime.lock()};
+        ASSERT_EQ(observed.PhysicalReads(), index + 1);
+        const auto rejectedGroupBatch = observed.At(index).Batch;
+        EXPECT_EQ(rejectedGroupBatch, batchA);
+        EXPECT_EQ(observed.At(index).Name, "A.tex");
+    }
+    EXPECT_EQ(material->Revision(), 1U);
+    EXPECT_EQ(other->Revision(), 1U);
+    ASSERT_TRUE(Manager->SetGroupParticipant({}));
+    auto retry = Manager->PrepareUpdate(*b, UpdateReason::kMigration);
+    ASSERT_TRUE(retry);
+    ASSERT_TRUE(Manager->CommitUpdate(*retry));
+    EXPECT_TRUE(lifetime.expired());
+    EXPECT_EQ(rejected.Prepares, 1U);
+}
+
+TEST_F(AssetUpdate, StalePreparedGroup)
+{
+    auto a = Edition{}.Open(kA, 'A', std::nullopt);
+    auto b = Edition{}.Open(kB, 'A', std::nullopt);
+    ASSERT_TRUE(a && b);
+    ASSERT_NO_FATAL_FAILURE(Start(*a));
+    auto material = Material.LoadSynchronous(*Manager);
+    ASSERT_TRUE(material);
+    const auto world = std::make_shared<World>();
+    ASSERT_TRUE(Manager->AddUpdateParticipant(Id(5), world));
+    const auto host = std::make_shared<HostGroups>();
+    ASSERT_TRUE(Manager->SetGroupParticipant(host));
+    auto ticket = Manager->PrepareUpdate(*b, UpdateReason::kRefresh);
+    ASSERT_TRUE(ticket);
+    auto& stale = host->Groups.at(Id(5));
+    EXPECT_TRUE(std::ranges::is_permutation(stale.Members, std::array{Id(5), Id(6), Id(7)}));
+    EXPECT_TRUE(std::ranges::is_permutation(stale.Candidates, std::array{Id(5), Id(7)}));
+    EXPECT_EQ(stale.Changed, std::vector{Id(5)});
+    stale.Check = [&] -> Status
+    {
+        EXPECT_EQ(material->Revision(), 1U);
+        return std::unexpected(MakeAssetError(AssetError::kInvalidHandle));
+    };
+    EXPECT_EQ(Manager->CommitUpdate(*ticket), std::unexpected(MakeAssetError(AssetError::kInvalidHandle)));
+    EXPECT_FALSE(Manager->AbortUpdate(*ticket));
+    EXPECT_EQ(stale.Commits, 0U);
+    EXPECT_EQ(stale.Aborts, 1U);
+    EXPECT_EQ(world->Aborts, 1U);
+    EXPECT_EQ(material->Revision(), 1U);
+    EXPECT_EQ((*material->Borrow())->BoundTexture->Pixels().front(), std::byte{'A'});
+    EXPECT_EQ(Manager->Inspect().ReservedBytes, 0U);
+}
+
+TEST_F(AssetUpdate, CancelPreparedGroups)
+{
+    auto a = Edition{}.Open();
+    auto b = Edition{}.Open();
+    ASSERT_TRUE(a && b);
+    ASSERT_NO_FATAL_FAILURE(Start(*a));
+    const auto host = std::make_shared<HostGroups>();
+    ASSERT_TRUE(Manager->SetGroupParticipant(host));
+    const auto aborted = std::make_shared<std::vector<ProductId>>();
+    for (const auto id : {Id(5), Id(7), Id(8)})
+    {
+        host->Groups[id].OnAbort = [aborted, id] { aborted->push_back(id); };
+    }
+    const std::vector expected{Id(8), Id(7), Id(5)};
+    auto first = Manager->PrepareUpdate(*b, UpdateReason::kMigration);
+    ASSERT_TRUE(first);
+    auto second = Manager->PrepareUpdate(*b, UpdateReason::kMigration);
+    ASSERT_TRUE(second);
+    EXPECT_FALSE(Manager->CommitUpdate(*first));
+    EXPECT_EQ(*aborted, expected);
+    aborted->clear();
+    ASSERT_TRUE(Manager->AbortUpdate(*second));
+    EXPECT_EQ(*aborted, expected);
+    aborted->clear();
+    ASSERT_TRUE(Manager->PrepareUpdate(*b, UpdateReason::kMigration));
+    ASSERT_TRUE(Manager->BeginClose());
+    ASSERT_TRUE(Manager->BeginClose());
+    EXPECT_EQ(*aborted, expected);
+}
+
+TEST_F(AssetUpdate, ReopenPreservesIdleRecord)
+{
+    ControlledSource backend;
+    auto source = Edition{}.Open(kA, 'A', 'X', &backend);
+    ASSERT_TRUE(source);
+    ASSERT_NO_FATAL_FAILURE(Start(*source));
+    const std::jthread reader(
+        [&]
+        {
+            ASSERT_TRUE(backend.Arrived(1));
+            backend.Release(0, AsBytes(Texture('X')));
+            ASSERT_TRUE(backend.Arrived(2));
+            const auto during = Manager->Inspect();
+            EXPECT_EQ(during.InFlight, 0U);
+            EXPECT_EQ(during.Idle, 1U);
+            EXPECT_EQ(during.ReservedBytes, Texture('X').size());
+            backend.Release(1, AsBytes(Texture('X')));
+        });
+    ASSERT_TRUE(Other.LoadSynchronous(*Manager));
+    ASSERT_EQ(Manager->Inspect().Idle, 1U);
+    ASSERT_TRUE(Manager->ReopenBlock(Id(8)));
+}
+
+TEST_F(AssetUpdate, ReopenLimitsAndDrain)
+{
+    Edition original;
+    auto source = original.Open();
+    ASSERT_TRUE(source);
+    ASSERT_NO_FATAL_FAILURE(Start(*source, 1024));
+    EXPECT_FALSE(Manager->ReopenBlock(Id(9)));
+    EXPECT_FALSE(Manager->ReopenBlock(Id(8)));
+    EXPECT_EQ(Manager->Inspect().PhysicalReads, 0U);
+    auto texture = Other.LoadSynchronous(*Manager);
+    ASSERT_TRUE(texture);
+    std::jthread worker(
+        [&]
+        {
+            auto wrongThread = Manager->ReopenBlock(Id(8));
+            ASSERT_FALSE(wrongThread);
+            EXPECT_EQ(wrongThread.error(), task::MakeTaskError(task::TaskError::kWrongThread));
+        });
+    worker.join();
+    auto& bytes = original.Files.Pack->Files.at("CompiledAssets/Other.tex");
+    bytes.at(148) = std::byte{'Y'};
+    auto corrupt = Manager->ReopenBlock(Id(8));
+    ASSERT_FALSE(corrupt);
+    EXPECT_EQ(corrupt.error(), MakeAssetError(AssetError::kReadFailed));
+    EXPECT_EQ(Manager->Inspect().ReservedBytes, 0U);
+    bytes.at(148) = std::byte{'X'};
+    std::vector<BlockLease> held;
+    auto block = Manager->ReopenBlock(Id(8));
+    while (block && held.size() < 40)
+    {
+        held.push_back(std::move(*block));
+        block = Manager->ReopenBlock(Id(8));
+    }
+    ASSERT_FALSE(block);
+    ASSERT_FALSE(held.empty());
+    EXPECT_EQ(block.error(), MakeAssetError(AssetError::kLimitExceeded));
+    EXPECT_EQ(Manager->Inspect().ReservedBytes, bytes.size() * held.size());
+    EXPECT_EQ(Manager->Inspect().Decodes, 1U);
+    EXPECT_EQ(texture->Revision(), 1U);
+    EXPECT_EQ((*texture->Borrow())->Pixels().front(), std::byte{'X'});
+    texture = {};
+    DrainReport report;
+    EXPECT_EQ(Manager->TryClose(report), std::unexpected(MakeAssetError(AssetError::kBusy)));
+    EXPECT_TRUE(std::ranges::any_of(report.Blockers, [](const DrainBlocker& blocker)
+                                    { return blocker.Holder == DrainHolder::kBlock && blocker.Id == Id(8); }));
+    EXPECT_FALSE(Manager->ReopenBlock(Id(8)));
+    held.clear();
+    EXPECT_TRUE(Manager->TryClose(report));
+}
 
 TEST_F(AssetUpdate, CrossFrameDependency)
 {

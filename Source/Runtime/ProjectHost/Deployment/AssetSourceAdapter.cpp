@@ -284,6 +284,7 @@ struct AssetSourceAdapter
     [[nodiscard]] static Result<AssetSource> Make(std::shared_ptr<const deployment::DeploymentView> view,
                                                   module::ModuleCodePin pin)
     {
+        // 包别名共享退役状态；Snapshot 逆序析构，Reader 的调用和析构均在 Pin 保护内。
         Snapshot snapshot{
             .Pin = std::move(pin),
             .Read = [source = view->Source](std::string_view path, std::uint64_t limit) -> Result<Bytes>
@@ -303,7 +304,9 @@ struct AssetSourceAdapter
             .Keys = {},
             .Chunks = {},
         };
-        const auto projected = Project(snapshot, *view);
+        const auto projected = view->Source.HasReader()
+                                   ? Project(snapshot, *view)
+                                   : Status{std::unexpected(MakeAssetError(AssetError::kInvalidSource))};
         // 目录与读取器均已独立持有。包括拒绝路径在内，在代码保护释放前归还原视图。
         view.reset();
         if (!projected)
@@ -317,6 +320,8 @@ struct AssetSourceAdapter
 
 namespace pg::deployment
 {
+std::optional<asset::ProductId> ToProductId(const ProductKey& key) { return asset::detail::Convert(key); }
+
 Result<asset::AssetSource> MakeAssetSource(std::shared_ptr<const DeploymentView> view, module::ModuleCodePin pin)
 {
     if (!view)

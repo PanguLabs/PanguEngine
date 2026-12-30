@@ -3,6 +3,8 @@
 #include "BuiltinCook.h"
 #include "BuiltinCookCommand.h"
 #include "DeploymentManifest.h"
+#include "MigrationDocuments.h"
+#include "MigrationJournal.h"
 #include "NativeFramework.h"
 #include "StageBatch.h"
 
@@ -152,7 +154,7 @@ struct RequestDocument
     {
         return Fail(bytes.error(), source);
     }
-    auto root = Json::parse(*bytes, nullptr, false);
+    auto root = ParseRequest(*bytes);
     const auto& version = Field(root, "version");
     if (!version.is_number_unsigned() || version.get<std::uint64_t>() != 1)
     {
@@ -248,6 +250,10 @@ struct RequestDocument
         return Fail("/projectId", projectId.error().Reason, source);
     }
     const auto projectPath = projectRoot / "Project.toml";
+    if (migration::Pending(projectRoot))
+    {
+        return Fail("/projectRoot", "Unfinished migration: run migrate-assets recover before staging", projectPath);
+    }
     auto projectFile = CaptureFile(projectPath, "/StageProject");
     if (!projectFile)
     {
@@ -265,6 +271,17 @@ struct RequestDocument
         return Fail("[project].id", std::string(project.error().description()), projectPath);
     }
     const auto* section = project.table().get("project");
+    const auto* assets = project.table().get("assets");
+    if (assets != nullptr && assets->is_table())
+    {
+        for (const auto* key : migration::kLegacyRegistrations)
+        {
+            if (assets->as_table()->contains(key))
+            {
+                return Fail(std::string("assets.") + key, "Stage 不允许逐项登记", projectPath);
+            }
+        }
+    }
     const auto* table = section == nullptr ? nullptr : section->as_table();
     const auto* field = table == nullptr ? nullptr : table->get("id");
     const auto id = ParseAssetId(field == nullptr ? std::string_view{} : field->value_or(std::string_view{}));
@@ -748,7 +765,7 @@ ddc::Result<void> WithStageRequest(const fs::path& path, std::string_view batch,
     }
     return WithCookRequest(
         document->Root, document->Path,
-        [&](BuiltinCookRequest cook) -> ddc::Result<void>
+        [&](BuiltinCookRequest cook, std::optional<deployment::RenderDefaults> defaults) -> ddc::Result<void>
         {
             const auto& expected = document->Expected;
             auto& database = cook.Scan.Cache.Directory;
@@ -767,6 +784,7 @@ ddc::Result<void> WithStageRequest(const fs::path& path, std::string_view batch,
                 .Layout = expected.Layout,
                 .Strategy = expected.Strategy,
                 .WorkRoot = expected.WorkRoot,
+                .RenderDefaults = std::move(defaults),
             };
             const auto& root = document->Root;
             if (!ReadWindow(Field(root, "window"), request.Window))

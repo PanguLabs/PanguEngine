@@ -1,6 +1,21 @@
 #!/bin/sh
 set -eu
 
+if [ "$1" = "--origin" ]; then
+    sampler=$2
+    app=$3
+    points=$4
+    window=
+    while read -r request && [ "$request" = sample ]; do
+        sample=$("$sampler" "$app" "$points")
+        current=${sample%% *}
+        [ -z "$window" ] || [ "$window" = "$current" ] || exit 1
+        window=$current
+        printf '%s %s\n' "$app" "${sample#* }"
+    done
+    exit 0
+fi
+
 executable=$1
 sampler=$2
 shift 2

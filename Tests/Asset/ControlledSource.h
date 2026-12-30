@@ -34,6 +34,7 @@ struct ControlledSource
 {
     struct Read
     {
+        std::uint64_t Batch{};
         std::string Name;
         std::uint64_t Limit;
         std::thread::id Thread;
@@ -44,18 +45,26 @@ struct ControlledSource
         std::mutex Mutex;
         std::condition_variable Changed;
         std::vector<Read> Reads;
+        // 需要同步重读时按批次提供真实包成员，其余场景仍由 Release 控制时序。
+        std::uint64_t Batch{};
+        std::optional<deployment::Source> Package;
 
         [[nodiscard]] deployment::Checked<Bytes> Receive(std::string_view name, std::uint64_t limit)
         {
             std::unique_lock lock(Mutex);
             const auto index = Reads.size();
             Reads.push_back({
+                .Batch = Batch,
                 .Name = std::string{name},
                 .Limit = limit,
                 .Thread = std::this_thread::get_id(),
                 .Reply = {},
             });
             Changed.notify_all();
+            if (Package)
+            {
+                return Package->Read(name, limit);
+            }
             Changed.wait_for(lock, std::chrono::seconds{10}, [&] { return Reads.at(index).Reply.has_value(); });
             auto& reply = Reads.at(index).Reply;
             if (!reply)

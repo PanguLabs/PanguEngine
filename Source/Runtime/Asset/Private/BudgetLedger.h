@@ -33,6 +33,7 @@ struct DeniedPlan
     std::uint64_t Used{};
     std::uint64_t Reserved{};
     std::uint64_t Reclaimable{};
+    [[nodiscard]] bool Fits(std::uint64_t limit, std::uint64_t residentLimit) const noexcept;
     bool operator==(const DeniedPlan&) const = default;
 };
 
@@ -94,6 +95,7 @@ public:
 private:
     friend class RecordTable;
     friend class Residency;
+    friend class RequestTable;
     friend class UpdateGroup;
     [[nodiscard]] Result<Reservation> ReserveUpdate(std::shared_ptr<UpdateBudget> group, ProductId id,
                                                     module::ModuleId provider, Footprint estimate, std::uint64_t block);

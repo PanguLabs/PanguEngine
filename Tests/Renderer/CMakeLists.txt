@@ -15,7 +15,8 @@ endif()
 include("${PROJECT_SOURCE_DIR}/cmake/PanguTestDependencies.cmake")
 pangu_require_googletest(RTTI ON)
 
-add_executable(PanguRendererTests SessionTests.cpp RenderSceneTests.cpp SceneDrawDataTests.cpp ForgeFileLoadTests.cpp)
+add_executable(PanguRendererTests SessionTests.cpp RenderSceneTests.cpp SceneDrawDataTests.cpp SceneTransferTests.cpp
+                                  SceneSourceTests.cpp ForgeFileLoadTests.cpp)
 target_include_directories(PanguRendererTests PRIVATE "${PROJECT_SOURCE_DIR}/Source/ThirdParty/TheForge")
 if(WIN32 OR LINUX OR (APPLE AND NOT IOS))
     target_sources(PanguRendererTests PRIVATE OverlayUploadTests.cpp)
@@ -89,7 +90,7 @@ if(WIN32)
         PANGU_TEST_SCENE_TEXTURE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/Fixtures/SceneTexture"
     )
     list(APPEND rendererTestTargets PanguRendererHostTests)
-    target_sources(PanguRendererTests PRIVATE ForgeTimestampPoolTests.cpp GraphicsApplicationTests.cpp)
+    target_sources(PanguRendererTests PRIVATE ForgeTimestampPoolTests.cpp GraphicsApplicationTests.cpp RenderWorldFixture.h)
     target_include_directories(
         PanguRendererTests
         PRIVATE
@@ -463,6 +464,25 @@ if(WIN32 OR LINUX OR (APPLE AND NOT IOS))
         PROCESSORS "${PANGU_TEST_BUILD_JOBS}"
         TIMEOUT 900
     )
+endif()
+if(WIN32 OR LINUX OR (APPLE AND NOT IOS))
+    set(originScript "${CMAKE_CURRENT_SOURCE_DIR}/../BuildSystem/ProjectIntegration/Desktop/OriginAssetTests.cmake")
+    pangu_register_test(
+        NAME OriginAssets.RelocatedGame
+        COMMAND "${CMAKE_COMMAND}" "-DPANGU_TEST_BUILD_JOBS=${PANGU_TEST_BUILD_JOBS}" -P "${originScript}"
+        BOUNDARY system AREA renderer TIER full TYPES contract regression
+        REQUIRES subprocess nested-build PROCESSORS "${PANGU_TEST_BUILD_JOBS}" TIMEOUT 5400
+    )
+    if(PANGU_BUILD_TRIANGLE_SHADER_CHECK)
+        pangu_register_test(
+            NAME OriginAssets.RefreshAndReopen
+            COMMAND "${CMAKE_COMMAND}" "-DPANGU_TEST_BUILD_JOBS=${PANGU_TEST_BUILD_JOBS}"
+                -DverifyGraphics=ON -P "${originScript}"
+            BOUNDARY system AREA renderer TIER full TYPES contract regression
+            REQUIRES gpu window subprocess nested-build PROCESSORS "${PANGU_TEST_BUILD_JOBS}" TIMEOUT 5400
+        )
+        set_property(TEST OriginAssets.RefreshAndReopen PROPERTY RUN_SERIAL TRUE)
+    endif()
 endif()
 if((WIN32 OR LINUX) AND PANGU_BUILD_TRIANGLE_SHADER_CHECK)
     pangu_register_test(

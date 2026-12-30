@@ -3,14 +3,23 @@
 #include "FixtureGraphics.h"
 #include "GraphicsApplication.h"
 #include "NativeSurface.h"
+#include "RenderSceneStore.h"
+#include "RenderWorldFixture.h"
 
+#include <EcsModule.h>
+#include <EngineHost.h>
 #include <Error.h>
 #include <GameEntry.h>
 #include <HostOperation.h>
+#include <HostStartupConfig.h>
+#include <LogTypes.h>
 #include <PanguApplication.h>
+#include <RendererAccess.h>
 #include <RendererTypes.h>
 #include <Result.h>
+#include <SceneComponentBinding.h>
 #include <SceneContentTypes.h>
+#include <SceneTransform.h>
 #include <ScopeIdentity.h>
 #include <World.h>
 #include <WorldAccess.h>
@@ -284,6 +293,65 @@ private:
     TextureId OldTexture;
     std::optional<Error> RecoveryFailure;
 };
+
+TEST(SceneRecovery, PausedWorldKeepsLatestPose)
+{
+    engine::EngineHost host;
+    engine::HostOperationReport report;
+    const std::array queries{ecs::QueryEcsModule, test::QueryTestRenderer, test::QueryTestBridge};
+    engine::HostStartupConfig config;
+    config.AdditionalResidentQueries = queries;
+    config.Logging.Enabled = log::OutputMask::kNone;
+    ASSERT_TRUE(host.Start(config, report));
+    const auto access = AcquireRenderer(host);
+    ASSERT_TRUE(access);
+    auto session = access->TryBorrow();
+    ASSERT_TRUE(session);
+    const RendererOpenDesc open{.AssetFiles = {{"panel", "Meshes/panel"}, {"wall", "Textures/wall"}}};
+    ASSERT_TRUE((*session)->Open(open));
+    test::View view;
+    ASSERT_NO_FATAL_FAILURE(test::CreateView(host, report, **session, view));
+    {
+        app::detail::GraphicsApplication graphics(**session, open);
+        app::GameEntry entry(std::make_unique<test::DocumentGame>(view));
+        const auto drawable = TestWindow{}.Poll();
+        if (!drawable || !*drawable)
+        {
+            FAIL() << "测试视图未就绪";
+        }
+        const auto panel = view.World->Native().entity().set(
+            scene::SceneRenderable{.Mesh = {.Value = "panel"}, .Material = {.Value = "wall"}});
+        auto& backend = RendererSessionTestAccess::FakeBackend(**session);
+        scene::AffineTransform pose;
+        for (unsigned frame = 0; frame < 60; ++frame)
+        {
+            pose.Elements.at(12) = frame / 64.0;
+            panel.set(scene::SceneSpatial{.Local = pose, .Origin = {}});
+            backend.FailNext(RendererStage::kScene, RendererError::kAssetUploadFailed,
+                             {.Source = NativeErrorSourceId{81}, .Value = -1});
+            ASSERT_TRUE(graphics.Frame(entry, **drawable));
+        }
+        const auto presentsWhileIncomplete =
+            std::ranges::count(backend.Observations().Events, BackendCall::kPresent, &BackendEvent::Call);
+        EXPECT_EQ(presentsWhileIncomplete, 0);
+        ASSERT_TRUE(graphics.Frame(entry, **drawable));
+        EXPECT_EQ(backend.Observations().SuccessfulSubmissions, 1U);
+        const auto* records = RendererSessionTestAccess::Scenes(**session).Find(view.Scene);
+        ASSERT_TRUE(records && records->SyncComplete);
+        std::vector<float> resumedPose;
+        records->Instances.Visit([&](auto, const auto& instance)
+                                 { resumedPose.push_back(instance.World.Elements.at(12)); });
+        EXPECT_EQ(resumedPose, std::vector{static_cast<float>(pose.Elements.at(12))});
+    }
+    view.Bridge.Release();
+    view.World.Release();
+    EXPECT_TRUE(host.BeginCloseScope(view.Scope, report));
+    EXPECT_TRUE(host.TryFinishCloseScope(view.Scope, report));
+    EXPECT_TRUE((*session)->Close());
+    session->Release();
+    EXPECT_TRUE(host.BeginShutdown(report));
+    EXPECT_TRUE(host.TryFinishShutdown(report));
+}
 
 TEST(SceneRecovery, FailureCanBeHandledAcrossFrameCallbacks)
 {

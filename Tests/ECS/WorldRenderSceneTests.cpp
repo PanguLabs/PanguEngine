@@ -44,6 +44,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace pg::app::test
@@ -319,12 +320,12 @@ TEST_F(WorldRenderScene, ManagedScene)
                 {
                     .Id = scene::kSceneMeshField,
                     .Type = scene::kSceneResourceKeyType,
-                    .Data = scene::ResourceKey{"Meshes/panel.gltf"},
+                    .Data = scene::ResourceKey{.Value = "Meshes/panel.gltf"},
                 },
                 {
                     .Id = scene::kSceneMaterialField,
                     .Type = scene::kSceneResourceKeyType,
-                    .Data = scene::ResourceKey{"Textures/panel.png"},
+                    .Data = scene::ResourceKey{.Value = "Textures/panel.png"},
                 },
             },
     };
@@ -374,8 +375,12 @@ TEST_F(WorldRenderScene, ManagedScene)
     ASSERT_EQ(firstVisibleCount, 2U);
     const auto& store = RendererSessionTestAccess::Scenes(*Session);
     std::size_t meshRegistrationsInScene{};
-    store.Find(Scene)->Meshes.Visit([&](auto, const auto& mesh)
-                                    { meshRegistrationsInScene += mesh.Key == "Meshes/panel.gltf" ? 1U : 0U; });
+    store.Find(Scene)->Meshes.Visit(
+        [&](auto, const renderer::detail::SceneMesh& mesh)
+        {
+            const auto* key = std::get_if<std::string>(&mesh.Source);
+            meshRegistrationsInScene += key != nullptr && *key == "Meshes/panel.gltf" ? 1U : 0U;
+        });
     EXPECT_EQ(meshRegistrationsInScene, 1U);
     EXPECT_NE(initial.front().Value.Mesh, Desc.Mesh);
     EXPECT_EQ(initial.front().Value.Mesh, initial.back().Value.Mesh);
@@ -398,7 +403,8 @@ TEST_F(WorldRenderScene, ManagedScene)
     const auto gated = Session->PresentScene(Scene, otherView, {});
     ASSERT_FALSE(gated);
     EXPECT_EQ(renderer::GetRendererCause(gated.error()), RendererError::kSceneSyncIncomplete);
-    actor->set(scene::SceneRenderable{.Mesh = {"Meshes/panel.gltf"}, .Material = {"Textures/panel.png"}});
+    actor->set(
+        scene::SceneRenderable{.Mesh = {.Value = "Meshes/panel.gltf"}, .Material = {.Value = "Textures/panel.png"}});
     ASSERT_TRUE((*bridge)->Sync(**world, *Session));
 
     ASSERT_TRUE(Session->Reopen(SceneAssets()));
@@ -444,12 +450,14 @@ TEST_F(WorldRenderScene, DocumentFrameSkipsFailedSyncAndUsesLatestWorldNextFrame
     native.component<scene::SceneRenderable>();
     native.component<scene::SceneSpatial>();
     const auto actor = native.entity();
-    actor.set(scene::SceneRenderable{.Mesh = {"Meshes/absent.gltf"}, .Material = {"Textures/panel.png"}});
+    actor.set(
+        scene::SceneRenderable{.Mesh = {.Value = "Meshes/absent.gltf"}, .Material = {.Value = "Textures/panel.png"}});
     const auto invalid = graphics.Frame(entry, drawable);
     ASSERT_FALSE(invalid);
     EXPECT_EQ(renderer::GetRendererCause(invalid.error()), RendererError::kInvalidReference);
 
-    actor.set(scene::SceneRenderable{.Mesh = {"Meshes/panel.gltf"}, .Material = {"Textures/panel.png"}});
+    actor.set(
+        scene::SceneRenderable{.Mesh = {.Value = "Meshes/panel.gltf"}, .Material = {.Value = "Textures/panel.png"}});
     ASSERT_TRUE(graphics.Frame(entry, drawable));
     ASSERT_EQ(observer->Last().Frame, FrameResult::kPresentRequested);
     constexpr std::array<float, 16> kIdentity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
@@ -461,14 +469,21 @@ TEST_F(WorldRenderScene, DocumentFrameSkipsFailedSyncAndUsesLatestWorldNextFrame
 
     const auto loadsBefore = RendererSessionTestAccess::ObserveFakeBackend(*Session).MeshLoads;
     const auto releasesBefore = RendererSessionTestAccess::ObserveFakeBackend(*Session).MeshReleases;
-    actor.set(scene::SceneRenderable{.Mesh = {"Meshes/alternate.gltf"}, .Material = {"Textures/absent.png"}});
+    actor.set(scene::SceneRenderable{
+        .Mesh = {.Value = "Meshes/alternate.gltf"},
+        .Material = {.Value = "Textures/absent.png"},
+    });
     EXPECT_TRUE(graphics.Frame(entry, drawable));
     EXPECT_EQ(observer->Last().Frame, FrameResult::kSkipped);
     const auto* records = RendererSessionTestAccess::Scenes(*Session).Find(Scene);
     EXPECT_FALSE(records->SyncComplete);
     bool retainedUnusedMesh = false;
-    records->Meshes.Visit([&](auto, const auto& mesh)
-                          { retainedUnusedMesh = retainedUnusedMesh || mesh.Key == "Meshes/alternate.gltf"; });
+    records->Meshes.Visit(
+        [&](auto, const renderer::detail::SceneMesh& mesh)
+        {
+            const auto* key = std::get_if<std::string>(&mesh.Source);
+            retainedUnusedMesh = retainedUnusedMesh || (key != nullptr && *key == "Meshes/alternate.gltf");
+        });
     EXPECT_FALSE(retainedUnusedMesh);
     const auto& after = RendererSessionTestAccess::ObserveFakeBackend(*Session);
     EXPECT_EQ(after.MeshLoads, loadsBefore + 1U);
@@ -479,7 +494,10 @@ TEST_F(WorldRenderScene, DocumentFrameSkipsFailedSyncAndUsesLatestWorldNextFrame
     scene::AffineTransform moved;
     moved.Elements.at(12) = 0.6;
     actor.set(scene::SceneSpatial{.Local = moved, .Origin = {}});
-    actor.set(scene::SceneRenderable{.Mesh = {"Meshes/alternate.gltf"}, .Material = {"Textures/panel.png"}});
+    actor.set(scene::SceneRenderable{
+        .Mesh = {.Value = "Meshes/alternate.gltf"},
+        .Material = {.Value = "Textures/panel.png"},
+    });
     ASSERT_TRUE(graphics.Frame(entry, drawable));
     EXPECT_EQ(observer->Last().Frame, FrameResult::kPresentRequested);
     ASSERT_EQ(Instances().size(), 1U);
@@ -498,7 +516,8 @@ TEST_F(WorldRenderScene, ReportsMissingCompiledTextureAndKeepsSceneUnready)
     native.component<scene::SceneRenderable>();
     native.component<scene::SceneSpatial>();
     const auto actor = native.entity();
-    actor.set(scene::SceneRenderable{.Mesh = {"Meshes/panel.gltf"}, .Material = {"Textures/door.png"}});
+    actor.set(
+        scene::SceneRenderable{.Mesh = {.Value = "Meshes/panel.gltf"}, .Material = {.Value = "Textures/door.png"}});
     std::optional<SceneResourceFailure> failure;
     const auto invalid = (*bridge)->SyncWithDiagnostics(**world, *Session, failure);
     ASSERT_FALSE(invalid);
@@ -508,7 +527,8 @@ TEST_F(WorldRenderScene, ReportsMissingCompiledTextureAndKeepsSceneUnready)
     EXPECT_EQ(failure->Cause, invalid.error());
     EXPECT_FALSE(RendererSessionTestAccess::Scenes(*Session).Find(Scene)->SyncComplete);
 
-    actor.set(scene::SceneRenderable{.Mesh = {"Meshes/panel.gltf"}, .Material = {"Textures/panel.png"}});
+    actor.set(
+        scene::SceneRenderable{.Mesh = {.Value = "Meshes/panel.gltf"}, .Material = {.Value = "Textures/panel.png"}});
     ASSERT_TRUE((*bridge)->SyncWithDiagnostics(**world, *Session, failure));
     EXPECT_FALSE(failure);
     EXPECT_TRUE(RendererSessionTestAccess::Scenes(*Session).Find(Scene)->SyncComplete);
@@ -531,8 +551,8 @@ TEST_F(WorldRenderScene, DocumentFrameSupportsExplicitReopenAfterSceneRecoveryPa
     const auto& native = (*world)->Native();
     native.component<scene::SceneRenderable>();
     const auto actor = native.entity().set(scene::SceneRenderable{
-        .Mesh = {"Meshes/alternate.gltf"},
-        .Material = {"Textures/panel.png"},
+        .Mesh = {.Value = "Meshes/alternate.gltf"},
+        .Material = {.Value = "Textures/panel.png"},
     });
     ASSERT_TRUE(graphics.Frame(entry, drawable));
     ASSERT_EQ(observer->Last().Frame, FrameResult::kPresentRequested);
@@ -544,7 +564,8 @@ TEST_F(WorldRenderScene, DocumentFrameSupportsExplicitReopenAfterSceneRecoveryPa
     EXPECT_EQ(observer->Last().Frame, FrameResult::kSkipped);
     EXPECT_TRUE(Session->RecoveryError());
 
-    actor.set(scene::SceneRenderable{.Mesh = {"Meshes/panel.gltf"}, .Material = {"Textures/panel.png"}});
+    actor.set(
+        scene::SceneRenderable{.Mesh = {.Value = "Meshes/panel.gltf"}, .Material = {.Value = "Textures/panel.png"}});
     ASSERT_TRUE(graphics.Frame(entry, drawable));
     EXPECT_EQ(observer->Last().Frame, FrameResult::kSkipped);
     ASSERT_EQ(Instances().size(), 1U);

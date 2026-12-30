@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-通过已配对的无线 ADB 唤醒 Android 真机，用 scrcpy 的 UHID 键盘解锁并保留投屏窗口。
+通过 USB 或已配对的无线 ADB 唤醒 Android 真机，用 scrcpy 的 UHID 键盘解锁并保留投屏窗口。
 .DESCRIPTION
 使用 Android SDK 的 platform-tools\adb.exe。SDK 位置依次取自 ANDROID_HOME、ANDROID_SDK_ROOT 和当前用户的默认 SDK 目录。
 从 PATH 启动 scrcpy。锁屏时还需能通过 PATH 调用 cua-driver。
@@ -9,11 +9,10 @@
 .EXAMPLE
 .\Scripts\unlock-android.ps1
 .EXAMPLE
-.\Scripts\unlock-android.ps1 -Serial '192.168.1.20:37123'
+.\Scripts\unlock-android.ps1 -Serial (Read-Host '输入 adb devices 列出的完整设备标识')
 #>
 [CmdletBinding()]
 param(
-    [ValidatePattern('^[A-Za-z0-9._:%\[\]-]+$')]
     [string] $Serial,
     [Security.SecureString] $Pin
 )
@@ -58,20 +57,16 @@ if (!(Test-Path -LiteralPath $adb -PathType Leaf)) {
     throw "找不到 Android SDK 的 adb：$adb。请检查 ANDROID_HOME 并确认已安装 SDK Platform-Tools。"
 }
 
-if (!$Serial) {
-    $Serial = & $adb -e get-serialno
-    if ($LASTEXITCODE -ne 0 -or !$Serial -or $Serial -eq 'unknown') {
-        throw '请连接一台无线 ADB 设备，或用 -Serial 指定 adb devices -l 中的设备。'
-    }
-}
-$deviceState = & $adb -s $Serial get-state
-if ($LASTEXITCODE -ne 0 -or $deviceState -ne 'device') { throw "设备未就绪：$Serial" }
+$Serial = & "$PSScriptRoot\resolve-android-serial.ps1" -Serial $Serial -Adb $adb
 
 function Get-ScrcpyClient {
     $sessionId = [Diagnostics.Process]::GetCurrentProcess().SessionId
+    # Start-Process 会拼接参数；用引号保留 mDNS 标识里的空格，兼容旧版未加引号的进程。
+    $serialArgument = '"--serial={0}"' -f $Serial
+    $serialPattern = '(?:^|\s)(?:"--serial={0}"|--serial={0})(?:\s|$)' -f [regex]::Escape($Serial)
     $clients = @(foreach ($record in (Get-CimInstance Win32_Process -Filter "Name='scrcpy.exe' AND SessionId=$sessionId" | Sort-Object CreationDate)) {
-        $arguments = $record.CommandLine -split '\s+'
-        if ($arguments -ccontains "--serial=$Serial" -and $arguments -ccontains '--window-title=Android-scrcpy') {
+        if ($record.CommandLine -cmatch $serialPattern -and
+            $record.CommandLine -cmatch '(?:^|\s)--window-title=Android-scrcpy(?:\s|$)') {
             $process = Get-Process -Id $record.ProcessId -ErrorAction SilentlyContinue
             if ($process -and $process.ProcessName -eq 'scrcpy' -and !$process.HasExited) { $process }
         }
@@ -93,7 +88,7 @@ function Get-ScrcpyClient {
     try {
         $env:ADB = $adb
         return Start-Process -FilePath scrcpy.exe -WindowStyle Hidden -PassThru -ArgumentList @(
-            "--serial=$Serial", '--window-title=Android-scrcpy', '--keyboard=uhid', '--mouse=uhid',
+            $serialArgument, '--window-title=Android-scrcpy', '--keyboard=uhid', '--mouse=uhid',
             '--no-power-on', '--no-audio', '--no-clipboard-autosync'
         )
     } finally {

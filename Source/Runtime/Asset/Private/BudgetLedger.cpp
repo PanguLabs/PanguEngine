@@ -120,6 +120,16 @@ BudgetLedger::BudgetLedger(std::shared_ptr<RecordGate> gate)
 {
 }
 
+bool DeniedPlan::Fits(std::uint64_t limit, std::uint64_t residentLimit) const noexcept
+{
+    const auto used = Used + Reserved;
+    const auto post = Used - Reclaimable;
+    // 逐项检查剩余额度，不计算可能溢出的请求总和或 R+B。
+    const auto available = limit - std::min(limit, used);
+    return used <= limit && Block <= available && Scratch <= available - Block &&
+           Resident <= available - Block - Scratch && post <= residentLimit && Projected <= residentLimit - post;
+}
+
 Status BudgetLedger::CheckLocked(Record& record, const ReservationPlan& plan, std::uint64_t previous,
                                  std::uint64_t projected)
 {
@@ -143,18 +153,13 @@ Status BudgetLedger::CheckLocked(Record& record, const ReservationPlan& plan, st
     }
     Accumulate(stats.AdmissionAttempts);
     const auto limit = limits.Resident + (old ? std::min(limits.Hard - limits.Resident, limits.ReplacementExtra) : 0);
-    const auto used = stats.ResidentBytes + reserved;
-    const auto post = stats.ResidentBytes - release;
-    const auto available = limit - std::min(limit, used);
-    // 逐项检查剩余额度，不计算可能溢出的请求总和或 R+B。
-    if (used > limit || plan.BlockBytes > available || plan.ScratchBytes > available - plan.BlockBytes ||
-        plan.ResidentBytes > available - plan.BlockBytes - plan.ScratchBytes || post > limits.Resident ||
-        projected > limits.Resident - post)
+    if (!request.Fits(limit, limits.Resident))
     {
+        const auto post = stats.ResidentBytes - release;
         stats.LastRequired = plan.ResidentBytes;
         Accumulate(stats.LastRequired, plan.ScratchBytes);
         Accumulate(stats.LastRequired, plan.BlockBytes);
-        stats.LastAvailable = available;
+        stats.LastAvailable = limit - std::min(limit, stats.ResidentBytes + reserved);
         if (post > limits.Resident || projected > limits.Resident - post)
         {
             stats.LastRequired = projected;

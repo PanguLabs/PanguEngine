@@ -1,4 +1,8 @@
 #include "ForgeBackend.h"
+#ifdef PG_ORIGIN_ASSET_OBSERVATION
+#include <filesystem>
+#include <system_error>
+#endif
 #include "../SceneDrawData.h"
 #include "ForgeSceneResources.h"
 #include "ForgeVisibilityBuffer2.h"
@@ -7,11 +11,13 @@
 
 #include "../FrameBackend.h"
 #include "../NativeSurface.h"
+#include "../SceneTransfers.h"
 #include "RenderScene.h"
 
 #include <Error.h>
 #include <RendererTypes.h>
 #include <Result.h>
+#include <SceneResourceSource.h>
 
 #include <algorithm>
 #include <array>
@@ -369,8 +375,8 @@ public:
     {
         return SceneResources.MeshLayout(id);
     }
-    void ReleaseResource(MeshId id) noexcept override { SceneResources.Release(id, GraphicsQueue); }
-    void ReleaseResource(TextureId id) noexcept override { SceneResources.Release(id, GraphicsQueue); }
+    void ReleaseResource(MeshId id) noexcept override { SceneResources.Release(id, Transfers()); }
+    void ReleaseResource(TextureId id) noexcept override { SceneResources.Release(id, Transfers()); }
     [[nodiscard]] Status Attach(NativeSurface surface, PixelSize size) noexcept override;
     [[nodiscard]] Result<AcquireResult> Acquire() noexcept override;
     [[nodiscard]] Status Submit(LinearColor color, FrameDraw draw) noexcept override;
@@ -380,6 +386,25 @@ public:
     [[nodiscard]] Status Close() noexcept override;
 
 private:
+    [[nodiscard]] Result<ResourceCommit> UploadMesh(MeshId id, const MeshInput& input,
+                                                    SceneMeshLayout layout) noexcept override;
+    [[nodiscard]] Result<ResourceCommit> UploadTexture(TextureId id, const TextureInput& input) noexcept override;
+    [[nodiscard]] ForgeSceneResources::UploadContext UploadContext() noexcept
+    {
+        return {.Graphics = GraphicsQueue, .Device = Device, .Transfers = &Transfers()};
+    }
+    [[nodiscard]] Result<ResourceCommit> CheckUpload(Result<ResourceCommit> candidate) noexcept;
+    void CancelTransfers() noexcept override { SceneResources.Clear(); }
+    void GraphicsCompleted() noexcept
+    {
+        if (const auto completed = std::exchange(PendingGraphics, std::nullopt))
+        {
+            Transfers().Complete(*completed);
+#ifdef PG_ORIGIN_ASSET_OBSERVATION
+            std::println("origin fence device={} serial={}", completed->DeviceGeneration, completed->Value);
+#endif
+        }
+    }
     enum class RuntimeState : std::uint8_t
     {
         kClosed,
@@ -401,6 +426,7 @@ private:
 #endif
     [[nodiscard]] bool ShaderBinaryAvailable(const char* name, std::uint64_t variant,
                                              bool directoryAvailable) const noexcept;
+    [[nodiscard]] bool SceneShadersAvailable() const noexcept;
     [[nodiscard]] Status OpenGraphicsRootSignature() noexcept;
     [[nodiscard]] Status OpenGeometryShader(bool transformed) noexcept;
     [[nodiscard]] Status OpenTransformBuffer() noexcept;
@@ -415,6 +441,8 @@ private:
     bool SceneShadersReady{};
     bool SceneDirectoryAvailable{};
     ForgeSceneResources SceneResources;
+    std::uint64_t GraphicsSerial{};
+    std::optional<QueueUse> PendingGraphics;
 #if defined(DIRECT3D12) || PG_PLATFORM_LINUX || PG_PLATFORM_MACOS
     ForgeOverlay Overlay;
 #endif
@@ -434,6 +462,9 @@ private:
     CmdPool* CommandPool{};
     Cmd* Command{};
     Fence* CommandFence{};
+#ifdef PG_ORIGIN_ASSET_OBSERVATION
+    std::optional<SceneId> FirstPrepared;
+#endif
     Semaphore* ImageAvailable{};
     SwapChain* Chain{};
 #if PG_PLATFORM_LINUX
@@ -618,8 +649,26 @@ Status ForgeBackend::Open(RendererOpenDesc desc) noexcept
         Device->mDx.pDebugValidation != nullptr && Context->mGpuCount >= 2;
 #endif
     setupGPUConfigurationPlatformParameters(Device, settings.pExtendedSettings);
-    const auto commands = OpenCommands();
-    return commands && desc.Quad != nullptr ? OpenIndexedMesh(*desc.Quad) : commands;
+    if (desc.RequireSceneShaders && !SceneShadersAvailable())
+    {
+        return Failure(RendererStage::kOpen, RendererError::kShaderUnavailable);
+    }
+    if (const auto commands = OpenCommands(); !commands)
+    {
+        return commands;
+    }
+    OpenLoader();
+    const auto defaults = SceneResources.CreateDefaults(*Device, GraphicsQueue);
+    if (!defaults && GetRendererCause(defaults.error()) == RendererError::kDeviceLost)
+    {
+        DeviceLost = true;
+        return defaults;
+    }
+    if (const auto health = CheckDevice(RendererStage::kOpen); !health)
+    {
+        return health;
+    }
+    return defaults && desc.Quad != nullptr ? OpenIndexedMesh(*desc.Quad) : defaults;
 }
 
 Status ForgeBackend::OpenCommands() noexcept
@@ -766,17 +815,24 @@ Status ForgeBackend::WaitForCommandFence(RendererStage stage) noexcept
     {
         DeviceLost = true;
     }
-    return waited;
+    if (!waited)
+    {
+        return waited;
+    }
 #else
-    static_cast<void>(stage);
     FenceStatus fenceStatus = FENCE_STATUS_INCOMPLETE;
     getFenceStatus(Device, CommandFence, &fenceStatus);
     if (fenceStatus == FENCE_STATUS_INCOMPLETE)
     {
         waitForFences(Device, 1, &CommandFence);
     }
-    return {};
 #endif
+    if (const auto health = CheckDevice(stage); !health)
+    {
+        return health;
+    }
+    GraphicsCompleted();
+    return {};
 }
 
 Result<AcquireResult> ForgeBackend::Acquire() noexcept
@@ -872,6 +928,23 @@ bool ForgeBackend::ShaderBinaryAvailable(const char* name, std::uint64_t variant
     return false;
 }
 
+bool ForgeBackend::SceneShadersAvailable() const noexcept
+{
+    constexpr std::span<const char* const> kFiles{kSceneShaders};
+#ifdef DIRECT3D12
+    const auto stages = kFiles;
+#else
+    const auto stages = kFiles.first(kFiles.size() - 2);
+#endif
+#ifdef VULKAN
+    const std::uint64_t variant = Device->pGpu->mDescriptorIndexingExtension;
+#else
+    const std::uint64_t variant = 0;
+#endif
+    return std::ranges::all_of(stages, [&](const auto* name)
+                               { return ShaderBinaryAvailable(name, variant, SceneDirectoryAvailable); });
+}
+
 Status ForgeBackend::OpenGraphicsRootSignature() noexcept
 {
 #ifdef DIRECT3D12
@@ -962,6 +1035,69 @@ void ForgeBackend::OpenLoader() noexcept
     ResourceLoaderReady = true;
 }
 
+Result<ResourceCommit> ForgeBackend::CheckUpload(Result<ResourceCommit> candidate) noexcept
+{
+    if (!candidate && GetRendererCause(candidate.error()) == RendererError::kDeviceLost)
+    {
+        DeviceLost = true;
+        return candidate;
+    }
+    if (const auto health = CheckDevice(RendererStage::kScene); !health)
+    {
+        return std::unexpected(health.error());
+    }
+    return candidate;
+}
+
+Result<ResourceCommit> ForgeBackend::UploadMesh(MeshId id, const MeshInput& input, SceneMeshLayout layout) noexcept
+{
+    if (const auto health = CheckDevice(RendererStage::kScene); !health)
+    {
+        return std::unexpected(health.error());
+    }
+    OpenLoader();
+    auto loaded = CheckUpload(SceneResources.PrepareMesh(id, input, std::move(layout), UploadContext()));
+#ifdef PG_ORIGIN_ASSET_OBSERVATION
+    if (loaded)
+    {
+        std::println("origin mesh device={} scene={}.{} id={}.{}", Transfers().Generation(), id.Scene.Key.Index,
+                     id.Scene.Key.Generation, id.Key.Index, id.Key.Generation);
+    }
+#endif
+    return loaded;
+}
+
+Result<ResourceCommit> ForgeBackend::UploadTexture(TextureId id, const TextureInput& input) noexcept
+{
+    if (const auto health = CheckDevice(RendererStage::kScene); !health)
+    {
+        return std::unexpected(health.error());
+    }
+    OpenLoader();
+    auto loaded = CheckUpload(SceneResources.PrepareTexture(id, input, UploadContext()));
+#ifdef PG_ORIGIN_ASSET_OBSERVATION
+    if (loaded)
+    {
+        std::println("origin texture device={} scene={}.{} id={}.{} red={}", Transfers().Generation(),
+                     id.Scene.Key.Index, id.Scene.Key.Generation, id.Key.Index, id.Key.Generation,
+                     std::to_integer<unsigned>(input.Pixels.front()));
+        std::error_code error;
+        if (std::filesystem::is_regular_file("advance-rejected", error) &&
+            !std::filesystem::exists("draw-rejected", error) && !error)
+        {
+            // 在第二个不同场景实际上传成功、候选尚未发布时拒收，首场景必须一同撤销。
+            if (FirstPrepared && *FirstPrepared != id.Scene)
+            {
+                std::println("origin reject second scene");
+                return Failure(RendererStage::kScene, RendererError::kAssetUploadFailed);
+            }
+            FirstPrepared = id.Scene;
+        }
+    }
+#endif
+    return loaded;
+}
+
 Status ForgeBackend::LoadMeshResource(MeshId id, std::string_view member, std::string_view& failureDetail) noexcept
 {
     if (const auto health = CheckDevice(RendererStage::kScene); !health)
@@ -974,17 +1110,15 @@ Status ForgeBackend::LoadMeshResource(MeshId id, std::string_view member, std::s
         return Failure(RendererStage::kScene, RendererError::kInvalidAsset);
     }
     OpenLoader();
-    const auto loaded = SceneResources.LoadMesh(id, member, GraphicsQueue, *Device);
-    if (const auto health = CheckDevice(RendererStage::kScene); !health)
-    {
-        return health;
-    }
-    if (loaded)
-    {
-        LOGF(LogLevel::eINFO, "Scene mesh uploaded: scene=%llu member=%.*s",
-             static_cast<unsigned long long>(id.Scene.Key.Generation), static_cast<int>(member.size()), member.data());
-    }
-    return loaded;
+    auto loaded = CheckUpload(SceneResources.LoadMesh(id, member, UploadContext()));
+    return loaded.transform(
+        [&](const ResourceCommit& candidate)
+        {
+            candidate->Commit();
+            LOGF(LogLevel::eINFO, "Scene mesh uploaded: scene=%llu member=%.*s",
+                 static_cast<unsigned long long>(id.Scene.Key.Generation), static_cast<int>(member.size()),
+                 member.data());
+        });
 }
 
 Status ForgeBackend::LoadTextureResource(TextureId id, std::string_view member,
@@ -1000,17 +1134,8 @@ Status ForgeBackend::LoadTextureResource(TextureId id, std::string_view member,
         return Failure(RendererStage::kScene, RendererError::kInvalidAsset);
     }
     OpenLoader();
-    const auto loaded = SceneResources.LoadTexture(id, member, GraphicsQueue, *Device);
-    if (!loaded && GetRendererCause(loaded.error()) == RendererError::kDeviceLost)
-    {
-        DeviceLost = true;
-        return loaded;
-    }
-    if (const auto health = CheckDevice(RendererStage::kScene); !health)
-    {
-        return health;
-    }
-    return loaded;
+    return CheckUpload(SceneResources.LoadTexture(id, member, UploadContext()))
+        .transform([](const ResourceCommit& candidate) { candidate->Commit(); });
 }
 
 Status ForgeBackend::OpenIndexedMesh(const IndexedQuad& quad) noexcept
@@ -1188,23 +1313,9 @@ Status ForgeBackend::PrepareGeometry(FrameDraw draw) noexcept
         OpenLoader();
         if (!SceneShadersReady)
         {
-            constexpr std::span<const char* const> kFiles{kSceneShaders};
-#ifdef DIRECT3D12
-            const auto stages = kFiles;
-#else
-            const auto stages = kFiles.first(kFiles.size() - 2);
-#endif
-#ifdef VULKAN
-            const std::uint64_t variant = Device->pGpu->mDescriptorIndexingExtension;
-#else
-            const std::uint64_t variant = 0;
-#endif
-            for (const auto* name : stages)
+            if (!SceneShadersAvailable())
             {
-                if (!ShaderBinaryAvailable(name, variant, SceneDirectoryAvailable))
-                {
-                    return Failure(RendererStage::kSubmit, RendererError::kShaderUnavailable);
-                }
+                return Failure(RendererStage::kSubmit, RendererError::kShaderUnavailable);
             }
 #ifdef DIRECT3D12
             if (Device->mDx.pGraphicsRootSignature == nullptr || Device->mDx.pComputeRootSignature == nullptr)
@@ -1228,6 +1339,10 @@ Status ForgeBackend::PrepareGeometry(FrameDraw draw) noexcept
             }
 #endif
             SceneShadersReady = true;
+        }
+        if (const auto recorded = SceneResources.Record(*draw.Scene, *draw.Commands); !recorded)
+        {
+            return recorded;
         }
         return ScenePipeline.Prepare(*Device, **Chain->ppRenderTargets, *draw.Scene, SceneResources);
     }
@@ -1482,7 +1597,14 @@ Status ForgeBackend::Submit(LinearColor color, FrameDraw draw) noexcept
         MetalAtlasCommand = Command->pCommandBuffer;
     }
 #endif
+    // 上传在返回前已等待上传信号量和图形队列空闲，只有绘制需要跨帧跟踪。
+    if (GraphicsSerial == std::numeric_limits<std::uint64_t>::max())
+    {
+        return Failure(RendererStage::kSubmit, RendererError::kInvalidState);
+    }
     queueSubmit(GraphicsQueue, &submit);
+    PendingGraphics = QueueUse{.DeviceGeneration = Transfers().Generation(), .Queue = 0, .Value = ++GraphicsSerial};
+    draw.Commands->Submitted(*PendingGraphics);
 #if defined(DIRECT3D12) || PG_PLATFORM_LINUX
     OverlaySubmitted = draw.Overlay != nullptr;
 #endif
@@ -1604,7 +1726,14 @@ Status ForgeBackend::RetireSurface() noexcept
 
 #if PG_PLATFORM_LINUX
     return RetireVulkanSurface(*GraphicsQueue, *Chain, DeviceLost, vkQueueWaitIdle,
-                               [this] noexcept { ReleaseSurfaceResources(); });
+                               [this] noexcept
+                               {
+                                   if (!DeviceLost)
+                                   {
+                                       GraphicsCompleted();
+                                   }
+                                   ReleaseSurfaceResources();
+                               });
 #else
     Status health;
 #if PG_PLATFORM_MACOS
@@ -1616,6 +1745,10 @@ Status ForgeBackend::RetireSurface() noexcept
     {
         waitQueueIdle(GraphicsQueue);
         health = CheckDevice(RendererStage::kDrain);
+        if (health)
+        {
+            GraphicsCompleted();
+        }
     }
     ReleaseSurfaceResources();
     return health;
@@ -1688,6 +1821,7 @@ void ForgeBackend::CloseTriangleResources() noexcept
     {
         exitRootSignature(Device);
     }
+    SceneResources.ReleaseDefaults();
     if (std::exchange(ResourceLoaderReady, false))
     {
         exitResourceLoaderInterface(Device);
@@ -1696,7 +1830,8 @@ void ForgeBackend::CloseTriangleResources() noexcept
 
 Status ForgeBackend::Close() noexcept
 {
-    SceneResources.Clear(DeviceLost ? nullptr : GraphicsQueue);
+    PendingGraphics.reset();
+    GraphicsSerial = 0;
     auto health = DeviceLost ? Status{} : CheckDevice(RendererStage::kDrain);
 #if defined(DIRECT3D12) || PG_PLATFORM_LINUX || PG_PLATFORM_MACOS
     if (Device != nullptr)

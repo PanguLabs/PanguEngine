@@ -106,7 +106,7 @@ TEST_F(BuiltinRecipes, RealSceneValues)
                                     std::string(kTransform) + R"(","reference":null}}]}]}])");
     WriteAssetFixture(WorkspaceRoot() / "Scenes/origin.scene", scene);
     WriteAssetFixture(WorkspaceRoot() / "Prefabs/panel.prefab",
-                      ReplaceFixtureValue(kOriginPanel, R"(4000\"})", R"(4000\",\"subId\":3})"));
+                      ReplaceFixtureValue(kOriginPanel, R"(4000\"})", R"(4000\",\"subId\":3,\"load\":\"Hard\"})"));
     WriteAssetFixture(WorkspaceRoot() / "Meshes/wall.gltf.meta",
                       R"({"version":1,"asset":"00000000000000000000000000004000",
                           "importer":"FixtureMesh","settings":{},"nextSubId":4,"products":[

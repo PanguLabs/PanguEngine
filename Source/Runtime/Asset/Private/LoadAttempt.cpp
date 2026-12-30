@@ -106,6 +106,8 @@ Status LoadAttempt::Start()
     {
         return std::unexpected(reserved.error());
     }
+    // 已通过账本的逐项溢出检查。块额度移交给 IO 后，重试仍要从完整预留开始。
+    ColdBytes = estimate->ResidentBytes + estimate->ScratchBytes + info->Size;
     Budget = std::move(*reserved);
     Report.Stage = LoadStage::kRead;
     auto read = Io.Request(

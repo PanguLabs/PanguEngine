@@ -375,6 +375,7 @@ void ReadBuffer(SourceAnalysis& result, const FileRecord& file, const Json& buff
     }
     result.AuxiliaryInputs.push_back({.File = std::move(*dependency), .Location = location});
 }
+} // namespace
 
 void ReadGltfInputs(SourceAnalysis& result, const FileRecord& file, std::string_view bytes,
                     std::span<const FileRecord> scannedFiles)
@@ -405,7 +406,6 @@ void ReadGltfInputs(SourceAnalysis& result, const FileRecord& file, std::string_
         ReadBuffer(result, file, buffers->at(index), "/buffers/" + std::to_string(index), scannedFiles);
     }
 }
-} // namespace
 
 void AnalyzeImportPreset(SourceAnalysis& result, const FileRecord& file, const Json& root,
                          const AnalysisContext& context)
