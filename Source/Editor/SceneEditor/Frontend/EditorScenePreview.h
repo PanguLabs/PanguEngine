@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AssetIdentityTypes.h>
 #include <OverlayDraw.h>
 #include <RenderScene.h>
 #include <RendererTypes.h>
@@ -8,6 +9,7 @@
 #include <ScopeIdentity.h>
 #include <WorldRenderScene.h>
 #include <optional>
+#include <span>
 #include <string>
 
 struct ImDrawData;
@@ -34,12 +36,19 @@ public:
                                                                renderer::PixelSize framebuffer);
     [[nodiscard]] pg::Status Bind(const engine::EngineHost& host, renderer::RendererSession& renderer,
                                   module::ScopeHandle scope);
-    [[nodiscard]] pg::Status Sync(renderer::RendererSession& renderer, const module::ScopeAccess<ecs::World>& world);
+    [[nodiscard]] pg::Status Sync(renderer::RendererSession& renderer, const module::ScopeAccess<ecs::World>& world,
+                                  bool preview = true);
     [[nodiscard]] pg::Status Detach(renderer::RendererSession& renderer);
     // Close 退休 GPU 场景后，归还仍绑定到该代次的 World。
     [[nodiscard]] static pg::Status CloseRenderer(renderer::RendererSession& renderer, EditorScenePreview& preview,
                                                   EditorScenePreview& game);
     [[nodiscard]] std::optional<renderer::SceneId> Drawable() const noexcept { return Ready ? Scene : std::nullopt; }
+    [[nodiscard]] bool ProductsReady() const noexcept { return Ready && !ResourceFailure && !Failure; }
+    [[nodiscard]] std::span<const asset::ProductId> Substitutions() const noexcept
+    {
+        return ResourceFailure ? std::span<const asset::ProductId>{ResourceFailure->Substitutions}
+                               : std::span<const asset::ProductId>{};
+    }
     [[nodiscard]] std::string Diagnostic() const;
 
 private:

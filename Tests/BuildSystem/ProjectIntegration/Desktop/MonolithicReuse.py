@@ -67,7 +67,7 @@ for project, name, other in ((project_a, "FixtureGameA", "FixtureGameB"), (proje
         [llvm_bin / "llvm-readobj.exe", "--coff-exports", project / "Bin" / (name + ".exe")], text=True
     )
     assert "Name: D3D12SDKVersion" in exports and "Name: D3D12SDKPath" in exports, exports
-    manifest = json.loads((project / "Deploy/Project.run.json").read_bytes())
+    manifest = json.loads((project / "Deploy/ProjectRun.json").read_bytes())
     assert manifest["project"] == name and manifest["modules"] == [], manifest
     identity = project / "Deploy/Assets/FixtureIdentity.txt"
     assert identity.read_text(encoding="utf-8").strip() == f"{name} {name[-1]}", identity

@@ -49,7 +49,7 @@ constexpr MappingId kGame{{1}};
 constexpr MappingId kOverlay{{2}};
 const fs::path kRoot{PG_INPUT_PARITY_ROOT};
 const InputManifest kManifest{
-    .Mappings = {{.Id = kOverlay, .Path = "overlay.input.json"}, {.Id = kGame, .Path = "game.input.json"}},
+    .Mappings = {{.Id = kOverlay, .Path = "overlay.input"}, {.Id = kGame, .Path = "game.input"}},
     .InitialMappings = {{.Id = kGame, .Priority = 0}},
 };
 constexpr auto kReadError = Error{ErrorDomainId::Constant<1>(), 1};
@@ -58,6 +58,18 @@ std::vector<std::byte> Bytes(std::string_view text)
 {
     const auto data = std::as_bytes(std::span(text));
     return {data.begin(), data.end()};
+}
+
+[[nodiscard]] Result<MappingBundle> ReadParityMappings(const ReadAsset& read, std::string& diagnostic)
+{
+    constexpr std::array kSelected{kOverlay, kGame};
+    return LoadCookedMappings(kSelected, kManifest.InitialMappings, read, diagnostic);
+}
+
+[[nodiscard]] Result<MappingBundle> ReadParityMappings(const ReadAsset& read)
+{
+    std::string diagnostic;
+    return ReadParityMappings(read, diagnostic);
 }
 
 ReadAsset FromDirectory(fs::path directory)
@@ -211,8 +223,9 @@ TEST_F(InputParity, SameSteps)
 {
     fs::copy(kRoot / "Assets", "Assets", fs::copy_options::recursive | fs::copy_options::overwrite_existing);
     const auto read = FromDirectory("Assets");
-    auto sources = LoadSources(kManifest, read);
-    auto recipes = LoadRecipes(kManifest, FromDirectory(kRoot / "CompiledAssets"));
+    std::string diagnostic;
+    auto sources = LoadSources(kManifest, read, diagnostic);
+    auto recipes = ReadParityMappings(FromDirectory(kRoot / "CompiledAssets"));
     ASSERT_TRUE(sources);
     ASSERT_TRUE(recipes);
     InputSystem source;
@@ -310,7 +323,7 @@ TEST_F(InputParity, SameSteps)
     step([](StepView view) { EXPECT_TRUE(view.IsMappingActive(kOverlay)); });
     Json changed;
     {
-        std::ifstream input("Assets/game.input.json");
+        std::ifstream input("Assets/game.input");
         input >> changed;
     }
     for (auto& binding : changed.at("bindings"))
@@ -321,10 +334,10 @@ TEST_F(InputParity, SameSteps)
         }
     }
     {
-        std::ofstream output("Assets/game.input.json");
+        std::ofstream output("Assets/game.input");
         output << changed;
     }
-    auto edited = LoadSources(kManifest, read);
+    auto edited = LoadSources(kManifest, read, diagnostic);
     ASSERT_TRUE(edited);
     InputSystem reopened;
     auto fresh = OpenSession(Host, reopened, edited->Mappings, edited->InitialMappings);
@@ -346,7 +359,7 @@ TEST_F(InputParity, SameSteps)
 TEST_F(InputParity, RejectsBrokenDeployment)
 {
     const auto disk = FromDirectory(kRoot / "CompiledAssets");
-    const std::string indexPath = "Input/index.json";
+    const std::string indexPath = "Input/Index.json";
     const auto bytes = disk(indexPath);
     ASSERT_TRUE(bytes);
     const auto index = Json::parse(content::AsChars(*bytes));
@@ -358,11 +371,10 @@ TEST_F(InputParity, RejectsBrokenDeployment)
         [&](Json document, std::optional<std::vector<std::byte>> member = {}, std::string_view reason = "")
     {
         std::string diagnostic;
-        const auto result = LoadRecipes(
-            kManifest,
+        const auto result = ReadParityMappings(
             [&](std::string_view name) -> Result<std::vector<std::byte>>
             {
-                if (name.ends_with(".input.json"))
+                if (name.ends_with(".input"))
                 {
                     ++sourceReadCount;
                 }
@@ -435,11 +447,10 @@ TEST_F(InputParity, RejectsBrokenDeployment)
     for (const auto& missing : {indexPath, path})
     {
         std::string diagnostic;
-        const auto result = LoadRecipes(
-            kManifest,
+        const auto result = ReadParityMappings(
             [&](std::string_view name) -> Result<std::vector<std::byte>>
             {
-                if (name.ends_with(".input.json"))
+                if (name.ends_with(".input"))
                 {
                     ++sourceReadCount;
                 }
@@ -452,19 +463,19 @@ TEST_F(InputParity, RejectsBrokenDeployment)
     }
     auto trailing = *bytes;
     trailing.insert(trailing.end(), {std::byte{}, std::byte{'!'}});
-    EXPECT_FALSE(LoadRecipes(kManifest,
-                             [&](std::string_view name) -> Result<std::vector<std::byte>>
-                             {
-                                 if (name.ends_with(".input.json"))
-                                     ++sourceReadCount;
-                                 return name == indexPath ? trailing : disk(name);
-                             }));
+    EXPECT_FALSE(ReadParityMappings(
+        [&](std::string_view name) -> Result<std::vector<std::byte>>
+        {
+            if (name.ends_with(".input"))
+                ++sourceReadCount;
+            return name == indexPath ? trailing : disk(name);
+        }));
     EXPECT_EQ(sourceReadCount, 0U);
 }
 
 TEST_F(InputParity, InvalidInactiveActionIdentifiesBinding)
 {
-    auto bundle = LoadRecipes(kManifest, FromDirectory(kRoot / "CompiledAssets"));
+    auto bundle = ReadParityMappings(FromDirectory(kRoot / "CompiledAssets"));
     ASSERT_TRUE(bundle);
     auto& inactive = bundle->Mappings.front();
     ASSERT_EQ(inactive.Id, kOverlay);
@@ -487,8 +498,9 @@ TEST_F(InputParity, EmptyProjectAndPreview)
         return std::unexpected(kReadError);
     };
     const InputManifest empty;
-    const auto source = LoadSources(empty, read);
-    const auto cooked = LoadRecipes(empty, read);
+    std::string diagnostic;
+    const auto source = LoadSources(empty, read, diagnostic);
+    const auto cooked = LoadCookedMappings({}, {}, read, diagnostic);
     ASSERT_TRUE(source && cooked);
     EXPECT_TRUE(source->Mappings.empty());
     EXPECT_TRUE(cooked->Mappings.empty());

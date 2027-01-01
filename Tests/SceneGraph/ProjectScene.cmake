@@ -19,46 +19,45 @@ set(source "${testRoot}/Source")
 set(graph "${testRoot}/Build")
 set(game "${testRoot}/Game")
 set(editor "${testRoot}/Editor")
-set(sceneKey "Scenes/dock.scene.json")
+set(sceneKey "/Game/Scenes/dock.scene")
 set(module "${source}/Source/OriginGame")
 file(MAKE_DIRECTORY "${module}" "${editor}")
 file(COPY "${fixtures}/Docking/Assets" "${origin}/Shaders" DESTINATION "${source}")
-file(COPY "${origin}/Assets/Meshes" "${origin}/Assets/Textures" DESTINATION "${source}/Assets")
+
 file(COPY "${origin}/Source/OriginGame/OriginGameModule.h" "${fixtures}/ProjectGame.cpp"
     "${fixtures}/Docking/DockingSnapshot.h" "${fixtures}/Docking/DockingProject.h" DESTINATION "${module}")
 file(COPY "${engineSource}/Templates/PanguProject/CMakeLists.txt" DESTINATION "${source}")
-configure_file("${fixtures}/Docking/ProjectSceneSchema.json" "${source}/Assets/Scenes/project.schema.json" COPYONLY)
-file(READ "${source}/Assets/${sceneKey}" dock)
-file(READ "${fixtures}/Docking/ProjectSceneComponent.json" control)
+configure_file("${fixtures}/Docking/ProjectScene.schema" "${source}/Assets/Scenes/Project.schema" COPYONLY)
+file(READ "${source}/Assets/Scenes/dock.scene" dock)
+file(READ "${fixtures}/Docking/ProjectScene.component" control)
 string(JSON dock SET "${dock}" nodes 0 components 2 "${control}")
-file(WRITE "${source}/Assets/${sceneKey}" "${dock}")
+file(WRITE "${source}/Assets/Scenes/dock.scene" "${dock}")
 file(READ "${fixtures}/Docking/Project.toml" manifest)
 string(REPLACE "name = \"Docking\"" "name = \"OriginGame\"" manifest "${manifest}")
-string(REPLACE "\"Scenes/dock.scene.json\"" [=['./Scenes\dock.scene.json']=] manifest "${manifest}")
-string(REPLACE "\"Prefabs/engine.prefab.json\"" [=['./Prefabs\engine.prefab.json']=] manifest "${manifest}")
-string(APPEND manifest [=[
-
-sceneSchema = './Scenes\project.schema.json'
-]=])
-file(WRITE "${source}/Project.toml" "${manifest}\nmeshes = [\"Meshes/wall.gltf\"]\n"
-    "baseColorTextures = [\"Textures/brick.png\", \"Textures/tile.png\"]\n")
+file(WRITE "${source}/Project.toml" "${manifest}")
+file(READ "${fixtures}/Docking/AssetStage.json" policy)
+string(JSON policy SET "${policy}" sceneSchema "\"/Game/Scenes/Project.schema\"")
+file(WRITE "${source}/AssetStage.json" "${policy}")
+pangu_generate_fixture_assets("${source}")
 pangu_test_pin_scene_project("${source}")
 pangu_test_configure_scene_project("${source}" "${graph}" "${testRoot}/Producer" Game Monolithic)
 execute_process(COMMAND "${CMAKE_COMMAND}" --build "${graph}" --parallel "${PANGU_TEST_BUILD_JOBS}"
     --target OriginGameDeployGame COMMAND_ERROR_IS_FATAL ANY)
+pangu_verify_fixture_stage("${source}" "${graph}/Generated/AssetStage/Deploy/LatestReceipt.json")
 if(CMAKE_HOST_WIN32)
     include("${CMAKE_CURRENT_LIST_DIR}/ProjectSceneEditor.cmake")
 endif()
-# 运行副本只依赖 Cook 成员，源文档留给下面的 Editor 对照。
-file(COPY "${graph}/Deploy/" DESTINATION "${game}"
-    PATTERN "*.scene.json" EXCLUDE PATTERN "*.prefab.json" EXCLUDE)
+# 独立搬移本轮部署，源和策略只供 Editor 对照。
+file(COPY "${fixtureStage}/" DESTINATION "${game}")
 file(RENAME "${source}/Assets" "${editor}/Assets")
-if(NOT EXISTS "${game}/CompiledAssets/Scenes/dock.scene.recipe" OR
-        EXISTS "${game}/CompiledAssets/${sceneKey}" OR EXISTS "${game}/Assets/${sceneKey}" OR
-        EXISTS "${game}/Assets/Prefabs/ship.prefab.json" OR EXISTS "${game}/Assets/Prefabs/engine.prefab.json" OR
-        EXISTS "${source}/Assets")
+file(COPY "${source}/Project.toml" "${source}/AssetStage.json" DESTINATION "${editor}")
+file(RELATIVE_PATH compiled "${fixtureStage}" "${fixtureCompiled}")
+set(recipe "${game}/${compiled}/Scenes/00000000000000000000000000000100.scene.recipe")
+file(GLOB_RECURSE sources "${game}/*.scene" "${game}/*.prefab")
+if(NOT EXISTS "${recipe}" OR sources OR EXISTS "${source}/Assets")
     message(FATAL_ERROR "Cooked Docking recipe or source isolation is missing")
 endif()
+file(COPY_FILE "${recipe}" "${editor}/Docking.recipe")
 set(executable "${game}/OriginGame")
 if(CMAKE_HOST_WIN32)
     string(APPEND executable ".exe")
@@ -66,7 +65,7 @@ elseif(CMAKE_HOST_APPLE)
     execute_process(COMMAND /usr/bin/stat -f %Su /dev/console OUTPUT_VARIABLE consoleUser
         OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
     pangu_test_macos_shader_tools(metalCompiler)
-    file(READ "${game}/Project.run.json" run)
+    file(READ "${game}/ProjectRun.json" run)
     string(JSON shaderCount LENGTH "${run}" shaders)
     if(NOT metalCompiler AND shaderCount EQUAL 0)
         set(shaderToolsMissing ON)
@@ -88,26 +87,14 @@ else()
 endif()
 execute_process(COMMAND "${projectCompare}" WORKING_DIRECTORY "${editor}" COMMAND_ERROR_IS_FATAL ANY)
 
-# 旧项目选择值即使看似场景文件，也交给业务入口解释。
-execute_process(COMMAND "${executable}" --scene legacy.scene.json
-    WORKING_DIRECTORY "${game}" TIMEOUT 30 RESULT_VARIABLE legacyStatus
-    OUTPUT_VARIABLE legacyOut ERROR_VARIABLE legacyError)
-pangu_test_docking_macos_presentation_limit(legacyUnavailable "${legacyStatus}" "${legacyError}"
-    "${consoleUser}" "${shaderToolsMissing}")
-if(NOT legacyOut MATCHES "Docking received the legacy scene selection" OR
-        NOT (legacyStatus STREQUAL "0" OR legacyUnavailable))
-    message(FATAL_ERROR "Docking did not receive its legacy selection (${legacyStatus}): ${legacyOut}\n${legacyError}")
-endif()
-
 # 损坏的部署成员应在进入项目循环前被拒绝。
-set(recipe "${game}/CompiledAssets/Scenes/dock.scene.recipe")
 file(RENAME "${recipe}" "${recipe}.saved")
 file(WRITE "${recipe}" "{")
 execute_process(COMMAND "${executable}" --scene "${sceneKey}"
     WORKING_DIRECTORY "${game}" TIMEOUT 30 RESULT_VARIABLE invalidStatus
     OUTPUT_VARIABLE invalidOut ERROR_VARIABLE invalidError)
 file(RENAME "${recipe}.saved" "${recipe}")
-if(NOT invalidStatus STREQUAL "1" OR NOT invalidError MATCHES "invalid recipe" OR
+if(NOT invalidStatus STREQUAL "1" OR NOT invalidError MATCHES "Game Stage OriginGame: [^\r\n]*00100[.]scene[.]recipe" OR
         invalidOut MATCHES "Docking Game presented")
     message(FATAL_ERROR "Docking accepted a damaged recipe (${invalidStatus}): ${invalidOut}\n${invalidError}")
 endif()
@@ -117,10 +104,10 @@ execute_process(COMMAND "${executable}" --scene "${sceneKey}"
     WORKING_DIRECTORY "${game}" TIMEOUT 30 RESULT_VARIABLE missingStatus
     OUTPUT_VARIABLE missingOut ERROR_VARIABLE missingError)
 file(RENAME "${recipe}.saved" "${recipe}")
-if(NOT missingStatus STREQUAL "1" OR NOT missingError MATCHES "cannot read" OR
+if(NOT missingStatus STREQUAL "1" OR NOT missingError MATCHES "Game Stage OriginGame: [^\r\n]*00100[.]scene[.]recipe" OR
         missingOut MATCHES "Docking Game presented")
     message(FATAL_ERROR "Docking accepted a missing declared recipe (${missingStatus}): ${missingOut}\n${missingError}")
 endif()
-if(presentationUnavailable OR legacyUnavailable)
-    message(STATUS "Docking macOS presentation pending: ${presentationUnavailable} ${legacyUnavailable}")
+if(presentationUnavailable)
+    message(STATUS "Docking macOS presentation pending: ${presentationUnavailable}")
 endif()

@@ -51,7 +51,7 @@ void CheckForgeProducts(std::string_view target, std::string_view encoding)
 {
     const DeploymentRequest request{
         .Identity = {.ProjectId = "a7820e5409314f2b92de6f077a2e18c3", .Target = std::string(target)},
-        .Entry = "current.json",
+        .Entry = "Current.json",
     };
     std::string diagnostic;
     auto view = OpenStageView("Published", request, deployment::Layout::kBundle, diagnostic);
@@ -225,7 +225,7 @@ TEST(AssetHost, ReopenSameSource)
 {
     const DeploymentRequest request{
         .Identity = {.ProjectId = "a7820e5409314f2b92de6f077a2e18c3", .Target = "windows-x64-debug"},
-        .Entry = "current.json",
+        .Entry = "Current.json",
     };
     std::string diagnostic;
     auto view = OpenStageView("Published", request, deployment::Layout::kBundle, diagnostic);
@@ -311,7 +311,7 @@ TEST(AssetHost, TwoWorldsOneManager)
     });
     const DeploymentRequest request{
         .Identity = {.ProjectId = "a7820e5409314f2b92de6f077a2e18c3", .Target = "windows-x64-debug"},
-        .Entry = "current.json",
+        .Entry = "Current.json",
     };
     std::string diagnostic;
     auto view = OpenStageView("Published", request, deployment::Layout::kBundle, diagnostic);

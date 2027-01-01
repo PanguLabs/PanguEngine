@@ -3,7 +3,9 @@
 本目录验证 Engine 的构建接线、源码插件与独立 Project 集成、生成代码接线和测试基础设施。
 目录名、CTest 名称和显式专项按被测职责命名。
 
-Windows 下的 `Window.IndependentProject` 使用独立 BuildRoot 验证 Modular 和 Monolithic 正式包，需要可用的 D3D12 桌面、Ninja 和 llvm-readobj。它在清空 PATH 的独立进程中验证窗口请求、实际模块加载、缺失 DLL 和输入资源损坏。后台窗口只有因失焦被拒绝的指针获取请求可不成功。配套的 `Input.IndependentProject` 和 `Renderer.Headless` 检查无窗口边界，`Input.Deployment` 检查资源增量发布。运行前保持 Engine 工作区干净，嵌套构建沿用 `PANGU_TEST_BUILD_JOBS`。
+正式 OriginGame 的 Desktop、Android 和 iOS 集成脚本都调用 `ProjectIntegration/VerifyAssetBoundary.py`。可用 `python -B Tests/BuildSystem/ProjectIntegration/VerifyAssetBoundary.py --self-test` 运行泄漏和旧回执负例。复核单次发布时传 `--receipt` 和 `--inventory`，两者必须属于同一批次，且实际部署目录或移动包尚未移走。加 `--previous-receipt` 可比较同目标两批次的 Catalog 和资产成员摘要，需保留上次的部署清单。完整编译、宿主验包和设备运行分别记录。
+
+Windows 下的 `Window.IndependentProject` 使用独立 BuildRoot 验证 Modular 和 Monolithic 正式包，需要可用的 D3D12 桌面、Ninja 和 llvm-readobj。它在清空 PATH 的独立进程中验证窗口请求、实际模块加载、缺失 DLL 和输入资源损坏。后台窗口只有因失焦被拒绝的指针获取请求可不成功。配套的 `Input.IndependentProject` 和 `Renderer.Headless` 检查无窗口边界，`Input.Deployment` 检查 Stage 增量发布，该项只在 Full 集合运行，见[输入部署筛选命令](../README.md)。运行前保持 Engine 工作区干净，嵌套构建沿用 `PANGU_TEST_BUILD_JOBS`。
 
 | 目录 / 文件 | 职责 |
 | --- | --- |
@@ -21,14 +23,14 @@ Windows 下的 `Window.IndependentProject` 使用独立 BuildRoot 验证 Modular
 
 ## 移动项目部署
 
-Windows 在仓库根运行第一条命令。macOS 在共享源码根运行第二条。两项均使用独立迁移的 OriginGame 副本，分别构建 Monolithic 和 Modular。原有同目录的 `AssetStageTests.cmake` 继续单独验证旧入口和 Stage 发布回归。
+Windows 在仓库根运行第一条命令。macOS 在共享源码根运行第二条。两项均使用正式 OriginGame 的独立副本，分别构建 Monolithic 和 Modular。原有同目录的 `AssetStageTests.cmake` 继续单独验证Stage 选择与发布。
 
 ```sh
 cmake -P Tests/BuildSystem/ProjectIntegration/Android/OriginAssetTests.cmake
 cmake -P Tests/BuildSystem/ProjectIntegration/iOS/OriginAssetTests.cmake
 ```
 
-Android 的结果位于 `Build/Android/Tests/OriginAssets`，iOS 位于 `$HOME/PanguEngineBuild/iOS/Tests/ProjectIntegration/OriginAssets`。每模式检查本轮回执、最终链接和原生依赖，从 APK 或 App 实读入口、Catalog、输入索引、KTX 和整体网格。共用校验器还注入重复路径、错误目标、同长错纹理及前次迁移回执。iOS 缺少 Metal 编译器时要求包内没有残留字节码，并单列工具缺失。
+Android 的结果位于 `Build/Android/Tests/OriginAssets`，iOS 位于 `$HOME/PanguEngineBuild/iOS/Tests/ProjectIntegration/OriginAssets`。每模式检查本轮回执、最终链接和原生依赖，从 APK 或 App 实读入口、Catalog、输入索引、KTX 和整体网格。共用校验器还注入重复路径、错误目标、同长错纹理及其他批次回执。iOS 缺少 Metal 编译器时要求包内没有残留字节码，并单列工具缺失。
 
 仅在已授权的 Android 真机上执行下列命令。按[真机操作指南](../../docs/misc/unlock-android-screen.md#选择设备)选择设备并确认已解锁。下例适用于单个在线连接。多个连接时，给选择脚本传入 `-Serial` 和完整设备标识。两模式先核对 APK 摘要，再依次安装、启动并关闭测试包 `org.panguengine.originassets`。以启动标记和 PID 隔离日志，用 ADB 合成触摸，核对 SurfaceFlinger 呈现、后台恢复、同一窗口中的设备重开与关停。此流程不验证实体触摸或像素。
 

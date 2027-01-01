@@ -32,7 +32,7 @@
 
 ## 基线、文件分工与验证入口
 
-基线 `53475a5` 已在 Mac 上链接旧版 OriginGame。旧版 `IOSGame::Frame` 直接绘制，`GameInputSettings()` 仅对 Android 生成，根构建图也未为 iOS 创建 Window。基线 App 的 `CompiledAssets` 已有 `Scenes/origin.scene.recipe`、`Input/index.json` 和 `Input/00000000000000000000000000003000.input.recipe`。沿用现有资源部署。
+基线 `53475a5` 已在 Mac 上链接旧版 OriginGame。旧版 `IOSGame::Frame` 直接绘制，`GameInputSettings()` 仅对 Android 生成，根构建图也未为 iOS 创建 Window。基线 App 的 `CompiledAssets` 已有 `Scenes/origin.scene.recipe`、`Input/Index.json` 和 `Input/00000000000000000000000000003000.input.recipe`。沿用现有资源部署。
 
 | 单元 | 职责 | 验证 |
 | --- | --- | --- |

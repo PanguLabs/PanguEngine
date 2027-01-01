@@ -54,10 +54,10 @@ Status LoadAttempt::Start()
         }
         const auto failure = Graph.Failed.find(Product.Id);
         if (failure != Graph.Failed.end() &&
-            !std::ranges::any_of(Demand,
-                                 [&](const auto& entry) { return entry->RetryAttempt == failure->second.Attempt; }))
+            !std::ranges::any_of(Demand, [&](const auto& entry)
+                                 { return entry->RetryAttempt == failure->second.Original.Attempt; }))
         {
-            Report = failure->second;
+            Report = failure->second.Original;
             return std::unexpected(Report.Failure.value_or(MakeAssetError(AssetError::kInvalidHandle)));
         }
         auto key = Records.BeginLocked(Product.Id);

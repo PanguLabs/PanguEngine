@@ -5,10 +5,10 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
-#include <limits>
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace pg::asset_tools
@@ -45,6 +45,9 @@ enum class FileRole : std::uint8_t
     kSidecar,
     kAuxiliary,
 };
+
+// 文件角色取决于折叠后的逻辑名，项目发现只需检查后缀，不读取源或计算摘要。
+[[nodiscard]] std::optional<FileRole> ClassifyAssetFile(std::string_view foldedKey);
 
 struct FileRecord
 {
@@ -89,8 +92,8 @@ struct ScanResult
 // 重新检查挂载根身份与边界，并核对读取内容的长度与摘要。
 // 已知超限返回 kInputTooLarge，重读期间无法复现或核对既有记录返回 kInputChanged。
 // 扫描和重读都不冻结外部写入。
-[[nodiscard]] std::expected<std::string, AssetIssue>
-ReadAssetInput(const FileRecord& file, std::uint64_t maxBytes = std::numeric_limits<std::uint64_t>::max());
+[[nodiscard]] std::expected<std::string, AssetIssue> ReadAssetInput(const FileRecord& file,
+                                                                    std::uint64_t maxBytes = UINT64_MAX);
 [[nodiscard]] std::expected<void, AssetIssue> VerifyAssetInput(const FileRecord& file);
 
 // 供分析器读取按需发现的辅助输入。路径相对于挂载根。

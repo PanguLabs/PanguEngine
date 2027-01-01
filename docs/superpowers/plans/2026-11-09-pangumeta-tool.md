@@ -90,7 +90,7 @@
 - 私有 `ModuleManager::AcquireMetadata(ModuleId, const std::type_info&) const noexcept -> Result<ModuleMetaBorrow>`，通过 detail `ModuleMetadataAccess::Acquire(const ModuleManager&, ModuleId, const type_info&)` 暴露给宿主桥。复用现有 Pin 接纳，不 const_cast Manager，不返回 Manager 或裸 provider。
 - 错误顺序：Manager Busy→kBusy；无状态/关闭/整体关闭→kInvalidState；Owner 不存在→kNotFound；记录未 Active/业务 Gate 关闭→kNotReady；无 Metadata/无匹配 RTTI→kNotFound。比较 RTTI 值，不比较地址或仅名称哈希。
 - `pg::engine::detail::HostMetaAccess::Acquire(const EngineHost&, ModuleId, const type_info&) -> Result<ModuleMetaBorrow>`，Busy/非 Ready 使用现有 Host 错误域。高层头提供 `pg::meta::BorrowTypeInfo<T>(const pg::engine::EngineHost&) noexcept -> Result<module::ModuleMetaBorrow>`，仅 HasDescription 的生成特化可用；内部从 TypeTraits<T>::Owner 绑定身份。Foundation 与生成的纯访问头不包含 EngineHost。
-- 当前同树 Public ABI 未冻结，所有受影响 Module/夹具必须重编；不承诺旧二进制 Definition 布局兼容，保持既定 `PanguModuleQueryV1` / ProtocolVersion=1 的受控源码消费边界。
+- 当前同树 Public ABI 未冻结，所有受影响 Module/夹具必须重编；不承诺旧二进制 Definition 布局兼容，保持既定原生模块查询符号 / ProtocolVersion=1 的受控源码消费边界。
 
 ### D. 工具数据和文件协议（Task 4–9）
 
@@ -307,7 +307,7 @@
 
 **Files:** Create 工具 `CodeGen/{QueryEmitter.h,QueryEmitter.cpp,CatalogEmitter.h,CatalogEmitter.cpp}`；Modify 工具 CodeGen/Generate.cpp、Driver/RunGeneration.cpp 及其测试、`cmake/Platform/Common/Module.cmake`、根 CMakeLists.txt、各 Runtime/Tests/Samples/Plugin 的 pangu_export_module_query 调用点；Modify `Tests/CMake/SourcePluginProject/MyGame/CMakeLists.txt` 及 Source/GameCatalog.cpp、EditorCatalog.cpp 的消费方式；Modify Samples/MinimalHost/CMakeLists.txt；在确认无旧调用后 Delete `cmake/ModuleQuery.cpp.in`，手写 Catalog 仅在等效生成测试取代其原覆盖后移除。
 
-**Interfaces:** Consumes E；现有 Query C++ 名称、原生 PanguModuleQueryV1、Host 消费集合与 ModuleId 值保持。所有新增 ID/ID_HEADER 引用现有公共常量；确需公开常量的 Module 将 Definition 引用迁到同一来源。
+**Interfaces:** Consumes E；现有 Query C++ 名称、原生模块查询符号、Host 消费集合与 ModuleId 值保持。所有新增 ID/ID_HEADER 引用现有公共常量；确需公开常量的 Module 将 Definition 引用迁到同一来源。
 
 - [x] **Step 1: 写失败回归。** 扩充 `SourcePluginStaticCatalog`、`SourcePluginSharedDeploy` 及 `PanguMetaRegistration`：Game 只含 Gameplay/Physics，Editor 只含 EditorExtras/Physics；Monolithic 真正引用对应 Query，Modular 不隐式导入业务 DLL；每个原生包装恰好一个定义。`MetadataDefinitionUsesSharedIdentity` 对提供者 Owner 与 Query Definition.Id 做真实消费断言。
 

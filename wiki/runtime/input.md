@@ -1,6 +1,6 @@
 # 平台无关输入与动作映射
 
-**状态**　Partially Frozen。第一阶段实现了无窗口合成输入、动作声明、模拟步查询和双路径资源加载。桌面独立 Project 可以显式消费 `Pangu::Input` 和 `Pangu::EngineHost`。Windows [桌面宿主](window.md) 已接入键鼠、文本、标准手柄采样以及 Game 和 PIE 会话。OriginGame 通过交互动作控制门。独立 Game 加载部署 Recipe，PIE 每次 Play 读取源，会话期间不热换。Android NativeActivity 从 APK 读取场景与映射 Recipe，并按原生触点事件驱动相同的 `OriginGame.Interact` 动作。见[第一阶段](../../docs/superpowers/plans/2026-12-18-input-mapping-cook.md)和[Windows 验收记录](../../docs/superpowers/plans/2026-12-19-windows-window-input-d3d12.md)。
+**状态**　Partially Frozen。第一阶段实现了无窗口合成输入、动作声明、模拟步查询和双路径资源加载。桌面独立 Project 可以显式消费 `Pangu::Input` 和 `Pangu::EngineHost`。Windows [桌面宿主](window.md) 已接入键鼠、文本、标准手柄采样以及 Game 和 PIE 会话。OriginGame 通过交互动作控制门。独立 Game 加载部署 Recipe，PIE 每次 Play 绑定本次快照，会话期间不热换。Android NativeActivity 从 APK 读取场景与映射 Recipe，并按原生触点事件驱动相同的 `OriginGame.Interact` 动作。见[第一阶段](../../docs/superpowers/plans/2026-12-18-input-mapping-cook.md)和[Windows 验收记录](../../docs/superpowers/plans/2026-12-19-windows-window-input-d3d12.md)。
 
 ## 宿主调用顺序
 
@@ -48,11 +48,11 @@ Windows 合成回归覆盖接触分组、取消、迟到事件和首步时钟。
 
 | 资源 | 首版契约 |
 | --- | --- |
-| Project.toml | `[assets].inputMappings` 登记非零的 32 位十六进制字符 ID 及相对 `Assets/` 的源路径。可选 `[input].initialMappings` 保留激活顺序和有符号 32 位优先级。无登记、无初始项的项目直接得到空 bundle。 |
-| `*.input.json` | UTF-8 JSON v1，包含 `version`、`block` 和有序 `bindings`。绑定指定动作键、类型、行为、设备、控件和消费标志，按控件类型校验选轴、转换、死区、比例及阈值。 |
-| `CompiledAssets/Input/<id>.input.recipe` | `input-cook` 按 ID 将单个映射编码为 v1 CBOR，封套包含 `PGINPUT`、Recipe 版本和映射身份。 |
-| `CompiledAssets/Input/index.json` | `input-index` 生成 v1 JSON。成员按 ID 排序，路径相对 `CompiledAssets/`，摘要是 16 位十六进制 FNV-1a 64 内容校验值。初始项保留项目顺序。 |
+| `AssetStage.json` | `initialMappings` 按顺序指定映射身份和有符号优先级。没有资产策略的空项目不激活映射。 |
+| `*.input` | UTF-8 JSON v2，内嵌资产身份。绑定声明动作、设备、行为、控件和消费标志，按控件类型校验选轴、转换、死区、比例及阈值。 |
+| `Input/<id>.input.recipe` | 按主产品标识查找，校验 Recipe 封套版本、映射身份和结构。 |
+| `Input/Index.json` | 包级索引独立于产品主块。启动映射须与入口一致，不允许索引占用产品的成员名。 |
 
-`ReadAsset` 只接收相对路径。源读取器以 `Assets/` 为根，每次加载重新读取全部登记文件。新会话可见源编辑，已打开的会话保持其映射副本。Recipe 读取器以 `CompiledAssets/` 为根，依次核对清单、索引、初始项及每个成员的摘要、身份、版本和结构，也校验未激活成员。任何失败均终止本次加载，部署入口不会读取作者源文件。传入调用方拥有的 `std::string` 可保存错误路径、绑定字段和原因，未知版本需要重新 Cook。`OpenSession` 在发布上下文前逐项核对动作声明，失败详情由 `InputSystem::LastDiagnostic()` 提供。
+Game 只通过当前 Stage 视图加载映射，包括未激活成员的完整性检查。缺失入口、身份错误或摘要不符会终止启动。PIE 按本次 Play 的快照创建会话，映射变更需要重启会话。`OpenSession` 在发布上下文前检查动作声明，失败详情由 `InputSystem::LastDiagnostic()` 提供。
 
 映射源与 Recipe 共用解码与结构校验实现，宿主工具只编译纯数据代码。构建与发布规则见[构建系统](../foundation/build-system.md)。合成事件、映射事务及两种加载方式的完整契约见[设计规格](../../docs/superpowers/specs/2026-12-16-window-input-scene-editor-design.md)。

@@ -39,11 +39,7 @@ file(
         "${engine}/Projects/NoManifest"
         "${origin}/Source/OriginGame"
         "${origin}/Source/OriginEditor"
-        "${origin}/Assets/Meshes/A"
-        "${origin}/Assets/Meshes/B"
-        "${origin}/Assets/Textures"
         "${rpg}/Source/RpgGame"
-        "${rpg}/Assets/材质"
 )
 file(WRITE "${x1}/Assets/legacy.png" "")
 file(
@@ -54,14 +50,8 @@ name = "OriginGame"
 [modules]
 game = "OriginGame"
 editor = "OriginEditor"
-[assets]
-meshes = ["Meshes/A/wall.gltf", 'Meshes\B\wall.gltf']
-baseColorTextures = ["Textures/brick.png"]
 ]=]
 )
-foreach(asset IN ITEMS Meshes/A/wall.gltf Meshes/B/wall.gltf Textures/brick.png)
-    file(WRITE "${origin}/Assets/${asset}" "")
-endforeach()
 file(
     WRITE "${x1}/Project.toml"
     [=[
@@ -75,14 +65,14 @@ editor = [
 ]
 ]=]
 )
-file(WRITE "${rpg}/Assets/材质/砖~01.png" "")
-file(WRITE "${rpg}/Assets/材质/brick~1.png" "")
-file(WRITE "${rpg}/Assets/材质/brick.png" "")
 file(
     WRITE "${rpg}/Project.toml"
-    "[project]\nname = 'RpgGame'\n[modules]\ngame = 'RpgGame'\n[assets]\n"
-    "baseColorTextures = ['材质/砖~01.png', '材质/brick~1.png', '材质/brick.png']\n"
+    "[project]\nname = 'RpgGame'\n[modules]\ngame = 'RpgGame'\n"
 )
+
+_pangu_run_project_command(FAIL "Author assets require AssetStage.json"
+    "${tool}" projects --engine-root "${engine}" --project "${x1}")
+file(REMOVE "${x1}/Assets/legacy.png")
 
 function(_pangu_expect_manifest_json json expected)
     string(JSON actual GET "${json}" ${ARGN})
@@ -100,6 +90,13 @@ _pangu_run_project_command(
     "${engine}"
 )
 set(json "${commandStdout}")
+_pangu_expect_manifest_json("${json}" "Pangu Application" 0 window title)
+_pangu_expect_manifest_json("${json}" "720" 0 window width)
+_pangu_expect_manifest_json("${json}" "480" 0 window height)
+string(JSON policyType TYPE "${json}" 0 assetPolicy)
+if(NOT policyType STREQUAL "NULL")
+    message(FATAL_ERROR "Empty project selected an asset policy")
+endif()
 string(JSON count LENGTH "${json}")
 if(NOT count EQUAL 2)
     message(FATAL_ERROR "Expected two discovered projects, got: ${json}")
@@ -177,16 +174,14 @@ _pangu_expect_manifest_json(
     0
 )
 
-string(JSON meshCount LENGTH "${json}" 0 assets meshes)
-string(JSON textureCount LENGTH "${json}" 0 assets baseColorTextures)
-string(JSON legacyMeshCount LENGTH "${json}" 1 assets meshes)
-string(JSON legacyTextureCount LENGTH "${json}" 1 assets baseColorTextures)
-if(NOT meshCount EQUAL 2 OR NOT textureCount EQUAL 1 OR NOT legacyMeshCount EQUAL 0 OR NOT legacyTextureCount EQUAL 0)
-    message(FATAL_ERROR "Unexpected asset collections: ${json}")
-endif()
-_pangu_expect_manifest_json("${json}" Meshes/A/wall.gltf 0 assets meshes 0)
-_pangu_expect_manifest_json("${json}" Meshes/B/wall.gltf 0 assets meshes 1)
-_pangu_expect_manifest_json("${json}" Textures/brick.png 0 assets baseColorTextures 0)
+foreach(index IN ITEMS 0 1)
+    foreach(field IN ITEMS assets input)
+        string(JSON value ERROR_VARIABLE missing GET "${json}" ${index} "${field}")
+        if(NOT missing)
+            message(FATAL_ERROR "Empty project produced ${field}: ${json}")
+        endif()
+    endforeach()
+endforeach()
 
 foreach(selection IN ITEMS "${rpg}" "${rpg}/Project.toml")
     _pangu_run_project_command(
@@ -215,8 +210,6 @@ foreach(selection IN ITEMS "${rpg}" "${rpg}/Project.toml")
         0
         root
     )
-    _pangu_expect_manifest_json("${commandStdout}" "材质/砖~01.png" 0 assets baseColorTextures 0)
-    _pangu_expect_manifest_json("${commandStdout}" "材质/brick~1.png" 0 assets baseColorTextures 1)
 endforeach()
 
 if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
@@ -281,149 +274,6 @@ endforeach()
 _pangu_reject_manifest(
     "[project]\nname = 'InvalidGame'\n[modules]\ngame = 'InvalidGame'\n[plugins]\neditor = [{ id = 'x1.inspector', modules = [42] }]\n"
     "plugins.editor"
-)
-
-file(MAKE_DIRECTORY "${bad}/Assets/Meshes")
-file(WRITE "${bad}/Assets/Meshes/wall.gltf" "")
-file(MAKE_DIRECTORY "${bad}/Assets/Meshes/wall.bin")
-file(WRITE "${bad}/Assets/Meshes/wall.bin/child.gltf" "")
-set(assetManifest "[project]\nname = 'InvalidGame'\n[modules]\ngame = 'InvalidGame'\n[assets]\n")
-file(MAKE_DIRECTORY "${bad}/Assets/Art" "${bad}/Assets/ART")
-file(WRITE "${bad}/Assets/Art/a.png" "")
-file(WRITE "${bad}/Assets/ART/b.png" "")
-set(conflictingDirectories "${assetManifest}baseColorTextures = ['Art/a.png', 'ART/b.png']")
-foreach(attempt RANGE 1 2)
-    _pangu_reject_manifest("${conflictingDirectories}" "conflicting directory spelling" "assets.baseColorTextures" "ART/b.png")
-endforeach()
-_pangu_reject_manifest("${assetManifest}baseColorTextures = ['ART/b.png', 'Art/a.png']"
-    "conflicting directory spelling" "assets.baseColorTextures" "Art/a.png")
-file(WRITE "${bad}/Assets/Art/a.gltf" "")
-file(WRITE "${bad}/Project.toml" "${assetManifest}meshes = ['Art/a.gltf']\nbaseColorTextures = ['ART/b.png']\n")
-_pangu_run_project_command(PASS "" "${tool}" projects --engine-root "${engine}" --project "${bad}")
-_pangu_expect_manifest_json("${commandStdout}" Art/a.gltf 0 assets meshes 0)
-_pangu_expect_manifest_json("${commandStdout}" ART/b.png 0 assets baseColorTextures 0)
-file(MAKE_DIRECTORY "${bad}/Assets/Textures")
-file(WRITE "${bad}/Assets/Textures/a;b.png" "")
-_pangu_reject_manifest("${assetManifest}baseColorTextures = ['Textures/a;b.png']"
-    "assets.baseColorTextures: Textures/a;b.png cannot be an independent CMake build output")
-file(REMOVE "${bad}/Assets/Textures/a;b.png")
-foreach(stem IN ITEMS "a;b" "a[b" "a]b")
-    file(WRITE "${bad}/Assets/Meshes/${stem}.gltf" "")
-    _pangu_reject_manifest("${assetManifest}meshes = ['Meshes/${stem}.gltf']" "assets.meshes: Meshes/${stem}.gltf"
-        "cannot be an independent CMake build output")
-    file(REMOVE "${bad}/Assets/Meshes/${stem}.gltf")
-endforeach()
-_pangu_reject_manifest(
-    "${assetManifest}meshes = ['Meshes/wall.gltf', 'Meshes\\wall.gltf']"
-    "assets.meshes"
-    "Meshes\\wall.gltf"
-    "conflicting"
-)
-_pangu_reject_manifest(
-    "${assetManifest}meshes = ['Meshes/wall.gltf', 'meshes/WALL.gltf']"
-    "assets.meshes"
-    "meshes/WALL.gltf"
-    "conflicting"
-)
-_pangu_reject_manifest(
-    "${assetManifest}meshes = ['Meshes/wall.gltf', 'Meshes/wall.bin/child.gltf']"
-    "assets.meshes"
-    "Meshes/wall.bin/child.gltf"
-    "conflicting"
-)
-_pangu_reject_manifest(
-    "${assetManifest}meshes = ['Meshes/wall.bin/child.gltf', 'Meshes/wall.gltf']"
-    "assets.meshes"
-    "Meshes/wall.gltf"
-    "conflicting"
-)
-_pangu_reject_manifest("${assetManifest}meshes = ['../wall.gltf']" "assets.meshes" "../wall.gltf")
-_pangu_reject_manifest("${assetManifest}meshes = ['C:/wall.gltf']" "assets.meshes" "C:/wall.gltf")
-_pangu_reject_manifest(
-    "${assetManifest}baseColorTextures = ['Textures/wall.jpg']"
-    "assets.baseColorTextures"
-    "Textures/wall.jpg"
-)
-_pangu_reject_manifest("${assetManifest}meshes = [42]" "assets.meshes" "42")
-_pangu_reject_manifest("${assetManifest}baseColorTextures = 'brick.png'" "assets.baseColorTextures" "brick.png")
-_pangu_reject_manifest("${assetManifest}meshes = ['missing.gltf']" "assets.meshes" "missing.gltf" "regular file")
-if(NOT CMAKE_HOST_WIN32)
-    file(WRITE "${bad}/outside.gltf" "")
-    file(CREATE_LINK "${bad}/outside.gltf" "${bad}/Assets/linked.gltf" SYMBOLIC)
-    _pangu_reject_manifest("${assetManifest}meshes = ['linked.gltf']" "assets.meshes" "linked.gltf" "inside Assets")
-
-    file(MAKE_DIRECTORY "${bad}/Assets/A" "${bad}/Assets/B" "${bad}/Assets/Raw")
-    file(WRITE "${bad}/Assets/Raw/tile.a" "")
-    file(WRITE "${bad}/Assets/Raw/tile.b" "")
-    file(CREATE_LINK "../Raw/tile.a" "${bad}/Assets/A/tile.png" SYMBOLIC)
-    file(CREATE_LINK "../Raw/tile.b" "${bad}/Assets/B/tile.png" SYMBOLIC)
-    file(WRITE "${bad}/Project.toml" "${assetManifest}baseColorTextures = ['A/tile.png', 'B/tile.png']")
-    _pangu_run_project_command(PASS "" "${tool}" projects --engine-root "${engine}" --project "${bad}")
-    _pangu_expect_manifest_json("${commandStdout}" A/tile.png 0 assets baseColorTextures 0)
-    _pangu_expect_manifest_json("${commandStdout}" B/tile.png 0 assets baseColorTextures 1)
-endif()
-
-file(MAKE_DIRECTORY "${bad}/Assets/Textures")
-file(WRITE "${bad}/Assets/Textures/É.png" "")
-if(NOT EXISTS "${bad}/Assets/Textures/é.png")
-    # 源宿主允许两个 Unicode 拼写同时存在，部署输出仍需要检查大小写冲突。
-    file(WRITE "${bad}/Assets/Textures/é.png" "")
-endif()
-_pangu_reject_manifest(
-    "${assetManifest}baseColorTextures = ['Textures/É.png', 'Textures/é.png']"
-    "assets.baseColorTextures"
-    "Textures/é.png"
-    "conflicting"
-)
-string(ASCII 204 129 combiningAcute)
-set(decomposed "Textures/e${combiningAcute}.png")
-if(NOT EXISTS "${bad}/Assets/${decomposed}")
-    file(WRITE "${bad}/Assets/${decomposed}" "")
-endif()
-_pangu_reject_manifest(
-    "${assetManifest}baseColorTextures = ['Textures/é.png', '${decomposed}']"
-    "assets.baseColorTextures"
-    "${decomposed}"
-    "conflicting"
-)
-
-file(MAKE_DIRECTORY "${bad}/Assets/LongDirectory" "${bad}/Assets/LONGDI~1")
-file(WRITE "${bad}/Assets/LongDirectory/tile.png" "")
-file(WRITE "${bad}/Assets/LONGDI~1/tile.png" "")
-_pangu_reject_manifest(
-    "${assetManifest}baseColorTextures = ['LongDirectory/tile.png', 'LONGDI~1/tile.png']"
-    "assets.baseColorTextures"
-    "LONGDI~1/tile.png"
-    "conflicting"
-)
-_pangu_reject_manifest(
-    "${assetManifest}baseColorTextures = ['LONGDI~1/tile.png', 'LongDirectory/tile.png']"
-    "assets.baseColorTextures"
-    "LongDirectory/tile.png"
-    "conflicting"
-)
-file(MAKE_DIRECTORY "${bad}/Assets/Répertoire" "${bad}/Assets/RÉPERT~1")
-file(WRITE "${bad}/Assets/Répertoire/tile.png" "")
-file(WRITE "${bad}/Assets/RÉPERT~1/tile.png" "")
-_pangu_reject_manifest(
-    "${assetManifest}baseColorTextures = ['Répertoire/tile.png', 'RÉPERT~1/tile.png']"
-    "assets.baseColorTextures"
-    "RÉPERT~1/tile.png"
-    "conflicting"
-)
-_pangu_reject_manifest(
-    "${assetManifest}baseColorTextures = ['RÉPERT~1/tile.png', 'Répertoire/tile.png']"
-    "assets.baseColorTextures"
-    "Répertoire/tile.png"
-    "conflicting"
-)
-file(WRITE "${bad}/Assets/Textures/LongTextureName.png" "")
-file(WRITE "${bad}/Assets/Textures/LONGTE~1.png" "")
-_pangu_reject_manifest(
-    "${assetManifest}baseColorTextures = ['Textures/LongTextureName.png', 'Textures/LONGTE~1.png']"
-    "assets.baseColorTextures"
-    "Textures/LONGTE~1.png"
-    "conflicting"
 )
 
 foreach(collision IN ITEMS project module)

@@ -1,10 +1,12 @@
 #pragma once
 #include "../Input/InputFixture.h"
 #include "DesktopInput.h"
+#include "EditorProjectFixture.h"
 #include "PlayInput.h"
 #include "SceneEditor.h"
 #include <ActionSet.h>
 #include <EcsModule.h>
+#include <EditorAssetAccess.h>
 #include <EditorAssetIndex.h>
 #include <EditorPlay.h>
 #include <EngineHost.h>
@@ -36,8 +38,36 @@
 #include <flecs.h> // IWYU pragma: keep
 #include <fstream>
 #include <gtest/gtest.h>
+#include <map>
 #include <string_view>
 
+namespace pg::asset_tools::test
+{
+class Access final : public editor::EditorAssetAccess
+{
+public:
+    std::map<ProductId, editor::ProductState> States;
+    asset::AssetStats Stats;
+    [[nodiscard]] pg::Result<asset::UpdateReport> Accept(const editor::PreviewResult& /*result*/,
+                                                         asset::UpdateReason /*reason*/) override
+    {
+        return asset::UpdateReport{};
+    }
+    [[nodiscard]] pg::Status Close() override { return {}; }
+    [[nodiscard]] asset::AssetStats Inspect() const override { return Stats; }
+    [[nodiscard]] editor::ProductState Check(ProductId product, std::string_view hash) const override
+    {
+        if (!States.contains(product))
+        {
+            return {};
+        }
+        auto result = States.at(product);
+        result.Accepted = result.Accepted && (hash.empty() || result.InputHash == hash);
+        return result;
+    }
+};
+
+} // namespace pg::asset_tools::test
 namespace pg::input::test::play_fixture
 {
 using namespace scene;
@@ -75,21 +105,20 @@ struct PlayInput : testing::Test
     engine::HostOperationReport Operation;
     Driver Native;
     app::detail::DesktopInput Desktop;
+    asset_tools::test::Access Access;
+    editor::EditorAssetIndex Index;
     editor::EditorProject Project{};
     editor::SceneWorkspace Workspace{BuiltinSceneSchema()};
     editor::ScenePlaySession Session;
     SceneReport Report;
     editor::EditorPlay::Clock::time_point Now;
-    unsigned Reads{};
-    editor::PlayInput Play{Host, Desktop, Project, [this](std::string_view name)
-                           {
-                               ++Reads;
-                               return editor::ReadPlayAsset(Project, name);
-                           }};
+    editor::PlayInput Play{Host, Desktop, Project};
     void Write(std::string_view name, std::string_view key, std::string_view action = "game.interact") const
     {
         std::ofstream file(Project.Directory / "Assets" / name);
-        file << R"({"version":1,"block":false,"bindings":[{"action":")" << action
+        const std::string_view id = name == "door.input" ? "3000" : "3001";
+        file << R"({"version":2,"asset":"0000000000000000000000000000)" << id
+             << R"(","block":false,"bindings":[{"action":")" << action
              << R"(","type":"Digital","behavior":"State","device":"Keyboard","control":"Keyboard.)" << key
              << R"(","consume":true}]})";
         file.close();
@@ -106,20 +135,18 @@ protected:
         config.Logging.Required = log::OutputMask::kNone;
         ASSERT_TRUE(Host.Start(config, Operation));
         ASSERT_TRUE(Play.BindDriver(Native));
+        Project.AssetAccess = &Access;
         Project.Directory = std::filesystem::current_path() / "PlayInputProject" /
                             testing::UnitTest::GetInstance()->current_test_info()->name();
         std::filesystem::create_directories(Project.Directory / "Assets");
-        Project.Input.Mappings = {
-            {.Id = {.Bytes = {1}}, .Path = "door.input.json"},
-            {.Id = {.Bytes = {2}}, .Path = "extra.input.json"},
-        };
-        Project.Input.InitialMappings = {{.Id = {.Bytes = {1}}}};
-        Write("door.input.json", "E");
-        Write("extra.input.json", "F");
-        const auto file = Project.Directory / "Assets/test.scene.json";
+        Write("door.input", "E");
+        Write("extra.input", "F");
+        const auto file = Project.Directory / "Assets/test.scene";
         std::ofstream(file)
-            << R"({"version":1,"kind":"scene","asset":"00000000000000000000000000000001","nodes":[{"id":"00000000000000000000000000000002","name":"Door","parent":null,"components":[]}],"placements":[],"overrides":[]})";
-        ASSERT_TRUE(Workspace.Register(kRoot, file));
+            << R"({"version":2,"kind":"scene","asset":"00000000000000000000000000000001","nodes":[{"id":"00000000000000000000000000000002","name":"Door","parent":null,"components":[]}],"placements":[],"overrides":[]})";
+        ASSERT_NO_FATAL_FAILURE(editor::test::PrepareEditorProject(Index, Project.Directory, true));
+        Workspace.BindAuthorIndex(Index);
+        ASSERT_TRUE(Workspace.Register(kRoot, file, DocumentKind::kScene));
     }
     void TearDown() override
     {

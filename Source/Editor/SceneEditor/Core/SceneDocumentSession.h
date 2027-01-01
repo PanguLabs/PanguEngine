@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AssetDrop.h"
 #include "EditorAssetIndex.h"
 #include "SceneWorkspace.h"
 
@@ -68,12 +69,16 @@ public:
 
     [[nodiscard]] EditorOpenResult OpenScene(std::string_view key, DirtyChoice choice);
     [[nodiscard]] std::optional<AssetIssue> CurrentIdentityConflict() const;
+    // 确认切换、关闭和保存都覆盖会话内的场景及 Prefab。
+    [[nodiscard]] bool IsDirty() const;
     [[nodiscard]] std::expected<void, EditorSaveError> Save();
     // 返回当前作者文档的合成结果。持有的视图只在本次面板绘制期间使用。
     [[nodiscard]] const scene::Composition* AuthoringScene();
     [[nodiscard]] static std::optional<std::array<double, 3>> LocalPosition(const scene::NodeRecipe& node);
     [[nodiscard]] pg::editor::Status SetLocalPosition(const scene::ResolvedTarget& target,
                                                       std::array<double, 3> position);
+    [[nodiscard]] std::optional<AssetDrag> BeginAssetDrag(std::string_view key);
+    [[nodiscard]] Status DropAsset(const AssetDrag& drag, const scene::FieldKey& key);
     // 调用方在退休 World 前解除对应的 Renderer 绑定。
     [[nodiscard]] pg::Status RetirePrevious();
     [[nodiscard]] pg::Status Close();
@@ -87,11 +92,13 @@ public:
 
 private:
     struct Document;
+    [[nodiscard]] bool VerifyAuthorDocument(scene::AssetId id, bool writing) const;
     engine::EngineHost& Host;
     const EditorAssetIndex& Assets;
     std::filesystem::path ProjectRoot;
     scene::FieldSchema Schema;
     module::ModuleId Project;
+    std::uint64_t SessionNumber{};
     std::unique_ptr<Document> Current;
     std::unique_ptr<Document> Retiring;
     std::optional<scene::ObjectKey> SelectedObject;

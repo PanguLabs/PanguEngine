@@ -8,6 +8,7 @@
 #include "SceneIssueFormat.h"
 #include "SceneJson.h"
 #include <AssetAnalysisTypes.h>
+#include <AuthorSceneAnalysis.h>
 
 #include <AssetIdentity.h>
 #include <AssetPath.h>
@@ -19,6 +20,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <limits>
 #include <map>
 #include <optional>
@@ -288,8 +290,14 @@ const ResourceFieldSchema* FindResourceSchema(const AnalysisContext& context, co
     return builtin == kBuiltinResources.end() ? nullptr : &*builtin;
 }
 
+enum class SceneView : std::uint8_t
+{
+    kRegistry,
+    kAuthor,
+};
+
 void AnalyzeSceneField(SourceAnalysis& result, const AnalysisContext& context, const scene::FieldSchema& schema,
-                       scene::FieldValue& value, scene::FieldKey field, const std::string& path)
+                       scene::FieldValue& value, scene::FieldKey field, const std::string& path, SceneView view)
 {
     const auto component = schema.find(field.Component);
     if (component == schema.end() || !component->second.contains(field.Field))
@@ -313,7 +321,7 @@ void AnalyzeSceneField(SourceAnalysis& result, const AnalysisContext& context, c
             ReportAnalysisIssue(result, AssetIssueCategory::kInvalidField, result.Key, location,
                                 scene::detail::IssueName(fieldValue.error()));
         }
-        else if (literal != nullptr)
+        else if (literal != nullptr && view == SceneView::kRegistry)
         {
             // 合成图仅使用本字段的类型和位置。保留经过校验的形状，不保存普通作者值。
             *literal = value.Type == scene::kSceneAffineType ? kCompositionAffine : kCompositionValue;
@@ -329,36 +337,46 @@ void AnalyzeSceneField(SourceAnalysis& result, const AnalysisContext& context, c
     }
     if (const auto json = detail::ReadAnalysisJson(result, result.Key, *literal, location))
     {
-        ReadProductReference(result, *json, *resource,
-                             {.Key = result.Key, .Location = location, .Field = std::move(field)});
-        *literal = kCompositionResource;
+        const auto errors = result.Issues.size();
+        ReadProductReference(
+            result, *json, *resource,
+            {.Target = ProductId(), .Key = result.Key, .Location = location, .Field = std::move(field)});
+        if (view == SceneView::kRegistry)
+        {
+            *literal = kCompositionResource;
+        }
+        else if (result.Issues.size() == errors)
+        {
+            *literal = Json(*literal).dump();
+        }
     }
 }
 
-void AnalyzeScene(SourceAnalysis& result, const Json& root, const AnalysisContext& context)
+void AnalyzeSceneFields(SourceAnalysis& result, scene::SceneDocument& document, const AnalysisContext& context,
+                        SceneView view, scene::FieldKey* firstInvalid = nullptr)
 {
-    auto scene = scene::detail::DecodeSceneSourceV2(root);
-    if (!scene)
-    {
-        ReportAnalysisIssue(result, AssetIssueCategory::kInvalidField, result.Key, scene.error().Path,
-                            scene::detail::IssueName(scene.error().Reason));
-        return;
-    }
-    if ((scene->Kind == scene::DocumentKind::kPrefab) != (result.Kind == AssetKind::kPrefab))
-    {
-        ReportAnalysisIssue(result, AssetIssueCategory::kInvalidField, result.Key, "/kind", "文档 Kind 与扩展名不符");
-        return;
-    }
     const auto builtin = context.SceneSchema == nullptr ? scene::BuiltinSceneSchema() : scene::FieldSchema{};
     const auto& schema = context.SceneSchema == nullptr ? builtin : *context.SceneSchema;
+    const auto analyze = [&](scene::FieldValue& value, const scene::FieldKey& field, const std::string& path)
+    {
+        const bool first = firstInvalid != nullptr && result.Issues.empty();
+        AnalyzeSceneField(result, context, schema, value, field, path, view);
+        if (first && !result.Issues.empty())
+        {
+            *firstInvalid = field;
+        }
+    };
     if (context.SceneSchemaInput != nullptr)
     {
         result.AuxiliaryInputs.push_back({.File = *context.SceneSchemaInput, .Location = {}});
     }
-    for (std::size_t nodeIndex = 0; nodeIndex < scene->Nodes.size(); ++nodeIndex)
+    for (std::size_t nodeIndex = 0; nodeIndex < document.Nodes.size(); ++nodeIndex)
     {
-        auto& node = scene->Nodes.at(nodeIndex);
-        node.Name.clear();
+        auto& node = document.Nodes.at(nodeIndex);
+        if (view == SceneView::kRegistry)
+        {
+            node.Name.clear();
+        }
         for (std::size_t componentIndex = 0; componentIndex < node.Components.size(); ++componentIndex)
         {
             auto& component = node.Components.at(componentIndex);
@@ -382,34 +400,55 @@ void AnalyzeScene(SourceAnalysis& result, const Json& root, const AnalysisContex
             for (std::size_t fieldIndex = 0; fieldIndex < component.Fields.size(); ++fieldIndex)
             {
                 auto& field = component.Fields.at(fieldIndex);
-                AnalyzeSceneField(
-                    result, context, schema, field.Value,
-                    {.Object = {.Placements = {}, .Node = node.Id}, .Component = component.Id, .Field = field.Id},
-                    path + "/fields/" + std::to_string(fieldIndex) + "/value");
+                analyze(field.Value,
+                        {.Object = {.Placements = {}, .Node = node.Id}, .Component = component.Id, .Field = field.Id},
+                        path + "/fields/" + std::to_string(fieldIndex) + "/value");
             }
         }
     }
-    for (std::size_t index = 0; index < scene->Placements.size(); ++index)
+    for (std::size_t index = 0; index < document.Placements.size(); ++index)
     {
-        const auto& placement = scene->Placements.at(index);
+        const auto& placement = document.Placements.at(index);
         result.References.push_back({
             .Target = {.Asset = placement.Asset},
             .ExpectedKind = placement.Kind == scene::PlacementKind::kPrefab ? AssetKind::kPrefab : AssetKind::kScene,
             .TargetKind = ReferenceTargetKind::kSource,
             .Key = result.Key,
             .Location = "/placements/" + std::to_string(index) + "/asset",
-            .Field = {.Object = {.Placements = {placement.Id}}},
+            .Field =
+                {
+                    .Object = {.Placements = {placement.Id}, .Node = {}},
+                    .Component = scene::ComponentId(),
+                    .Field = scene::FieldId(),
+                },
         });
     }
-    for (std::size_t index = 0; index < scene->Overrides.size(); ++index)
+    for (std::size_t index = 0; index < document.Overrides.size(); ++index)
     {
-        auto& overrideRecord = scene->Overrides.at(index);
+        auto& overrideRecord = document.Overrides.at(index);
         auto field = overrideRecord.Key;
         field.Object.Placements.insert(field.Object.Placements.begin(), overrideRecord.TopPlacement);
-        AnalyzeSceneField(result, context, schema, overrideRecord.OriginalValue, std::move(field),
-                          "/overrides/" + std::to_string(index) + "/original");
+        analyze(overrideRecord.OriginalValue, field, "/overrides/" + std::to_string(index) + "/original");
     }
-    result.Scene = std::move(*scene);
+}
+
+void AnalyzeScene(SourceAnalysis& result, const Json& root, const AnalysisContext& context)
+{
+    auto document = scene::detail::DecodeSceneSource(root);
+    if (!document)
+    {
+        ReportAnalysisIssue(result, AssetIssueCategory::kInvalidField, result.Key, document.error().Path,
+                            scene::detail::IssueName(document.error().Reason));
+        return;
+    }
+    if ((document->Kind == scene::DocumentKind::kPrefab) != (result.Kind == AssetKind::kPrefab))
+    {
+        ReportAnalysisIssue(result, AssetIssueCategory::kInvalidField, result.Key, "/kind", "文档 Kind 与扩展名不符");
+        return;
+    }
+    AnalyzeSceneFields(result, *document, context, SceneView::kRegistry);
+    document->Tags.reset();
+    result.Scene = std::move(*document);
 }
 
 void AnalyzeMapping(SourceAnalysis& result, const Json& root, const AnalysisContext& context)
@@ -420,7 +459,7 @@ void AnalyzeMapping(SourceAnalysis& result, const Json& root, const AnalysisCont
         ReportAnalysisIssue(result, AssetIssueCategory::kInvalidIdentity, result.Key, "/asset", "无效的输入映射 ID");
         return;
     }
-    auto mapping = input::content::ReadSourceMappingV2(*id, root);
+    auto mapping = input::content::ReadSourceMapping(*id, root);
     if (!mapping)
     {
         ReportAnalysisIssue(result, AssetIssueCategory::kInvalidField, result.Key, mapping.error().FieldPath,
@@ -469,8 +508,13 @@ void AnalyzeNative(SourceAnalysis& result, const FileRecord& file, std::string_v
         break;
     case AssetKind::kMaterial:
         ReadProductReference(result, Member(*root, "baseColorTexture"),
-                             {.ExpectedKind = AssetKind::kTexture, .AllowedOverrides = kBuiltinOverrides},
-                             {.Key = file.Key, .Location = "/baseColorTexture"}, true);
+                             {
+                                 .Component = scene::ComponentId(),
+                                 .Field = scene::FieldId(),
+                                 .ExpectedKind = AssetKind::kTexture,
+                                 .AllowedOverrides = kBuiltinOverrides,
+                             },
+                             {.Target = ProductId(), .Key = file.Key, .Location = "/baseColorTexture"}, true);
         break;
     case AssetKind::kImportPreset:
         detail::AnalyzeImportPreset(result, file, *root, context);
@@ -611,5 +655,31 @@ void ValidateAnalysisInputs(std::span<const FileRecord> files, std::span<SourceA
         byIdentity, AssetIssueCategory::kInputChanged, "同一物理文件在本轮观察到不同的内容",
         [](const ObservedAnalysisInput& left, const ObservedAnalysisInput& right)
         { return left.File->Length != right.File->Length || left.File->Digest != right.File->Digest; });
+}
+std::expected<SourceAnalysis, scene::ContentIssue>
+AnalyzeAuthorScene(scene::SceneDocument document, std::string_view key, const AnalysisContext& context)
+{
+    SourceAnalysis result{};
+    result.Id = document.Asset;
+    result.Key = key;
+    result.Kind = document.Kind == scene::DocumentKind::kPrefab ? AssetKind::kPrefab : AssetKind::kScene;
+    result.Version = 2;
+    scene::FieldKey field{};
+    AnalyzeSceneFields(result, document, context, SceneView::kAuthor, &field);
+    if (!result.Issues.empty())
+    {
+        scene::ContentIssue issue{};
+        issue.Document = document.Asset;
+        issue.SourceAsset = document.Asset;
+        issue.Reason = scene::ContentIssueReason::kInvalidValue;
+        issue.Path = std::move(result.Issues.front().Location);
+        issue.Placements = std::move(field.Object.Placements);
+        issue.Node = field.Object.Node;
+        issue.Component = field.Component;
+        issue.Field = field.Field;
+        return std::unexpected(std::move(issue));
+    }
+    result.Scene = std::move(document);
+    return result;
 }
 } // namespace pg::asset_tools

@@ -106,7 +106,7 @@ TEST_F(AssetCookPlan, EffectiveClosure)
                                                   R"("preset":"00000000000000000000000000007001","settings":)"));
     Write("Texture.importpreset", kPreset);
     Write("Empty.prefab", Document("prefab", "2002", {}, {}));
-    Write("Controls.input", kInputV2);
+    Write("Controls.input", kInputDocument);
     const auto nested = ReplaceFixtureValue(ReplaceFixtureValue(kSpawn, "@id", "2020"),
                                             "00000000000000000000000000002000", "00000000000000000000000000002002");
     Write("Panel.prefab", Document("prefab", "2000", Node("2001", "Hard"), nested));
@@ -121,7 +121,7 @@ TEST_F(AssetCookPlan, EffectiveClosure)
                                               R"("tags":["Preload.Common.Menu"],"nodes":)"));
     Write("Bad.gltf", "{");
     Write("Bad.gltf.meta", ReplaceFixtureValue(kMeshMeta, "@id", "4001"));
-    Write("External.schema.json", "{}");
+    Write("External.schema", "{}");
 
     AssetRegistry registry;
     const std::array mounts{AssetMount{.VirtualPrefix = "/Game", .PhysicalRoot = WorkspaceRoot(), .Owner = "game"}};
@@ -129,7 +129,7 @@ TEST_F(AssetCookPlan, EffectiveClosure)
         input::MappingActivation{.Id = {.Bytes = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x30, 0}}},
     };
     const auto files = ScanAssets(mounts);
-    const auto schema = std::ranges::find(files.Files, "/Game/external.schema.json", &FileRecord::Key);
+    const auto schema = std::ranges::find(files.Files, "/Game/external.schema", &FileRecord::Key);
     ASSERT_NE(schema, files.Files.end());
     const auto scan = registry.Refresh({
         .Mounts = mounts,
@@ -178,7 +178,7 @@ TEST_F(AssetCookPlan, EffectiveClosure)
     EXPECT_EQ(sharedTargetSites.size(), 2U);
     EXPECT_TRUE(std::ranges::contains(root->Inputs, "/Game/panel.prefab", &FileRecord::Key));
     EXPECT_TRUE(std::ranges::contains(root->Inputs, "/Game/empty.prefab", &FileRecord::Key));
-    EXPECT_TRUE(std::ranges::contains(root->Inputs, "/Game/external.schema.json", &FileRecord::Key));
+    EXPECT_TRUE(std::ranges::contains(root->Inputs, "/Game/external.schema", &FileRecord::Key));
     const auto wall = std::ranges::find(plan->Products, kWall, &PlannedProduct::Id);
     ASSERT_NE(wall, plan->Products.end());
     EXPECT_TRUE(std::ranges::contains(wall->Inputs, "/Game/wall-data.bin", &FileRecord::Key));
@@ -389,9 +389,9 @@ TEST_F(AssetCookPlan, ExternalAndCycles)
 }
 TEST_F(AssetCookPlan, InitialMappingPriorities)
 {
-    Write("Game/Controls.input", kInputV2);
+    Write("Game/Controls.input", kInputDocument);
     Write("Game/Menu.input",
-          ReplaceFixtureValue(kInputV2, "00000000000000000000000000003000", "00000000000000000000000000003001"));
+          ReplaceFixtureValue(kInputDocument, "00000000000000000000000000003000", "00000000000000000000000000003001"));
     const std::array mounts{
         AssetMount{.VirtualPrefix = "/Game", .PhysicalRoot = WorkspaceRoot() / "Game", .Owner = "game"},
     };

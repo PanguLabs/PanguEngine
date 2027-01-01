@@ -71,7 +71,7 @@ TEST_F(AssetScan, MountAndPair)
         ASSERT_NO_FATAL_FAILURE(WriteAssetFixture(mount.PhysicalRoot / "Brick.PNG.meta", "metadata"));
     }
     ASSERT_NO_FATAL_FAILURE(WriteAssetFixture(game / "Extra.png.meta", "orphan"));
-    ASSERT_NO_FATAL_FAILURE(WriteAssetFixture(game / "Fields.schema.json", "{}"));
+    ASSERT_NO_FATAL_FAILURE(WriteAssetFixture(game / "Fields.schema", "{}"));
     ASSERT_NO_FATAL_FAILURE(WriteAssetFixture(game / "Buffer.bin", "buffer"));
     std::error_code error;
     fs::create_hard_link(game / "Buffer.bin", game / "BufferCopy.bin", error);
@@ -93,7 +93,7 @@ TEST_F(AssetScan, MountAndPair)
     ASSERT_NE(sidecar, result.Files.end());
     EXPECT_EQ(sidecar->Role, FileRole::kSidecar);
     EXPECT_EQ(sidecar->PairedKey, brick->Key);
-    const auto schema = FindFile(result, "/Game/fields.schema.json");
+    const auto schema = FindFile(result, "/Game/fields.schema");
     ASSERT_NE(schema, result.Files.end());
     EXPECT_EQ(schema->Role, FileRole::kAuxiliary);
     EXPECT_EQ(FindFile(result, "/Game/buffer.bin"), result.Files.end());

@@ -324,21 +324,21 @@ TEST_F(AssetRegistry, ChangedScannedAuxiliaryInput)
 {
     const auto& root = WorkspaceRoot();
     const std::array mounts{AssetMount{.VirtualPrefix = "/Game", .PhysicalRoot = root, .Owner = "game"}};
-    ASSERT_NO_FATAL_FAILURE(WriteAssetFixture(root / "Data.schema.json", "data"));
+    ASSERT_NO_FATAL_FAILURE(WriteAssetFixture(root / "Data.schema", "data"));
     ASSERT_NO_FATAL_FAILURE(WriteAssetFixture(
-        root / "Mesh.gltf", R"({"asset":{"version":"2.0"},"buffers":[{"uri":"Data.schema.json","byteLength":4}]})"));
+        root / "Mesh.gltf", R"({"asset":{"version":"2.0"},"buffers":[{"uri":"Data.schema","byteLength":4}]})"));
     ASSERT_NO_FATAL_FAILURE(WriteAssetFixture(root / "Mesh.gltf.meta", kMeshMeta));
     asset_tools::AssetRegistry registry;
     const auto initial = registry.Refresh({.Mounts = mounts});
     ASSERT_TRUE(initial.Snapshot);
     ASSERT_TRUE(initial.Issues.empty());
-    EXPECT_EQ(initial.Snapshot->FindFile("/Game/data.schema.json").size(), 1U);
+    EXPECT_EQ(initial.Snapshot->FindFile("/Game/data.schema").size(), 1U);
     auto scan = ScanAssets(mounts);
     ASSERT_TRUE(scan.Complete);
     ASSERT_EQ(scan.Files.size(), 3U);
 
     std::error_code error;
-    ASSERT_TRUE(fs::remove(root / "Data.schema.json", error));
+    ASSERT_TRUE(fs::remove(root / "Data.schema", error));
     ASSERT_FALSE(error) << error.message();
     const auto result = detail::RegistryRefreshAccess::RefreshScanned(registry, std::move(scan));
     EXPECT_EQ(result.Snapshot, initial.Snapshot);
@@ -356,7 +356,7 @@ TEST_F(AssetRegistry, ChangedScannedAuxiliaryInput)
     ASSERT_EQ(missingFromStart.Issues.size(), 1U);
     EXPECT_EQ(missingFromStart.Issues.front().Category, AssetIssueCategory::kUnreadable);
     EXPECT_EQ(missingFromStart.Issues.front().Location, "/buffers/0/uri");
-    EXPECT_TRUE(missingFromStart.Snapshot->FindFile("/Game/data.schema.json").empty());
+    EXPECT_TRUE(missingFromStart.Snapshot->FindFile("/Game/data.schema").empty());
     EXPECT_EQ(missingFromStart.Snapshot->FindSources({.Status = AssetStatus::kInvalid}).size(), 1U);
 }
 } // namespace

@@ -136,7 +136,7 @@ function Invoke-Step($command, $id, [switch]$Unfocused) {
 function Test-Game($name, $options, $width, $height, $title, [switch]$Exercise) {
     $work = (New-Item -ItemType Directory -Force -Path (Join-Path $Evidence $name)).FullName
     [IO.File]::WriteAllText((Join-Path $work 'observe-window'), '')
-    $run = [ObservedRenderer]::new($Executable, 'window', "--scene Scenes/window.scene.json $options", $work, $true)
+    $run = [ObservedRenderer]::new($Executable, 'window', "--scene /Game/Scenes/window.scene $options", $work, $true)
     try {
         $deadline = [DateTime]::UtcNow.AddSeconds(20)
         do {

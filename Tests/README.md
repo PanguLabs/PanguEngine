@@ -14,6 +14,8 @@ Windows、Ubuntu 与 macOS 的桌面实窗、输入和项目双模式验收见[�
 
 `InputParity.*` 在输入集成目标中对照作者源与真实 Cook 产物，覆盖逐步输入、重开会话与损坏部署。`Input.IndependentProject` 在两个隔离的桌面 Project 构建图内分别验证 Modular 和 Monolithic 的编译、链接、实际加载与退出。`Renderer.Headless` 保留通用工具入口的无输入依赖回归。筛选命令为 `ctest --preset windows-full -R 'InputParity[.]|^(Input[.]IndependentProject|Renderer[.]Headless)$' --no-tests=error --output-on-failure`。[Runtime 输入契约](../wiki/runtime/input.md)
 
+`Input.Deployment` 属于 Full，执行六次 Stage 发布，核对增量输入、映射选择和用户文件保护。完成对应平台 Full 构建后，用 `ctest --preset windows-full --no-tests=error --output-on-failure -R '^Input[.]Deployment$'` 运行，Linux 和 macOS 分别使用 `linux-full` 和 `macos-full`。
+
 Meta 首版的强类型访问、描述 Pin、真实卸载及 ARM64 移动最终链接入口见 [Meta 测试](Meta/README.md)，三桌面双模式与移动双模式证据见[Meta 正式验收](../docs/superpowers/plans/2026-11-09-pangumeta-tool-validation.md)。根 Full 包含 `BuildTools.PanguMetaTool` 的九个互斥组（Clang/IR/Request/Context/Ownership/Attr/CodeGen/Publish/Cli），其内层用例不与根调度数量累加。移动仅编译、最终链接和宿主产物检查。
 
 ## 保留范围与测试准入
@@ -145,6 +147,8 @@ Module 基准的三桌面构建入口与采样命令见 [Benchmark 说明](../Be
 
 ## 平台验证与验收记录
 
+资产阶段六的正式项目验证见[集成测试](BuildSystem/README.md)和[实施记录](../docs/superpowers/plans/2026-12-30-asset-stage-six.md#执行记录)。项目直接读取正式资产策略和作者文档。阶段七接入真实 DLC 时，须沿用 T09 的第二来源、分组接纳、取消、释放和关窗排空检查，并另行记录实际挂载与卸载结果。
+
 验收应区分目标平台与执行宿主，并注明实际完成的层次：
 
 - **编译验证**：目标源码能够通过所选编译器及配置检查。
@@ -252,7 +256,7 @@ ctest --preset windows-full -R 'Asset(Loader|Record|Budget|Request|Sync|Batch|Do
 
 `PanguAssetHostTests` 通过 TEST_LAUNCHER 在独立用例目录执行生产 `stage-assets`。precommit 复用 PanguBuiltinForge 子图的两个转换工具，运行时目标不链接 Cook。移动目录并移除生产者后，`AssetOrigin.Interact` 对照 OriginGame 输入副本，`AssetHost.ForgeDds` 与 `ForgeKtx` 在桌面无窗口宿主读取真实 Windows 和 Android 格式的网格、材质与纹理。两 World 与预览先只加载同一纹理，核对物理读取、摘要、成功预留与解码各一次，再验证材质复用这份纹理。关停时检查阻塞持有和未交付回调的捕获，XML 中的 `peakBytes` 为管理器预算峰值。
 
-桌面迁移启动检查同一域与来源的四份快照，空场景选择仍须加载已登记输入。Android 与 iOS 的宿主检查只确认观察代码进入最终产物。Android 的设备专项另按本次启动标记和进程号核对运行计数。诊断通过夹具进程输出，不向交付目录写统计文件。[阶段 4 验收与交接](../docs/superpowers/plans/2026-12-28-asset-stage-four.md#验收记录与交接)
+桌面项目启动检查同一域与来源的四份快照，空场景选择仍须加载策略选定的输入。Android 与 iOS 的宿主检查只确认观察代码进入最终产物。Android 的设备专项另按本次启动标记和进程号核对运行计数。诊断通过夹具进程输出，不向交付目录写统计文件。[阶段 4 验收与交接](../docs/superpowers/plans/2026-12-28-asset-stage-four.md#验收记录与交接)
 
 ### 移动渲染来源与 OriginGame 副本
 

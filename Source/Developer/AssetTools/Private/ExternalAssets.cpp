@@ -93,6 +93,7 @@ void ReadSettings(SourceAnalysis& result, const FileRecord& file, const Importer
                 .Key = file.Key,
                 .Location = location,
             };
+            result.SettingsTrace.push_back(*result.EffectiveSettings.MaxSize);
         }
     }
 }
@@ -174,6 +175,7 @@ void ApplyPreset(SourceAnalysis& result, const FileRecord& meta, const Json& roo
     if (preset->EffectiveSettings.MaxSize)
     {
         result.EffectiveSettings.MaxSize = preset->EffectiveSettings.MaxSize;
+        result.SettingsTrace.append_range(preset->SettingsTrace);
     }
 }
 
@@ -188,6 +190,7 @@ void ComputeSettings(SourceAnalysis& result, const FileRecord& meta, const Json&
             .Key = std::string(importer.Name),
             .Location = "/maxSize",
         };
+        result.SettingsTrace.push_back(*result.EffectiveSettings.MaxSize);
     }
     const auto project = std::ranges::find(context.ProjectSettings, importer.Name, &ProjectImportSettings::Importer);
     if (project != context.ProjectSettings.end())
@@ -196,6 +199,7 @@ void ComputeSettings(SourceAnalysis& result, const FileRecord& meta, const Json&
         if (size)
         {
             size->Layer = SettingLayer::kProject;
+            result.SettingsTrace.push_back(*size);
             result.EffectiveSettings.MaxSize = std::move(size);
         }
     }

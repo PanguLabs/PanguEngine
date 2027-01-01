@@ -4,7 +4,7 @@
 
 ## 启动与依赖
 
-Windows Modular 运行部署目录的 `PanguGame.exe`，Monolithic 运行项目同名程序。独立 Game 可传 `--scene Scenes/origin.scene.json`。项目清单可选的 `[window]` 段提供 `title`、`width`、`height`、`mode`、`resizable`，缺省为 Pangu Application、720 × 480、Windowed、可调整。命令行逐项覆盖项目值，`--fullscreen` 使用当前显示器无边框模式，`--windowed` 返回窗口化。编辑器使用 `PanguEditor.exe --project <Project.toml> --edit-scene [场景键]`，不借用项目窗口配置。
+Windows Modular 运行部署目录的 `PanguGame.exe`，Monolithic 运行项目同名程序。独立 Game 可传 `--scene /Game/Scenes/origin.scene`。内容项目在 `AssetStage.json` 的 `window` 中配置窗口，无资产项目可在项目清单的 `[window]` 段配置。缺省为 Pangu Application、720 × 480、Windowed、可调整。命令行逐项覆盖项目值，`--fullscreen` 使用当前显示器无边框模式，`--windowed` 返回窗口化。编辑器使用 `PanguEditor.exe --project <Project.toml> --edit-scene [场景键]`，不借用项目窗口配置。
 
 一个图形宿主在主线程持有一个 Window 消息泵。Window 管理 HWND、Wayland 表面或 AppKit 窗口，桌面适配层把样本翻译成 [Input](input.md) 事件，在内部借用原生句柄以连接 Renderer。Window 和 Input 互不依赖，Renderer 不持有 Window，ECS 不持有输入设备。应用层通过 `ReadSimulationInput` 暴露步内借用和可复制的请求端点。后台任务只持有端点或票据，不保留步视图。
 

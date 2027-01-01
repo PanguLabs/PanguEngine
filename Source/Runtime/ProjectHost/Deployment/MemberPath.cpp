@@ -77,7 +77,8 @@ Checked<std::string> MemberKey(std::string_view name)
     const auto folded = asset::detail::FoldAssetName(path.generic_u32string());
     const auto spelling = std::filesystem::path{folded}.generic_u8string();
     std::string key{spelling.begin(), spelling.end()};
-    if (std::string_view{key}.substr(0, key.find('/')) == kCatalogName)
+    constexpr std::string_view kFoldedCatalogName = "catalog.json";
+    if (std::string_view{key}.substr(0, key.find('/')) == kFoldedCatalogName)
     {
         return PathError(DeploymentErrorCode::kPath, name);
     }

@@ -3,6 +3,7 @@
 #include "OriginGameModule.h"
 
 #include <ApplicationModule.h>
+#include <DocumentSceneFrame.h>
 #include <EcsError.h>
 #include <EcsModule.h>
 #include <FailureContext.h>
@@ -113,13 +114,7 @@ class Game final
 public:
     [[nodiscard]] Status Start(std::string_view /*project*/, std::string_view key) noexcept
     {
-        Legacy = key == "legacy.scene.json";
-        if (Legacy)
-        {
-            std::puts("Docking received the legacy scene selection");
-            return {};
-        }
-        return key == "Scenes/dock.scene.json" ? Status{} : InvalidFixture();
+        return key == "/Game/Scenes/dock.scene" ? Status{} : InvalidFixture();
     }
 
     // 显式 recipe 即请求创建 World，夹具关闭旧的按需创建条件。
@@ -161,10 +156,6 @@ public:
 
     [[nodiscard]] Result<app::LoopControl> Frame(app::GraphicsContext& graphics) noexcept
     {
-        if (Legacy)
-        {
-            return app::LoopControl::kStop;
-        }
         const auto world = WorldAccess.TryBorrow();
         const auto bridge = BridgeAccess.TryBorrow();
         if (!world || !bridge || Host == nullptr || !Captured)
@@ -185,13 +176,9 @@ public:
                 return std::unexpected(bound.error());
             }
         }
-        const auto synced = graphics.SyncWorldScene(**bridge, **world);
-        if (!synced)
-        {
-            return std::unexpected(synced.error());
-        }
-        const auto frame = graphics.PresentScene(Scene, {}, {});
-        if (!frame || *frame != app::FrameResult::kPresentRequested)
+        // Stage 的产品可能跨帧完成上传，仍须等到真实的呈现请求成功。
+        const auto frame = SceneFrame.Draw(graphics, **bridge, **world, Scene, false);
+        if (!frame || frame->Frame != app::FrameResult::kPresentRequested)
         {
             return frame ? Result<app::LoopControl>{app::LoopControl::kContinue} : std::unexpected(frame.error());
         }
@@ -226,9 +213,9 @@ private:
     module::ScopeAccess<ecs::World> WorldAccess;
     module::ScopeAccess<app::WorldRenderScene> BridgeAccess;
     std::optional<scene::Subscription> Hook;
+    app::DocumentSceneFrame SceneFrame;
     renderer::SceneId Scene;
     bool Captured{};
-    bool Legacy{};
 };
 } // namespace
 

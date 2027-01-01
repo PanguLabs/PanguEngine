@@ -699,4 +699,46 @@ std::expected<CookPlan, CookError> PlanCook(const RefreshResult& scan, const Coo
     }
     return plan;
 }
+std::expected<std::vector<std::string>, CookError>
+MatchingCookRules(const CookSelection& selection, const FileRecord& file, const SourceAnalysis& source)
+{
+    const auto owner = FindOwner(selection, file);
+    if (owner.Policy == nullptr)
+    {
+        return std::unexpected(Error(AssetIssueCategory::kInvalidDomain, file.Key, {}, "找不到来源 Owner"));
+    }
+    std::vector<std::string> matches;
+    for (const bool include : {true, false})
+    {
+        const auto& rules = include ? selection.AlwaysCook : selection.Exclude;
+        const auto prepared = Prepare(rules, selection.ProjectPolicyKey);
+        if (!prepared)
+        {
+            return std::unexpected(prepared.error());
+        }
+        const std::string prefix = include ? "/cook/alwaysCook" : "/cook/exclude";
+        const auto check = [&](const PreparedRules& rule, const std::string& location, std::size_t index)
+        {
+            if (rule.Matches(source, owner.Policy->Owner))
+            {
+                matches.push_back(location + "/" + std::to_string(index));
+            }
+        };
+        for (std::size_t i = 0; i < prepared->Directories.size(); ++i)
+        {
+            check({.Directories = {prepared->Directories.at(i)}, .Rules = {}}, prefix + "Directories", i);
+        }
+        for (std::size_t i = 0; i < rules.Tags.size(); ++i)
+        {
+            check({.Directories = {}, .Rules = {.Directories = {}, .Tags = rules.Tags.subspan(i, 1), .Plugins = {}}},
+                  prefix + "Tags", i);
+        }
+        for (std::size_t i = 0; i < rules.Plugins.size(); ++i)
+        {
+            check({.Directories = {}, .Rules = {.Directories = {}, .Tags = {}, .Plugins = rules.Plugins.subspan(i, 1)}},
+                  include ? "/cook/plugins" : "/cook/excludePlugins", i);
+        }
+    }
+    return matches;
+}
 } // namespace pg::asset_tools

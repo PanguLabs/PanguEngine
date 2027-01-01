@@ -66,7 +66,7 @@ Result<QueryModuleFn> NativeModuleLibrary::ResolveQuery(FailureContext* failure)
     {
         return std::unexpected(MakeModuleError(ModuleError::kInvalidState));
     }
-    const auto symbol = GetProcAddress(static_cast<HMODULE>(Handle), "PanguModuleQueryV1");
+    const auto symbol = GetProcAddress(static_cast<HMODULE>(Handle), "PanguModuleQuery");
     if (symbol == nullptr)
     {
         const auto value = GetLastError();

@@ -7,7 +7,6 @@
 #include "DesktopLaunch.h"
 #include "DesktopSurface.h"
 #include "GameHostFixture.h"
-#include "GameInputAssets.h"
 #include "NativeSurface.h"
 #include "NativeView.h"
 #include "ProjectSelection.h"
@@ -16,7 +15,6 @@
 #include <InputAction.h>
 #include <InputAssets.h>
 #include <InputContext.h>
-#include <InputManifest.h>
 #include <InputMapping.h>
 #include <ModuleError.h>
 #include <RendererTypes.h>
@@ -43,7 +41,6 @@ using MacHost = DesktopInput;
 
 TEST_F(MacHost, Settings)
 {
-    namespace fs = std::filesystem;
     using project::GameArgument;
     using enum window::Mode;
 
@@ -55,13 +52,6 @@ TEST_F(MacHost, Settings)
     std::string error;
     ASSERT_TRUE(project::ReadDesktopSettings(document, deployed, error)) << error;
     EXPECT_EQ(linked.Window, deployed.Window);
-    EXPECT_TRUE(std::ranges::equal(linked.Input.Mappings, deployed.Input.Mappings,
-                                   [](const MappingAsset& left, const MappingAsset& right)
-                                   { return left.Id == right.Id && left.Path == right.Path; }));
-    EXPECT_TRUE(std::ranges::equal(linked.Input.InitialMappings, deployed.Input.InitialMappings,
-                                   [](const MappingActivation& left, const MappingActivation& right)
-                                   { return left.Id == right.Id && left.Priority == right.Priority; }));
-
     const std::array<GameArgument, 3> args{"--width", "560", "--windowed"};
     const auto parsed = project::ParseGameArguments(args, error);
     ASSERT_TRUE(parsed) << error;
@@ -82,16 +72,8 @@ TEST_F(MacHost, Settings)
     ASSERT_TRUE(project::ReadDesktopSettings("{}", defaults, error));
     EXPECT_EQ(defaults.Window, window::Settings{});
 
-    deployed.AssetRoot = linked.AssetRoot = (fs::path{PG_INPUT_PARITY_ROOT} / "CompiledAssets").generic_string();
-    ASSERT_EQ(linked.Input.InitialMappings.size(), 1U);
-    for (const auto* const selection : {&linked, &deployed})
-    {
-        const auto mappings = project::ReadGameInput(*selection, error);
-        ASSERT_TRUE(mappings) << error;
-        EXPECT_EQ(mappings->Mappings.size(), 2U);
-        ASSERT_EQ(mappings->InitialMappings.size(), 1U);
-        EXPECT_EQ(mappings->InitialMappings.front().Id, linked.Input.InitialMappings.front().Id);
-    }
+    EXPECT_FALSE(linked.Deployment);
+    EXPECT_FALSE(deployed.Deployment);
 }
 
 TEST_F(MacHost, PauseOrder)

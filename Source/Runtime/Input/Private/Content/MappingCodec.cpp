@@ -1,6 +1,7 @@
 #include "MappingCodec.h"
 
 #include "BindingSchema.h"
+#include "MappingIdentity.h"
 #include "MappingJson.h"
 
 #include <InputAction.h>
@@ -247,7 +248,7 @@ std::expected<Binding, MappingError> ReadBinding(MappingId id, std::size_t index
 }
 } // namespace
 
-std::expected<MappingContext, MappingError> ReadSourceMappingV2(MappingId id, const Json& document)
+std::expected<MappingContext, MappingError> ReadSourceMapping(MappingId id, const Json& document)
 {
     for (const auto& [key, value] : document.items())
     {
@@ -299,7 +300,9 @@ Json WriteBinding(const Binding& binding)
     return object;
 }
 
-std::expected<MappingContext, MappingError> DecodeSource(MappingId id, std::string_view json)
+namespace
+{
+[[nodiscard]] std::expected<Json, MappingError> ParseSource(MappingId id, std::string_view json)
 {
     // JSON 解析器可能将原始 NUL 视作输入结束，导致文件尾部未被检查。
     if (json.contains('\0'))
@@ -307,7 +310,7 @@ std::expected<MappingContext, MappingError> DecodeSource(MappingId id, std::stri
         return std::unexpected(MakeMappingError(id, {}, "$", "raw NUL byte in JSON source"));
     }
     SourceKeys keys{id};
-    const auto document = Json::parse(
+    auto document = Json::parse(
         json, [&keys](int depth, Json::parse_event_t event, const Json& value)
         { return keys.OnEvent(depth, event, value); }, false);
     if (keys.Error)
@@ -323,18 +326,35 @@ std::expected<MappingContext, MappingError> DecodeSource(MappingId id, std::stri
     {
         return std::unexpected(MakeMappingError(id, {}, "$", "expected a mapping object"));
     }
-    for (const auto& [key, value] : document.items())
+    return document;
+}
+} // namespace
+std::expected<MappingContext, MappingError> DecodeSource(MappingId id, std::string_view json)
+{
+    const auto parsed = ParseSource(id, json);
+    if (!parsed)
     {
-        if (key != "version" && key != "block" && key != "bindings")
+        return std::unexpected(parsed.error());
+    }
+    const auto& document = *parsed;
+    if (!document.contains("version") || !document.at("version").is_number_integer() || document.at("version") != 2)
+    {
+        return std::unexpected(MakeMappingError(id, {}, "version", "expected source version 2"));
+    }
+    if (!document.contains("asset") || !document.at("asset").is_string() ||
+        ParseMappingId(document.at("asset").get_ref<const std::string&>()) != id)
+    {
+        return std::unexpected(MakeMappingError(id, {}, "asset", "source identity mismatch"));
+    }
+    if (document.contains("tags"))
+    {
+        const auto& tags = document.at("tags");
+        if (!tags.is_array() || !std::ranges::all_of(tags, [](const Json& tag) { return tag.is_string(); }))
         {
-            return std::unexpected(MakeMappingError(id, {}, key, "unknown mapping field"));
+            return std::unexpected(MakeMappingError(id, {}, "tags", "expected an array of tags"));
         }
     }
-    if (!document.contains("version") || !document.at("version").is_number_integer() || document.at("version") != 1)
-    {
-        return std::unexpected(MakeMappingError(id, {}, "version", "expected source version 1"));
-    }
-    return ReadMapping(id, document);
+    return ReadSourceMapping(id, document);
 }
 
 std::expected<MappingContext, MappingError> ReadMapping(MappingId id, const Json& document)

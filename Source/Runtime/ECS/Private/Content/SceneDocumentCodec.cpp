@@ -22,7 +22,7 @@ namespace pg::scene::detail
 {
 namespace
 {
-constexpr unsigned kDocumentVersion = 1;
+constexpr unsigned kAuthorVersion = 2;
 constexpr unsigned kSchemaVersion = 1;
 constexpr std::size_t kMaxSchemaDepth = 16;
 constexpr std::size_t kMaxSchemaValues = std::size_t{64} * 1024;
@@ -296,7 +296,50 @@ Json WriteOverride(const OverrideRecord& record)
     };
 }
 
-std::expected<SceneDocument, ContentIssue> DecodeJson(const Json& input, unsigned version)
+// 使用实际编码形状检查所有对象层级，禁止重写时静默丢弃未来版本的额外成员。
+// NOLINTNEXTLINE(misc-no-recursion) 仅遍历已解码的文档结构，嵌套层数受固定 Schema 约束。
+[[nodiscard]] std::optional<std::string> UnknownField(const Json& input, const Json& encoded,
+                                                      const Json::json_pointer& path)
+{
+    if (input.is_object())
+    {
+        for (const auto& [name, value] : input.items())
+        {
+            const auto member = encoded.find(name);
+            if (member == encoded.end())
+            {
+                return (path / name).to_string();
+            }
+            if (auto extra = UnknownField(value, *member, path / name))
+            {
+                return extra;
+            }
+        }
+    }
+    else if (input.is_array())
+    {
+        for (std::size_t i = 0; i < input.size(); ++i)
+        {
+            if (auto extra = UnknownField(input.at(i), encoded.at(i), path / i))
+            {
+                return extra;
+            }
+        }
+    }
+    return {};
+}
+
+[[nodiscard]] Json WriteAuthorDocument(const SceneDocument& document)
+{
+    auto output = EncodeSceneDocumentValue(document);
+    if (document.Tags)
+    {
+        output.emplace("tags", *document.Tags);
+    }
+    return output;
+}
+
+std::expected<SceneDocument, ContentIssue> DecodeJson(const Json& input)
 {
     ContentIssue failure{};
     Reader root(&input, failure);
@@ -309,7 +352,7 @@ std::expected<SceneDocument, ContentIssue> DecodeJson(const Json& input, unsigne
     root.Context().SourceAsset = document.Asset;
 
     std::map<PlacementId, AssetId> assets;
-    if (!root.At("version").ReadVersion(version) || !root.At("kind").ReadKind(document.Kind, kDocumentKinds) ||
+    if (!root.At("version").ReadVersion(kAuthorVersion) || !root.At("kind").ReadKind(document.Kind, kDocumentKinds) ||
         !ReadDeclarations(root.At("nodes"), document.Nodes, &ContentIssue::Node, ReadNode) ||
         !root.At("placements")
              .ReadArray(document.Placements, [&](Reader entry, DocumentPlacement& placement)
@@ -317,6 +360,18 @@ std::expected<SceneDocument, ContentIssue> DecodeJson(const Json& input, unsigne
         !root.At("overrides")
              .ReadArray(document.Overrides, [&](Reader entry, OverrideRecord& record)
                         { return ReadOverride(std::move(entry), record, assets); }))
+    {
+        return std::unexpected(std::move(failure));
+    }
+    if (input.contains("tags") &&
+        !root.At("tags").ReadArray(document.Tags.emplace(),
+                                   [](const Reader& at, std::string& tag)
+                                   {
+                                       return at.ReadUtf8(tag) &&
+                                              ((!tag.empty() && !tag.starts_with('.') && !tag.ends_with('.') &&
+                                                !tag.contains("..") && !tag.contains('\0')) ||
+                                               at.Fail(ContentIssueReason::kInvalidValue));
+                                   }))
     {
         return std::unexpected(std::move(failure));
     }
@@ -375,47 +430,72 @@ std::expected<FieldSchema, ContentIssue> DecodeSceneSchema(std::string_view byte
     return schema;
 }
 
-std::expected<SceneDocument, ContentIssue> DecodeSceneDocument(std::string_view bytes)
+std::expected<SceneDocument, ContentIssue> DecodeSceneSource(const Json& document)
 {
-    auto parsed = ParseSceneJson(bytes);
-    if (!parsed)
+    auto decoded = DecodeJson(document);
+    if (decoded)
     {
-        return std::unexpected(std::move(parsed).error());
+        if (auto extra = UnknownField(document, WriteAuthorDocument(*decoded), Json::json_pointer{}))
+        {
+            ContentIssue issue{};
+            issue.Reason = ContentIssueReason::kUnknownField;
+            issue.Path = std::move(*extra);
+            issue.Document = decoded->Asset;
+            issue.SourceAsset = decoded->Asset;
+            return std::unexpected(std::move(issue));
+        }
     }
-    return DecodeJson(*parsed, kDocumentVersion);
+    return decoded;
 }
 
-std::expected<SceneDocument, ContentIssue> DecodeSceneSourceV2(const Json& document)
+std::expected<SceneDocument, ContentIssue> DecodeSceneDocument(std::string_view bytes)
 {
-    constexpr unsigned kCatalogDocumentVersion = 2;
-    return DecodeJson(document, kCatalogDocumentVersion);
+    if (bytes.size() > kMaxSceneSourceBytes)
+    {
+        ContentIssue issue{};
+        issue.Reason = ContentIssueReason::kInvalidStructure;
+        return std::unexpected(std::move(issue));
+    }
+    const auto parsed = ParseSceneJson(bytes, 128);
+    if (!parsed)
+    {
+        return std::unexpected(parsed.error());
+    }
+    return DecodeSceneSource(*parsed);
+}
+
+std::expected<std::string, ContentIssue> EncodeSceneDocument(const SceneDocument& document)
+{
+    const auto output = WriteAuthorDocument(document);
+    if (auto validated = DecodeJson(output); !validated)
+    {
+        return std::unexpected(std::move(validated.error()));
+    }
+    auto bytes = output.dump();
+    if (bytes.size() > kMaxSceneSourceBytes)
+    {
+        ContentIssue issue{};
+        issue.Reason = ContentIssueReason::kInvalidStructure;
+        issue.Document = document.Asset;
+        return std::unexpected(std::move(issue));
+    }
+    return bytes;
 }
 
 std::expected<SceneDocument, ContentIssue> DecodeSceneDocumentValue(const Json& document)
 {
-    return DecodeJson(document, kDocumentVersion);
+    return DecodeJson(document);
 }
 
 Json EncodeSceneDocumentValue(const SceneDocument& document)
 {
     return {
-        {"version", kDocumentVersion},
+        {"version", kAuthorVersion},
         {"kind", WriteKind(document.Kind, kDocumentKinds)},
         {"asset", WriteId(document.Asset)},
         {"nodes", WriteArray(document.Nodes, WriteNode)},
         {"placements", WriteArray(document.Placements, WritePlacement)},
         {"overrides", WriteArray(document.Overrides, WriteOverride)},
     };
-}
-
-std::expected<std::string, ContentIssue> EncodeSceneDocument(const SceneDocument& document)
-{
-    const auto output = EncodeSceneDocumentValue(document);
-    auto validated = DecodeJson(output, kDocumentVersion);
-    if (!validated)
-    {
-        return std::unexpected(std::move(validated.error()));
-    }
-    return output.dump();
 }
 } // namespace pg::scene::detail

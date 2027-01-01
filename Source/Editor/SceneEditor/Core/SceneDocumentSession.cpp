@@ -3,6 +3,11 @@
 #include "EditorAssetIndex.h"
 #include "ScenePlaySession.h"
 #include "SceneWorkspace.h"
+#include <AssetAnalysisTypes.h>
+#include <AssetPath.h>
+#include <AssetRegistry.h>
+#include <AssetScan.h>
+#include <AuthorProject.h>
 #include <HostOperation.h>
 #include <ModuleIdentity.h>
 #include <PortableAssetPath.h>
@@ -13,6 +18,7 @@
 #include <SceneTransform.h>
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -21,11 +27,11 @@
 #include <memory>
 #include <nlohmann/json.hpp>
 #include <optional>
-#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <variant>
+#include <vector>
 
 namespace pg::editor
 {
@@ -33,6 +39,85 @@ namespace
 {
 using Position = std::array<double, 3>;
 using Json = nlohmann::json;
+
+[[nodiscard]] std::string AuthorKey(const asset_tools::AuthorProject& project, std::string_view key)
+{
+    if (!asset::detail::IsValidUtf8(key) || key.contains('\0') || key.contains('\\') || key.contains("//"))
+    {
+        return {};
+    }
+    for (const auto& mount : project.Scan().Mounts)
+    {
+        const auto& prefix = mount.VirtualPrefix;
+        if (!key.starts_with(prefix) || !key.substr(prefix.size()).starts_with('/'))
+        {
+            continue;
+        }
+        const auto tail = key.substr(prefix.size() + 1);
+        const std::filesystem::path relative(std::u8string(tail.begin(), tail.end()));
+        if (!asset_tools::HasPortableAssetPath(relative) || relative.lexically_normal() != relative)
+        {
+            return {};
+        }
+        return prefix + "/" + asset_tools::AssetPathUtf8(std::filesystem::path(asset_tools::FoldAssetPath(relative)));
+    }
+    return {};
+}
+
+[[nodiscard]] bool WritableSource(const asset_tools::AuthorProject& project, const asset_tools::FileRecord& file)
+{
+    // 当前宿主只授予实体 Project/Assets。虚拟挂载配置和链接不能扩大授权。
+    if (file.MountPrefix != "/Game" || file.Root != project.ProjectRoot() / "Assets")
+    {
+        return false;
+    }
+    const auto selection = project.Selection();
+    const auto mount = std::ranges::find(selection.Mounts, file.MountPrefix, &asset_tools::AssetMount::VirtualPrefix);
+    return mount != selection.Mounts.end() && mount->PhysicalRoot == file.Root &&
+           std::ranges::any_of(selection.Domains.Owners,
+                               [&](const auto& policy)
+                               {
+                                   return policy.Enabled && policy.Owner.Id == mount->Owner &&
+                                          policy.Owner.Domain == asset_tools::AssetDomain::kProject;
+                               });
+}
+
+[[nodiscard]] std::expected<scene::AssetId, AssetIssue>
+AuthorRoot(const EditorAssetIndex& assets, const std::filesystem::path& projectRoot, const std::string& key)
+{
+    const auto* author = assets.Author();
+    const auto& disk = assets.Disk();
+    const auto fail = [&](AssetIssueReason reason)
+    { return std::unexpected(AssetIssue{.Reason = reason, .Paths = {key}, .Native = {}}); };
+    if (author == nullptr || author->ProjectRoot() != projectRoot || disk.Stale || !disk.Snapshot || key.empty())
+    {
+        return fail(AssetIssueReason::kInvalidPath);
+    }
+    const auto* entry = assets.FindEntry(key);
+    if (entry == nullptr)
+    {
+        return fail(AssetIssueReason::kMissing);
+    }
+    if (entry->Kind != AssetKind::kScene)
+    {
+        return fail(AssetIssueReason::kNotScene);
+    }
+    if (!entry->Id.IsValid())
+    {
+        return fail(AssetIssueReason::kInvalidDocument);
+    }
+    if (disk.Snapshot->FindSource(entry->Id).size() != 1)
+    {
+        AssetIssue conflict{.Reason = AssetIssueReason::kDuplicateIdentity, .Id = entry->Id, .Paths = {}, .Native = {}};
+        for (const auto* source : disk.Snapshot->FindSource(entry->Id))
+        {
+            conflict.Paths.push_back(source->Analysis.Key);
+        }
+        std::ranges::sort(conflict.Paths);
+        return std::unexpected(std::move(conflict));
+    }
+    return entry->Id;
+}
 constexpr std::size_t kTranslationOffset =
     scene::AffineTransform::kDimension * (scene::AffineTransform::kDimension - 1);
 
@@ -87,7 +172,6 @@ struct SceneDocumentSession::Document
 
     scene::AssetId Root;
     std::string Key;
-    std::filesystem::path Source;
     SceneWorkspace Workspace;
     ScenePlaySession Play;
     scene::Composition Authoring;
@@ -113,17 +197,15 @@ EditorOpenResult SceneDocumentSession::OpenScene(std::string_view key, DirtyChoi
     {
         return {};
     }
-    if (const auto normalized = asset::NormalizeAssetPath(std::string{key}, ".scene.json"); Current && normalized)
+    const auto* author = Assets.Author();
+    const auto canonical = author != nullptr ? AuthorKey(*author, key) : std::string{};
+    if (Current && author != nullptr && !canonical.empty() && Key() == canonical)
     {
-        const auto utf8 = normalized->generic_u8string();
-        if (Current->Key == std::string{utf8.begin(), utf8.end()})
+        if (const auto conflict = CurrentIdentityConflict())
         {
-            if (const auto conflict = CurrentIdentityConflict())
-            {
-                return {.AssetFailure = *conflict};
-            }
-            return {.State = EditorOpenState::kFocused};
+            return {.AssetFailure = *conflict};
         }
+        return {.State = EditorOpenState::kFocused};
     }
     if (Current && Current->Play.HasPlay())
     {
@@ -133,7 +215,7 @@ EditorOpenResult SceneDocumentSession::OpenScene(std::string_view key, DirtyChoi
     {
         return {.State = EditorOpenState::kRetiring};
     }
-    if (Current && Current->Workspace.IsDirty(Current->Root))
+    if (IsDirty())
     {
         if (choice == DirtyChoice::kAsk)
         {
@@ -152,12 +234,7 @@ EditorOpenResult SceneDocumentSession::OpenScene(std::string_view key, DirtyChoi
         }
     }
 
-    const auto assetRoot = EditorAssetIndex::ResolveProjectAssets(ProjectRoot);
-    if (!assetRoot)
-    {
-        return {.AssetFailure = assetRoot.error()};
-    }
-    const auto root = Assets.FindScene(key);
+    const auto root = AuthorRoot(Assets, ProjectRoot, canonical);
     if (!root)
     {
         return {.AssetFailure = root.error()};
@@ -165,40 +242,64 @@ EditorOpenResult SceneDocumentSession::OpenScene(std::string_view key, DirtyChoi
     const auto entries = Assets.Entries();
     const auto selected = std::ranges::find(entries, *root, &AssetEntry::Id);
     auto candidate = std::make_unique<Document>(*root, selected->Key, Schema);
-    std::set<scene::AssetId> conflicts;
-    for (const auto& issue : Assets.Issues())
-    {
-        if (issue.Reason == AssetIssueReason::kDuplicateIdentity)
-        {
-            conflicts.insert(issue.Id);
-        }
-    }
+    candidate->Workspace.AuthorProjectId = author->ProjectId();
+    candidate->Workspace.BindAuthorIndex(Assets);
+    // 只读项目仍允许查看。写入必须有单独的宿主授权。
+    const bool bound = candidate->Workspace.BindAssetEditHost(ProjectRoot).has_value();
     for (const auto& entry : entries)
     {
-        if (!entry.Exists || !entry.Id.IsValid() || conflicts.contains(entry.Id) ||
-            (entry.Kind != AssetKind::kScene && entry.Kind != AssetKind::kPrefab))
+        if (!entry.Id.IsValid() || (entry.Kind != AssetKind::kScene && entry.Kind != AssetKind::kPrefab))
         {
-            continue;
-        }
-        const auto path = EditorAssetIndex::ResolveDocumentPath(*assetRoot, entry.Key);
-        if (!path)
-        {
-            if (entry.Id == *root)
-            {
-                return {.AssetFailure = path.error()};
-            }
             continue;
         }
         const auto kind = entry.Kind == AssetKind::kScene ? scene::DocumentKind::kScene : scene::DocumentKind::kPrefab;
-        const auto registered = candidate->Workspace.Register(entry.Id, *path, kind);
+        const auto& disk = *Assets.Disk().Snapshot;
+        const auto files = disk.FindFile(entry.Key);
+        if (files.size() != 1 || disk.FindSource(entry.Id).size() != 1 ||
+            files.front()->Role != asset_tools::FileRole::kNativeSource)
+        {
+            if (entry.Id == *root)
+            {
+                return {
+                    .AssetFailure =
+                        AssetIssue{
+                            .Reason = AssetIssueReason::kInvalidDocument,
+                            .Id = *root,
+                            .Paths = {entry.Key},
+                            .Native = {},
+                        },
+                };
+            }
+            continue;
+        }
+        const auto& file = *files.front();
+        const auto path = file.Root / file.OriginalPath;
+        const auto registered = candidate->Workspace.Register(entry.Id, path, kind);
+        if (!registered)
+        {
+            return {.EditFailure = registered.error()};
+        }
+        auto& binding = candidate->Workspace.Documents.at(entry.Id);
+        binding.Origin = file;
+        binding.OriginEpoch = Assets.Epoch();
+        // 同一轮索引尚未刷新时，沿用本会话刚保存的身份和摘要，加载仍按磁盘核对。
+        if (Current && Current->Workspace.AuthorProjectId == candidate->Workspace.AuthorProjectId)
+        {
+            const auto& previous = Current->Workspace.Documents;
+            if (const auto old = previous.find(entry.Id); old != previous.end() &&
+                                                          old->second.OriginEpoch == binding.OriginEpoch &&
+                                                          old->second.Path == path && old->second.Origin)
+            {
+                binding.Origin = old->second.Origin;
+            }
+        }
+        binding.Writable = bound && WritableSource(*author, file);
         if (entry.Id == *root)
         {
-            const auto document = registered ? candidate->Workspace.Open(*root, *path) : registered;
-            if (!document)
+            if (const auto opened = candidate->Workspace.Open(*root, path); !opened)
             {
-                return {.EditFailure = document.error()};
+                return {.EditFailure = opened.error()};
             }
-            candidate->Source = *path;
         }
     }
     scene::SceneReport preview;
@@ -211,6 +312,9 @@ EditorOpenResult SceneDocumentSession::OpenScene(std::string_view key, DirtyChoi
         return {.PreviewFailure = std::move(preview)};
     }
     Retiring = std::exchange(Current, std::move(candidate));
+    // 文档切换和重新创建编辑器会话都不能复用旧拖动，即使根 ID、修订和索引完全相同。
+    static std::atomic<std::uint64_t> nextSession{1};
+    SessionNumber = nextSession.fetch_add(1, std::memory_order_relaxed);
     SelectedObject.reset();
     return {.State = EditorOpenState::kOpened};
 }
@@ -221,11 +325,49 @@ std::optional<AssetIssue> SceneDocumentSession::CurrentIdentityConflict() const
     {
         return std::nullopt;
     }
-    const auto issues = Assets.Issues();
-    const auto conflict = std::ranges::find_if(
-        issues, [this](const AssetIssue& issue)
-        { return issue.Reason == AssetIssueReason::kDuplicateIdentity && issue.Id == Current->Root; });
-    return conflict == issues.end() ? std::nullopt : std::optional{*conflict};
+    const auto root = AuthorRoot(Assets, ProjectRoot, std::string(Key()));
+    if (!root)
+    {
+        return root.error();
+    }
+    if (*root != Current->Root || Assets.Author()->ProjectId() != Current->Workspace.AuthorProjectId)
+    {
+        return AssetIssue{
+            .Reason = AssetIssueReason::kInvalidDocument,
+            .Id = Current->Root,
+            .Paths = {std::string(Key())},
+            .Native = {},
+        };
+    }
+    return {};
+}
+
+bool SceneDocumentSession::IsDirty() const
+{
+    return Current &&
+           std::ranges::any_of(Current->Workspace.Documents, [](const auto& row) { return row.second.IsDirty(); });
+}
+
+bool SceneDocumentSession::VerifyAuthorDocument(scene::AssetId id, bool writing) const
+{
+    const auto& documents = Current->Workspace.Documents;
+    const auto found = documents.find(id);
+    if (found == documents.end())
+    {
+        return false;
+    }
+    const auto& entry = found->second;
+    if (!entry.Origin || (writing && !entry.Writable))
+    {
+        return false;
+    }
+    const auto& origin = *entry.Origin;
+    const auto& disk = *Assets.Disk().Snapshot;
+    const auto files = disk.FindFile(origin.Key);
+    const auto sources = disk.FindSource(id);
+    return files.size() == 1 && sources.size() == 1 && sources.front()->Analysis.Key == origin.Key &&
+           files.front()->Root / files.front()->OriginalPath == entry.Path &&
+           (!writing || WritableSource(*Assets.Author(), *files.front())) && asset_tools::VerifyAssetInput(origin);
 }
 
 std::expected<void, EditorSaveError> SceneDocumentSession::Save()
@@ -235,24 +377,48 @@ std::expected<void, EditorSaveError> SceneDocumentSession::Save()
         return std::unexpected(
             EditError{.Reason = EditErrorReason::kNotOpen, .Document = {}, .Content = {}, .Collision = {}});
     }
-    const auto root = EditorAssetIndex::ResolveProjectAssets(ProjectRoot);
-    if (!root)
-    {
-        return std::unexpected(root.error());
-    }
-    const auto source = EditorAssetIndex::ResolveDocumentPath(*root, Current->Key);
-    if (!source)
-    {
-        return std::unexpected(source.error());
-    }
-    if (*source != Current->Source)
+    auto& workspace = Current->Workspace;
+    const auto changed = [](scene::AssetId id)
     {
         return std::unexpected(EditError{
-            .Reason = EditErrorReason::kVersionChanged, .Document = Current->Root, .Content = {}, .Collision = {}});
-    }
-    if (const auto saved = Current->Workspace.Save(Current->Root); !saved)
+            .Reason = EditErrorReason::kVersionChanged,
+            .Document = id,
+            .Content = {},
+            .Collision = {},
+        });
+    };
+    if (CurrentIdentityConflict())
     {
-        return std::unexpected(saved.error());
+        return changed(Current->Root);
+    }
+    std::vector<scene::AssetId> pending;
+    for (const auto& [id, entry] : workspace.Documents)
+    {
+        if (entry.IsDirty())
+        {
+            pending.push_back(id);
+        }
+    }
+    if (pending.empty())
+    {
+        pending.push_back(Current->Root);
+    }
+    // 先检查所有待保存文档，已知的 Prefab 冲突不能让根场景提前落盘。
+    // 每个文件在原子替换之前仍须按当前写保护复核。
+    for (const auto id : pending)
+    {
+        if (!VerifyAuthorDocument(id, true))
+        {
+            return changed(id);
+        }
+    }
+    for (const auto id : pending)
+    {
+        if (const auto saved = workspace.Save(id); !saved)
+        {
+            return std::unexpected(saved.error());
+        }
+        workspace.Documents.at(id).OriginEpoch = Assets.Epoch();
     }
     return {};
 }
@@ -366,7 +532,16 @@ pg::Status SceneDocumentSession::Close()
 }
 
 scene::AssetId SceneDocumentSession::Root() const noexcept { return Current ? Current->Root : scene::AssetId{}; }
-std::string_view SceneDocumentSession::Key() const noexcept { return Current ? Current->Key : std::string_view{}; }
+std::string_view SceneDocumentSession::Key() const noexcept
+{
+    if (!Current)
+    {
+        return {};
+    }
+    const auto& documents = Current->Workspace.Documents;
+    const auto entry = documents.find(Current->Root);
+    return entry != documents.end() && entry->second.Origin ? entry->second.Origin->Key : Current->Key;
+}
 SceneWorkspace* SceneDocumentSession::Workspace() noexcept { return Current ? &Current->Workspace : nullptr; }
 ScenePlaySession* SceneDocumentSession::Play() noexcept { return Current ? &Current->Play : nullptr; }
 const std::optional<scene::ObjectKey>& SceneDocumentSession::Selection() const noexcept { return SelectedObject; }

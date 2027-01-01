@@ -2,6 +2,7 @@
 
 #include "DockingProject.h"
 
+#include <AssetRecipeEnvelope.h>
 #include <SceneComponentBinding.h>
 #include <SceneContentTypes.h>
 #include <SceneGraph.h>
@@ -97,7 +98,14 @@ inline void BindDockingComponents(ecs::World& world)
         }
         if (const auto* resources = entity->try_get<SceneRenderable>())
         {
-            std::format_to(out, " mesh={} material={}", resources->Mesh.Value, resources->Material.Value);
+            if (!resources->Mesh.Product || !resources->Material.Product || resources->Mesh.Product->Kind != "Mesh" ||
+                resources->Material.Product->Kind != "Material" || resources->Mesh.Product->SubId != 0 ||
+                resources->Material.Product->SubId != 0)
+            {
+                return std::nullopt;
+            }
+            std::format_to(out, " mesh={} material={}", deployment::recipe::IdText(resources->Mesh.Product->Asset),
+                           deployment::recipe::IdText(resources->Material.Product->Asset));
         }
         if (const auto* refs = entity->try_get<SceneReferences>())
         {

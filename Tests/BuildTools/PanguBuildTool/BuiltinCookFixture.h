@@ -84,7 +84,7 @@ public:
     void Prepare() const
     {
         Write("Scenes/origin.scene", kEmptyScene);
-        Write("Input/Gameplay.input", asset_tools::test::kInputV2);
+        Write("Input/Gameplay.input", asset_tools::test::kInputDocument);
         WriteAssetFixture(Root / "Game/Project.toml", "[project]\nname = \"CookFixture\"\n");
         std::error_code error;
         fs::create_directories(Mounts.back().PhysicalRoot, error);

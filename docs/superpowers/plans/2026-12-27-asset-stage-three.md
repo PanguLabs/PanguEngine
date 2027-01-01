@@ -4,7 +4,7 @@
 
 **Goal:** 让显式启用新模式的 Game 从一次已验证的内建 Cook 生成可独立启动的桌面部署、Android APK 和 iOS App 资源，构建失败仍保留上一份可用交付。
 
-**Architecture:** PanguBuildTool 在同一个 CookSession 内接收阶段 2 候选，按 Owner 写 Catalog，提交不可变的工具侧批次描述。平台消费者凭本次成功回执复核物理清单，桌面最后切换 current.json，只读包固化同一组目录绑定。ProjectHost 共用有界的目录读取与输入适配逻辑，后续 Asset Manager 可接收已经验证的块定位表。
+**Architecture:** PanguBuildTool 在同一个 CookSession 内接收阶段 2 候选，按 Owner 写 Catalog，提交不可变的工具侧批次描述。平台消费者凭本次成功回执复核物理清单，桌面最后切换 Current.json，只读包固化同一组目录绑定。ProjectHost 共用有界的目录读取与输入适配逻辑，后续 Asset Manager 可接收已经验证的块定位表。
 
 **Tech Stack:** C++23、Clang、CMake 4.0+、Ninja、NlohmannJson、TomlPlusPlus、GoogleTest、CTest、Gradle Kotlin DSL、Apple Bundle。
 
@@ -150,7 +150,7 @@ EXPECT_TRUE(empty.Mappings.empty());
 
 - [x] **3.2** 运行 S，确认单目录解码不能识别跨目录冲突。
 - [x] **3.3** 在 CatalogPolicy.cpp 从同轮 Owner 规则、PlannedReference 和可信外部声明生成安装映射。按[资产域矩阵](../../../wiki/runtime/assets.md#资产域与引用权限)与原 Owner 交集验证，不传递直接权限。保留可选外部目标的 ProductId、Kind、Owner、Plugin 和是否必需，声明来源摘要留工具侧。声明不创建产品。Hard + External 要求声明必需前提，独立启动前还须有实际合法提供方。
-- [x] **3.4** 在 CatalogSet.cpp 建整组唯一索引，拒绝混版、未授权补充、不同 Provider 覆盖、跨域错型及重复归属。首版基础包每产品一个有效来源，不实现 DLC 接管。重查 Runtime Local 的 Hard 和 Soft 闭包，分别检查 Hard、等待、强持有环，保留报错链。构建图由原规划器检查。只为每产品生成 `(ProductId, Main, 0)`，在映射集合非空时为 Project 的 `Input/index.json` 单独生成 `(Package, InputIndex, 0)`。
+- [x] **3.4** 在 CatalogSet.cpp 建整组唯一索引，拒绝混版、未授权补充、不同 Provider 覆盖、跨域错型及重复归属。首版基础包每产品一个有效来源，不实现 DLC 接管。重查 Runtime Local 的 Hard 和 Soft 闭包，分别检查 Hard、等待、强持有环，保留报错链。构建图由原规划器检查。只为每产品生成 `(ProductId, Main, 0)`，在映射集合非空时为 Project 的 `Input/Index.json` 单独生成 `(Package, InputIndex, 0)`。
 - [x] **3.5** 在 CheckStageInputs 固定跨根规则。保留阶段 2 索引里的 `Input/<id>.input.recipe`，由 ID 和 Kind 解析到唯一所属目录，核对 RecipeMember、索引摘要、成员摘要、解码 ID 与 Plan.InitialMappings。索引不携带父路径。按选中集合逐个检查，包括未激活映射。零映射时要求无索引、无初始项，拒绝孤立索引。
 - [x] **3.6** 运行 S、C，确认错配均有来源或冲突链，空集合可交付。
 - [x] **3.7** 提交 `git commit -m "feat: 校验跨域资产目录与输入索引归属"`。
@@ -178,8 +178,8 @@ EXPECT_FALSE(escapedVersion);
 
 - [x] **4.2** 运行 S，确认缺少 OpenDeployment。
 - [x] **4.3** 将现有 Sha256.cpp 的纯摘要实现抽入 Foundation 的独立头，提供 `pg::asset::ContentSha256(std::span<const std::byte>) -> std::array<std::byte, 32>`。DDC 保留现有 ContentHash 封装和测试，宿主与游戏共用相同实现。摘要仅用于字节一致性。
-- [x] **4.4** 在 Entry.cpp 实现 `EncodeEntry(const Entry&) -> Checked<Bytes>` 和读取顺序。根级 `current.json` 上限 4 MiB，version 为 1，字段含 projectId、target、root、catalogs、install、startup。每个有序绑定含 owner、provider、version、path、size、sha256。startup 保存窗口配置、已选映射 ID 和有序初始项。桌面另含非零 uint64 revision 和 inputManifestHash。包内 root 固定为 `CompiledAssets`，不依赖工具证据。单目录路径为 `catalog.json`，多目录为 `Domains/<序号>/catalog.json`，序号按 Owner、Provider 字节序从 0 分配，成员只相对所在目录。
-- [x] **4.5** 桌面只接受 `Versions/<单个规范发布段>/CompiledAssets`。在 FileSource.cpp 针对 Windows 和 POSIX 分别以打开的根和逐级句柄约束访问，拒绝重解析点、链接越界、非普通文件、拼写别名和物理重复，避免检查后按未经约束的字符串重开。入口先核身份与布局，目录先限长再核实际字节摘要，全部通过后才建索引。按需读取检查长度可表示、短读、尾随数据与 SHA-256，绝不重读 current.json 切源。
+- [x] **4.4** 在 Entry.cpp 实现 `EncodeEntry(const Entry&) -> Checked<Bytes>` 和读取顺序。根级 `Current.json` 上限 4 MiB，version 为 1，字段含 projectId、target、root、catalogs、install、startup。每个有序绑定含 owner、provider、version、path、size、sha256。startup 保存窗口配置、已选映射 ID 和有序初始项。桌面另含非零 uint64 revision 和 inputManifestHash。包内 root 固定为 `CompiledAssets`，不依赖工具证据。单目录路径为 `Catalog.json`，多目录为 `Domains/<序号>/Catalog.json`，序号按 Owner、Provider 字节序从 0 分配，成员只相对所在目录。
+- [x] **4.5** 桌面只接受 `Versions/<单个规范发布段>/CompiledAssets`。在 FileSource.cpp 针对 Windows 和 POSIX 分别以打开的根和逐级句柄约束访问，拒绝重解析点、链接越界、非普通文件、拼写别名和物理重复，避免检查后按未经约束的字符串重开。入口先核身份与布局，目录先限长再核实际字节摘要，全部通过后才建索引。按需读取检查长度可表示、短读、尾随数据与 SHA-256，绝不重读 Current.json 切源。
 - [x] **4.6** 运行 S、C，确保旧视图继续读旧根，包读取器只需整文件读取。实际链接测试禁止把权限不足当作拒绝越界的证据。
 - [x] **4.7** 提交 `git commit -m "feat: 固定部署入口与受限的资产读取来源"`。
 
@@ -269,7 +269,7 @@ EXPECT_GT(rollback.Revision, reopened.Revision);
 ```
 
 - [x] **7.2** 运行 S，确认仅有已提交 deployment.json 时没有桌面入口。
-- [x] **7.3** 复用 BeginCook 的数据库锁 → 实际部署根锁，覆盖规划到发布记录完成。所有写者遵守同序，失败报告忙、释放已得锁。对首次部署预检所有权和拼写，拒绝未归属的 current.json、已有同名版本与用户文件。独占新建 Versions 下的发布段，复制并持久化 CompiledAssets 和同版 Assets。阶段 3 的原件根从所选版本的同级 Assets 取得。
+- [x] **7.3** 复用 BeginCook 的数据库锁 → 实际部署根锁，覆盖规划到发布记录完成。所有写者遵守同序，失败报告忙、释放已得锁。对首次部署预检所有权和拼写，拒绝未归属的 Current.json、已有同名版本与用户文件。独占新建 Versions 下的发布段，复制并持久化 CompiledAssets 和同版 Assets。阶段 3 的原件根从所选版本的同级 Assets 取得。
 - [x] **7.4** 在 DesktopPublish.cpp 逐项核对实际字节、精确成员与输入证据。对支持文件使用隔离部署输出，首次发布先完成支持文件交付，更新时完整验证原部署的宿主、模块、Shader 等与请求一致。支持文件有变化则先在独立新部署目录完成整包构建，禁止原地混装或改写用户文件。资产更新仍在原根提交。再次复核候选、挂载枚举和读取集，修改或新增输入时拒绝本轮。
 - [x] **7.5** 在同目录持久化临时入口后做单次替换，Windows 使用支持替换的原生文件操作，POSIX 使用 rename 和相应目录同步。禁止先删旧入口。首版 revision 为 1，此后每次成功切换加一，溢出拒绝。测试中重新选择旧版也走同一切换函数并分配新 revision。保留全部已提交版本和对应证据，构建、退出和失败清理均不清退旧版。
 - [x] **7.6** PublishedState.cpp 在数据库目录独立保存 `published.cbor`，封套绑定项目、目标、实际部署根、版本、长度、摘要和 PublishedPair。未变跳写，损坏、缺失、摘要对不符只丢弃发布记录，解析索引与 DDC 仍可复核。入口提交后记录失败返回成功加警告。若提交后丢失成功回执，调用者不得继续本次下游打包，重开时仍认已提交入口，报告提交结果待核对，不能将该次发布伪报为已回滚。入口替换前、替换后数据库写入前分别杀进程，重开按真实入口识别旧版或新版，禁止缓存回滚。
@@ -322,7 +322,7 @@ if(NOT launchExit EQUAL 0 OR NOT inputObserved OR NOT userFilePreserved)
 endif()
 ```
 
-- [x] **9.2** 运行 D，确认旧图忽略请求或无 current.json，不能用缺 SDK 作为失败依据。
+- [x] **9.2** 运行 D，确认旧图忽略请求或无 Current.json，不能用缺 SDK 作为失败依据。
 - [x] **9.3** 在 Project 消费图显式选择新模式。以项目清单固定 ProjectId、实际目标及入口，跨图传递开关。避免旧资产发现、配置期 GLOB、assetInitializers、旧输入表和原件列表约束新模式。请求中相对路径按请求文件目录解析，工具路径、目标配置、部署根、支持文件由可信构建图注入并校验。工具在构建时重读策略和初始项。模板不固化产品列表。
 - [x] **9.4** Development 和 DeployGame 各有独立目的根，按既有图确定宿主、模块、运行库、Shader 和配置输出。每次显式构建执行生产步骤，按任务 7 在进程内核对回执，清单和引用文件作为依赖。先完成二进制与 Shader，再执行唯一资产提交，避免宿主反向依赖自身。新模式跳过旧 StageRenderAssets 与资源遍历，沿用归属、大小写迁移及未知用户文件保护。
 - [x] **9.5** 运行 D。每种模式只配置一次，增删、改名和修改初始项后重建，移动完整部署根、断开夹具作者源及缓存再启动。核对有选场景与未命中行为、真实输入、失败后旧版可用、用户文件和两种模式的链接命令。预期打印 `Desktop asset stage verified`。
@@ -347,10 +347,10 @@ endif()
 ```
 
 - [x] **10.2** 运行 K，确认旧 AssetFiles.txt 或无斜杠拼接不能产生预期 APK 载荷。
-- [x] **10.3** 在 BundleStage.cpp 将包入口放资源根 `current.json`，产品放 `CompiledAssets/`，按物理路径一次拼接，包括无目录名的 catalog.json。用空的隔离输出物化，完整复核后交给打包器。拒绝多余、缺失、同名条目和错摘要。将 APK 的 assets/ 映射到资源根，将 App 的 Bundle 资源直接视作资源根。项目载荷的实际路径集合与清单严格相等，每项解压后重算长度和摘要。原生库、系统清单、签名、框架等按平台生成规则逐项核对，不得整体忽略未知目录。APK 先核原始条目名、重复和越根再解包。给验包夹具单独插入未声明文件、同名条目及等长错误成员，三者各须失败且留存旧包。
+- [x] **10.3** 在 BundleStage.cpp 将包入口放资源根 `Current.json`，产品放 `CompiledAssets/`，按物理路径一次拼接，包括无目录名的 Catalog.json。用空的隔离输出物化，完整复核后交给打包器。拒绝多余、缺失、同名条目和错摘要。将 APK 的 assets/ 映射到资源根，将 App 的 Bundle 资源直接视作资源根。项目载荷的实际路径集合与清单严格相等，每项解压后重算长度和摘要。原生库、系统清单、签名、框架等按平台生成规则逐项核对，不得整体忽略未知目录。APK 先核原始条目名、重复和越根再解包。给验包夹具单独插入未声明文件、同名条目及等长错误成员，三者各须失败且留存旧包。
 - [x] **10.4** 新增 Gradle 属性 `-PpanguAssetStageRequest=<绝对路径>` 传给对应变体的 CMake。沿用 onVariants、MERGED_NATIVE_LIBS 与 generated assets 依赖。新分支在原生支持文件就绪后由变体生产任务分配本轮批次并调用 stage-assets，成功回执与独立预期 ID 传给 StageForgeAssets。本轮生产不复用旧任务输出。消费端声明描述、所引文件、大小写敏感逻辑名和配置输入，隔离变体及 LinkMode，merge、compress、package 跟踪变化。禁用新分支对 AssetFiles.txt、InputSources.txt 和项目原树的复制。
 - [x] **10.5** MobileGameConfig 新分支只携带部署身份和入口等固定宿主信息。AndroidGame 以 AAssetManager 实现 Source，先限长再循环读取，支持压缩条目，零进展或短读失败，不依赖 seek 或可写路径。复用任务 8。将验包任务接到对应变体的 assemble，输入为本次 APK 和回执，验包通过才更新已验证包副本。失败保留上次验证通过的包。K 脚本增加 verifyDevice 分支，从成功回执定位唯一 APK，在指定 ANDROID_SERIAL 上用 adb 安装运行，检查本次进程的场景键、映射 ID 和正常启动标记，禁止沿用旧日志。
-- [x] **10.6** 运行 K、V 及 `cmake -P Tests/BuildSystem/ProjectIntegration/Android/AndroidPackageTests.cmake`。新专项执行两种 LinkMode 的 `:app:assembleAgdkDebug`，核对 ARM64 最终链接、根级 `assets/current.json`、`assets/CompiledAssets/catalog.json`、多域、Shader、GPUCfg 和 PathStatement。预期 `Android asset stage verified`，旧专项退出 0。设备证据另记。
+- [x] **10.6** 运行 K、V 及 `cmake -P Tests/BuildSystem/ProjectIntegration/Android/AndroidPackageTests.cmake`。新专项执行两种 LinkMode 的 `:app:assembleAgdkDebug`，核对 ARM64 最终链接、根级 `assets/Current.json`、`assets/CompiledAssets/Catalog.json`、多域、Shader、GPUCfg 和 PathStatement。预期 `Android asset stage verified`，旧专项退出 0。设备证据另记。
 - [x] **10.7** 提交 `git commit -m "feat: 按安卓构建变体交付并核验资产清单"`。
 
 ### Task 11　让 iOS Bundle 使用同批只读资源
@@ -451,11 +451,11 @@ Windows 的五个改动 C++ 文件通过 `clang-format --dry-run --Werror`，使
 
 ### 桌面及移动交付
 
-- Windows D 严格使用 `533c834b`，连同旧入口和独立 Modular Editor 回归通过。Modular 的 `PanguGame.exe` 与业务 DLL、Monolithic 的 `FixtureStage.exe` 与项目归档均核对实际最终链接，Game 链接输入未出现宿主 Cook 工具。两种模式的 Development、Shipping 和未选场景从搬移后的根共启动六次，创建 Direct3D12 swapchain，Gameplay、Overlay 和退出符合预期。坏原件规则首先在 `/raw` 被拒绝，保留上一份交付。缺 `current.json` 的两次启动均在 `source: current.json` 处失败。独立 `windows` preset 构建 Modular Release `PanguEditor.exe`。
+- Windows D 严格使用 `533c834b`，连同旧入口和独立 Modular Editor 回归通过。Modular 的 `PanguGame.exe` 与业务 DLL、Monolithic 的 `FixtureStage.exe` 与项目归档均核对实际最终链接，Game 链接输入未出现宿主 Cook 工具。两种模式的 Development、Shipping 和未选场景从搬移后的根共启动六次，创建 Direct3D12 swapchain，Gameplay、Overlay 和退出符合预期。坏原件规则首先在 `/raw` 被拒绝，保留上一份交付。缺 `Current.json` 的两次启动均在 `source: Current.json` 处失败。独立 `windows` preset 构建 Modular Release `PanguEditor.exe`。
 - Ubuntu D 严格使用 `533c834b`，在原生 GNOME / Wayland `seat0` 会话完成双模式链接和六次搬移启动。核对受控 Gameplay、Overlay 与未选场景，六次均正常退出。开测时唤醒并解锁原会话，完毕恢复 `LockedHint=yes`。用户文件和旧入口随专项通过。
 - macOS D 首轮跨提交，另在 `e454ccdd` 冻结源码，从共享根完整复跑。开始和结束的 HEAD 相同，脚本退出 0。两种模式均核对实际链接、搬移、原生 Framework 版本链接与资源。六次启动均调用框架并输出 `stage framework 31`、场景选择和 `EngineHost closed`。四次命中场景时通过真实 Input 会话重放 Gameplay、Overlay，另外两次未选场景。机器没有可用的 Metal 设备，六次进程都在渲染器初始化时退出 1。脚本按无设备分支验收包与启动行为，未取得画面或原生键盘事件证据。
-- Windows K 严格使用 `533c834b`、NDK `30.0.16248370` 和 `agdkDebug`。Monolithic 与 Modular 的 `libPanguPackagedGame.so` 均为 `EM_AARCH64`，包含 `ANativeActivity_onCreate`。Modular APK 物理包含业务 `.so`，三条 Ninja 最终链接命令均检查了 ARM64 目标与宿主工具排除。APK 按原始 ZIP 条目核对 `assets/current.json`、单域与多域 Catalog、输入索引、Shader、GPUCfg、PathStatement 及逐成员 SHA-256，并覆盖增删、大小写改名与空选择。首个负例在 `manifestPath` 拒绝错批回执，实际包负例依次检查未知、重复、越根条目及等长错内容。两次 `adb devices -l` 的设备列表均为空。
-- macOS 上的 J 使用 `533c834b`、`local override=OFF`、Clang 23.1.2 和 iOS Release ARM64，Monolithic 与 Modular 均输出 `iOS asset stage verified`。专项复核最终 App、原生入口和 Framework、`current.json`、Catalog 与成员字节、旧入口及交换失败隔离。设备安装、呈现及正式签名分开验收。
+- Windows K 严格使用 `533c834b`、NDK `30.0.16248370` 和 `agdkDebug`。Monolithic 与 Modular 的 `libPanguPackagedGame.so` 均为 `EM_AARCH64`，包含 `ANativeActivity_onCreate`。Modular APK 物理包含业务 `.so`，三条 Ninja 最终链接命令均检查了 ARM64 目标与宿主工具排除。APK 按原始 ZIP 条目核对 `assets/Current.json`、单域与多域 Catalog、输入索引、Shader、GPUCfg、PathStatement 及逐成员 SHA-256，并覆盖增删、大小写改名与空选择。首个负例在 `manifestPath` 拒绝错批回执，实际包负例依次检查未知、重复、越根条目及等长错内容。两次 `adb devices -l` 的设备列表均为空。
+- macOS 上的 J 使用 `533c834b`、`local override=OFF`、Clang 23.1.2 和 iOS Release ARM64，Monolithic 与 Modular 均输出 `iOS asset stage verified`。专项复核最终 App、原生入口和 Framework、`Current.json`、Catalog 与成员字节、旧入口及交换失败隔离。设备安装、呈现及正式签名分开验收。
 
 ### 整分支评审与补验
 
@@ -503,7 +503,7 @@ Windows 的红测执行完整 F，同长替换使唯一的 `StageForge.PolicyPar
 
 ### 阶段 4 交接
 
-桌面 Game 从实际部署根的 `current.json` 读取 `Versions/<batch>/CompiledAssets`，Android 和 iOS 从各自资源根读取 `CompiledAssets`。调用方带入预期 ProjectId 与目标身份。`OpenDeployment` 返回拥有固定 `Source` 的 `DeploymentView`，同一启动中的场景与输入共用视图。入口修改后，既有视图仍绑定原版本来源。
+桌面 Game 从实际部署根的 `Current.json` 读取 `Versions/<batch>/CompiledAssets`，Android 和 iOS 从各自资源根读取 `CompiledAssets`。调用方带入预期 ProjectId 与目标身份。`OpenDeployment` 返回拥有固定 `Source` 的 `DeploymentView`，同一启动中的场景与输入共用视图。入口修改后，既有视图仍绑定原版本来源。
 
 - `CatalogIndex` 通过 Catalog 序号记录 Owner 绑定和成员元数据。以指定 AssetId 与 SubId 的 `ProductKey`、`BlockKind::kMain` 和序号 `0` 构造 `BlockKey`，定位产品主块。`BlockKey{Package{}, BlockKind::kInputIndex, 0}` 定位包级输入索引。
 - `ReadBlock` 从视图已固定的来源有界读取，复核大小和 SHA-256，再交给领域解码。路径、身份、版本、超限、冲突和错误字节按 `DeploymentError` 返回，保留字段或成员位置。必需 Provider 缺失在启动检查中暴露。

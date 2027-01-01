@@ -28,7 +28,7 @@ namespace pg::input
 namespace
 {
 constexpr Error kAssetError{ErrorDomainId::Constant<0x70672e696e707574ULL>(), 2};
-constexpr std::string_view kIndexPath = "Input/index.json";
+constexpr std::string_view kIndexPath = "Input/Index.json";
 
 std::unexpected<Error> Fail(std::string& diagnostic, std::string message)
 {
@@ -36,13 +36,13 @@ std::unexpected<Error> Fail(std::string& diagnostic, std::string message)
     return std::unexpected(kAssetError);
 }
 
-Status ValidateManifest(const InputManifest& manifest, std::string& diagnostic)
+[[nodiscard]] Status ValidateManifest(const InputManifest& manifest, std::string& diagnostic)
 {
     std::set<MappingId> ids;
     std::set<std::string> paths;
     for (const auto& asset : manifest.Mappings)
     {
-        const auto path = asset::NormalizeAssetPath(asset.Path, ".input.json");
+        const auto path = asset::NormalizeAssetPath(asset.Path, ".input");
         if (!path || path->generic_u8string() != std::u8string(asset.Path.begin(), asset.Path.end()))
         {
             return Fail(diagnostic, "Invalid relative input source path: " + asset.Path);
@@ -87,8 +87,7 @@ std::unexpected<Error> DecodeFailure(std::string& diagnostic, std::string_view p
 
 [[nodiscard]] Result<MappingBundle> DecodeCookedMappings(std::span<const MappingId> selected,
                                                          std::span<const MappingActivation> initial,
-                                                         const ReadAsset& read, std::string& diagnostic,
-                                                         std::span<const MappingAsset> legacy = {})
+                                                         const ReadAsset& read, std::string& diagnostic)
 {
     if (selected.empty())
     {
@@ -102,10 +101,6 @@ std::unexpected<Error> DecodeFailure(std::string& diagnostic, std::string_view p
     auto members = ValidateCookedIndex(*bytes, selected, initial, diagnostic);
     if (!members)
     {
-        if (!legacy.empty())
-        {
-            diagnostic += " (project manifest)";
-        }
         return std::unexpected(members.error());
     }
     MappingBundle bundle{.Mappings = {}, .InitialMappings = {initial.begin(), initial.end()}};
@@ -138,7 +133,7 @@ Result<CookedMappingIndex> ParseCookedIndex(asset::ByteView index, std::string& 
     constexpr std::size_t kMaxIndexBytes = std::size_t{64} * 1024U * 1024U;
     if (index.empty() || index.size() > kMaxIndexBytes)
     {
-        return Fail(diagnostic, "Input/index.json: 索引为空或长度超限");
+        return Fail(diagnostic, "Input/Index.json: 索引为空或长度超限");
     }
     auto decoded = content::DecodeInputIndex(content::AsChars(index));
     if (!decoded)
@@ -147,7 +142,7 @@ Result<CookedMappingIndex> ParseCookedIndex(asset::ByteView index, std::string& 
     }
     if (decoded->Entries.empty())
     {
-        return Fail(diagnostic, "Input/index.json: 索引没有映射");
+        return Fail(diagnostic, "Input/Index.json: 索引没有映射");
     }
     CookedMappingIndex result;
     result.InitialMappings = std::move(decoded->InitialMappings);
@@ -169,7 +164,7 @@ Result<std::vector<MappingMember>> SelectCookedMappings(const CookedMappingIndex
     { return a.Id == b.Id && a.Priority == b.Priority; };
     if (index.Members.size() != selected.size() || !std::ranges::equal(index.InitialMappings, initial, same))
     {
-        return Fail(diagnostic, "Input/index.json: registrations or initial mappings differ from Stage startup");
+        return Fail(diagnostic, "Input/Index.json: registrations or initial mappings differ from Stage startup");
     }
     std::map<MappingId, const MappingMember*> entries;
     for (const auto& member : index.Members)
@@ -183,7 +178,7 @@ Result<std::vector<MappingMember>> SelectCookedMappings(const CookedMappingIndex
         const auto member = entries.extract(id);
         if (id == MappingId{} || member.empty())
         {
-            return Fail(diagnostic, "Input/index.json: missing or duplicate ID " + content::FormatMappingId(id));
+            return Fail(diagnostic, "Input/Index.json: missing or duplicate ID " + content::FormatMappingId(id));
         }
         result.push_back(*member.mapped());
     }
@@ -230,22 +225,6 @@ Result<MappingBundle> LoadSources(const InputManifest& manifest, const ReadAsset
         bundle.Mappings.push_back(std::move(*mapping));
     }
     return bundle;
-}
-
-Result<MappingBundle> LoadRecipes(const InputManifest& manifest, const ReadAsset& read, std::string& diagnostic)
-{
-    diagnostic.clear();
-    if (auto valid = ValidateManifest(manifest, diagnostic); !valid)
-    {
-        return std::unexpected(valid.error());
-    }
-    std::vector<MappingId> selected;
-    selected.reserve(manifest.Mappings.size());
-    for (const auto& asset : manifest.Mappings)
-    {
-        selected.push_back(asset.Id);
-    }
-    return DecodeCookedMappings(selected, manifest.InitialMappings, read, diagnostic, manifest.Mappings);
 }
 
 Result<MappingBundle> LoadCookedMappings(std::span<const MappingId> selected,

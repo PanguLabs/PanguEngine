@@ -4,8 +4,6 @@
 #ifdef PG_PROJECT_DESKTOP_SETTINGS
 #include "DesktopLaunch.h"
 #include "ProjectArguments.h"
-#include <InputManifest.h>
-#include <InputMapping.h>
 #include <iterator>
 #endif
 #if (defined(PG_PROJECT_DESKTOP_SETTINGS) && defined(PG_PROJECT_GRAPHICS_HOST)) || defined(PG_PROJECT_DESKTOP_EDITOR)
@@ -14,15 +12,25 @@
 #include <PanguPlatform.h>
 
 #ifdef PG_PROJECT_DESKTOP_EDITOR
+#include "EditorStage.h"
+#include <AssetAnalysisTypes.h>
+#include <AuthorProject.h>
+#include <AuthorScene.h>
+#include <EditorAssetAccess.h>
 #include <EditorAssetIndex.h>
+#include <InputSession.h>
+#include <InputSystem.h>
+#include <PlaySnapshot.h>
+#include <PreviewBuildQueue.h>
+#include <PreviewWorker.h>
+#include <SceneDocumentSession.h>
 #include <SceneEditor.h>
 #include <SceneEditorModule.h>
+#include <WorldInput.h>
 #endif
 #ifdef PG_PROJECT_GRAPHICS_HOST
-#include "GameSceneRecipe.h"
 #ifdef PG_PROJECT_DESKTOP_SETTINGS
 #include "DesktopGame.h"
-#include "GameInputAssets.h"
 #include "StageStartup.h"
 #ifdef PG_ORIGIN_ASSET_OBSERVATION
 #include "OriginAssetObservation.h"
@@ -39,6 +47,7 @@
 #endif
 #include <GameEntry.h>
 #include <RendererTypes.h>
+#include <SceneContentTypes.h>
 #include <cstdio>
 #include <print>
 #endif
@@ -56,17 +65,14 @@
 #include <HostOperation.h>
 #include <LogConfig.h>
 #include <ModuleError.h>
-#include <PortableAssetPath.h>
 #include <SceneBuiltinSchema.h>
 #include <SceneContent.h>
 #include <SceneContentTypes.h>
 #include <SceneGraph.h>
 #include <ScenePlaySession.h>
-#include <SceneWorkspace.h>
 #include <World.h>
 #include <chrono>
 #include <ios>
-#include <set>
 #include <thread>
 #endif
 #if defined(PG_PROJECT_DESKTOP_SETTINGS) || defined(PG_PROJECT_EDITOR_SCENE)
@@ -182,7 +188,7 @@ bool FindDevelopmentManifest(const fs::path& manifest, const ProjectTable& docum
     const auto projectBuildRoot = fs::path{home} / "PanguProjectBuild" / NativePath(*name) / PG_PROJECT_PLATFORM;
 #endif
     project = *name;
-    path = projectBuildRoot / PG_PROJECT_LAYOUT / "Project.run.json";
+    path = projectBuildRoot / PG_PROJECT_LAYOUT / "ProjectRun.json";
     return true;
 }
 #endif
@@ -199,7 +205,7 @@ fs::path PackageManifest()
         return {};
     }
     image.resize(length);
-    return fs::path{image}.parent_path() / "Project.run.json";
+    return fs::path{image}.parent_path() / "ProjectRun.json";
 #else
     std::error_code error;
 #if PG_PLATFORM_APPLE
@@ -214,7 +220,7 @@ fs::path PackageManifest()
 #else
     const auto executable = fs::read_symlink("/proc/self/exe", error);
 #endif
-    return error ? fs::path{} : executable.parent_path() / "Project.run.json";
+    return error ? fs::path{} : executable.parent_path() / "ProjectRun.json";
 #endif
 }
 #endif
@@ -348,14 +354,7 @@ bool ReadProjectRun(const fs::path& path, const fs::path& manifest, std::string_
             std::cerr << Utf8(path) << ": " << diagnostic << '\n';
             return false;
         }
-        const auto sameMapping = [](const input::MappingAsset& a, const input::MappingAsset& b)
-        { return a.Id == b.Id && a.Path == b.Path; };
-        const auto sameInitial = [](const input::MappingActivation& a, const input::MappingActivation& b)
-        { return a.Id == b.Id && a.Priority == b.Priority; };
-        if (selection.Owner.IsValid() &&
-            (desktop.Window != selection.Window ||
-             !std::ranges::equal(desktop.Input.Mappings, selection.Input.Mappings, sameMapping) ||
-             !std::ranges::equal(desktop.Input.InitialMappings, selection.Input.InitialMappings, sameInitial)))
+        if (selection.Owner.IsValid() && desktop.Window != selection.Window)
         {
             std::cerr << "Deployment does not match linked project " << selection.Name << '\n';
             return false;
@@ -367,49 +366,14 @@ bool ReadProjectRun(const fs::path& path, const fs::path& manifest, std::string_
         .ModuleText = gameId,
         .ShaderRoot = Utf8(root.lexically_normal()),
         .ShaderFiles = {},
-        .AssetRoot = {},
-        .AssetFiles = {},
         .Owner = *owner,
 #ifdef PG_PROJECT_STAGE_STARTUP
         .Deployment = std::move(deployment),
 #endif
 #ifdef PG_PROJECT_DESKTOP_SETTINGS
         .Window = std::move(desktop.Window),
-        .Input = std::move(desktop.Input),
 #endif
     };
-    if (!selection.Deployment && (run.contains("assetRoot") || run.contains("assetFiles")))
-    {
-        if (!run.contains("assetRoot") || !run.at("assetRoot").is_string() || !run.contains("assetFiles") ||
-            !run.at("assetFiles").is_object())
-        {
-            return false;
-        }
-        const auto relative = NativePath(run.at("assetRoot").get_ref<const std::string&>());
-        if (!IsPackageMember(path.parent_path(), relative))
-        {
-            return false;
-        }
-        const auto assetRoot = fs::absolute(path.parent_path() / relative, ownerError).lexically_normal();
-        if (ownerError)
-        {
-            return false;
-        }
-        selection.AssetRoot = Utf8(assetRoot);
-        for (const auto& [key, member] : run.at("assetFiles").items())
-        {
-            if (!member.is_string())
-            {
-                return false;
-            }
-            const auto& value = member.get_ref<const std::string&>();
-            if (!IsPackageMember(assetRoot, NativePath(value)))
-            {
-                return false;
-            }
-            selection.AssetFiles.emplace(key, value);
-        }
-    }
     if (run.contains("shaders"))
     {
         const auto& files = run.at("shaders");
@@ -465,112 +429,24 @@ bool ReadProjectRun(const fs::path& path, const fs::path& manifest, std::string_
 
 #endif
 
-#ifdef PG_PROJECT_EDITOR_SCENE
-[[nodiscard]] std::optional<scene::FieldSchema> ReadEditorSchema(const ProjectTable& document, const fs::path& assets)
+#ifdef PG_PROJECT_DESKTOP_EDITOR
+[[nodiscard]] bool UsesAuthorPolicy(const fs::path& directory)
 {
-    const auto node = document.at_path("assets.sceneSchema");
-    if (!node)
-    {
-        return scene::BuiltinSceneSchema();
-    }
-    const auto key = asset::NormalizeAssetPath(node.value_or(std::string{}), ".json");
-    if (!key || !IsPackageMember(assets, *key))
-    {
-        std::cerr << "Invalid assets.sceneSchema\n";
-        return std::nullopt;
-    }
-    const auto path = assets / *key;
-    const auto text = Utf8(*key);
     std::error_code error;
-    if (!fs::is_regular_file(path, error))
-    {
-        std::cerr << "Invalid scene schema: " << text << '\n';
-        return std::nullopt;
-    }
-    const auto size = fs::file_size(path, error);
-    if (error || size > scene::kMaxSceneSourceBytes)
-    {
-        std::cerr << "Invalid scene schema size: " << text << '\n';
-        return std::nullopt;
-    }
-    std::string bytes(static_cast<std::size_t>(size), '\0');
-    std::ifstream input(path, std::ios::binary);
-    if (!input.read(bytes.data(), static_cast<std::streamsize>(bytes.size())) ||
-        input.peek() != std::char_traits<char>::eof() || input.bad())
-    {
-        std::cerr << "Could not read scene schema: " << text << '\n';
-        return std::nullopt;
-    }
-    auto schema = scene::DecodeProjectSceneSchema(bytes);
-    if (!schema)
-    {
-        std::cerr << "Invalid scene schema: " << text << ' ' << scene::FormatContentIssue(schema.error()) << '\n';
-        return std::nullopt;
-    }
-    return std::move(*schema);
+    return fs::symlink_status(directory / "AssetStage.json", error).type() != fs::file_type::not_found;
 }
 
-[[nodiscard]] std::optional<scene::AssetId> RegisterEditorScenes(const ProjectTable& document, const fs::path& assets,
-                                                                 const fs::path& selected,
-                                                                 editor::SceneWorkspace& workspace,
-                                                                 std::map<scene::AssetId, std::string>& sourcePaths)
+[[nodiscard]] scene::FieldSchema AuthorSchema(const asset_tools::AuthorProject& project)
 {
-    std::set<std::string> keys;
-    std::optional<scene::AssetId> root;
-    for (const auto kind : std::array{scene::DocumentKind::kScene, scene::DocumentKind::kPrefab})
-    {
-        const bool isScene = kind == scene::DocumentKind::kScene;
-        const auto entries = document.at_path(isScene ? "assets.scenes" : "assets.prefabs");
-        if (!entries)
-        {
-            continue;
-        }
-        const auto* array = entries.as_array();
-        if (array == nullptr)
-        {
-            return std::nullopt;
-        }
-        for (const auto& entry : *array)
-        {
-            const auto* table = entry.as_table();
-            if (table == nullptr || table->size() != 2)
-            {
-                return std::nullopt;
-            }
-            const auto text = table->at_path("id").value<std::string>();
-            const auto key = asset::NormalizeAssetPath(table->at_path("path").value_or(std::string{}),
-                                                       isScene ? ".scene.json" : ".prefab.json");
-            const auto id = text ? scene::ParseAssetId(*text) : std::nullopt;
-            if (!id || !key || !IsPackageMember(assets, *key))
-            {
-                return std::nullopt;
-            }
-            const auto logical = Utf8(*key);
-            if (!sourcePaths.try_emplace(*id, logical).second || !keys.insert(logical).second ||
-                !workspace.Register(*id, assets / *key, kind))
-            {
-                return std::nullopt;
-            }
-            if (isScene && *key == selected)
-            {
-                root = *id;
-            }
-        }
-    }
-    return root;
+    const auto* schema = project.Scan().Analysis.SceneSchema;
+    return schema != nullptr ? *schema : scene::BuiltinSceneSchema();
 }
 
-void ReportEditorScene(const scene::SceneReport& report, const std::map<scene::AssetId, std::string>& paths)
+void ReportEditorScene(const scene::SceneReport& report)
 {
-    const auto pathOf = [&](scene::AssetId asset) -> std::string_view
-    {
-        const auto found = paths.find(asset);
-        return found == paths.end() ? std::string_view{} : std::string_view{found->second};
-    };
     for (const auto& issue : report.Issues)
     {
-        std::cerr << "Editor scene issue "
-                  << scene::FormatContentIssue(issue, pathOf(issue.Document), pathOf(issue.SourceAsset)) << '\n';
+        std::cerr << "Editor scene issue " << scene::FormatContentIssue(issue, {}, {}) << '\n';
     }
     if (report.Failure)
     {
@@ -584,39 +460,95 @@ void ReportEditorScene(const scene::SceneReport& report, const std::map<scene::A
     }
 }
 
+[[nodiscard]] Status PrepareHeadlessPlay(const engine::EngineHost& host, editor::SceneDocumentSession& documents,
+                                         editor::EditorAssetIndex& index, EditorStage& stage,
+                                         input::InputSystem& system, std::optional<input::InputSession>& inputs)
+{
+    const auto invalid = std::unexpected(ecs::MakeEcsError(ecs::EcsError::kInvalidSceneRecipe));
+    const auto roots = editor::PreviewRoots(documents.AuthoringScene());
+    auto& session = *documents.Play();
+    if (!roots.empty())
+    {
+        // 无窗口模式没有帧循环，沿用同一发布队列和交付校验，截止后取消并排空后台请求。
+        editor::PreviewMonitor monitor(index.Author()->ProjectRoot(), "AssetStage.json",
+                                       editor::ConfiguredPreviewTools());
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(3);
+        std::optional<editor::PreviewResult> candidate;
+        while (std::chrono::steady_clock::now() < deadline)
+        {
+            candidate = monitor.Pump(index, session.PreviewRevision(), roots, false);
+            if (candidate || !monitor.Diagnostic().empty())
+            {
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        editor::PreviewDelivery delivery;
+        const auto accepted = delivery.Pump(
+            stage, std::move(candidate), 0, [&](const editor::PreviewResult& result)
+            { return session.PreviewRevision() == result.Stamp.Revision && monitor.ValidateDelivery(index, result); },
+            &index);
+        const auto drained = monitor.Close();
+        if (!drained)
+        {
+            return drained;
+        }
+        if (!accepted || !*accepted)
+        {
+            std::cerr << "Editor preview failed or timed out: " << monitor.Diagnostic() << '\n';
+            return invalid;
+        }
+    }
+    std::string diagnostic;
+    auto prepared = editor::PreparePlay(*documents.Workspace(), documents.Root(), index, stage,
+                                        editor::PlayPolicy::kStrict, diagnostic);
+    if (!prepared)
+    {
+        std::cerr << "Editor Play: " << diagnostic << '\n';
+        return std::unexpected(prepared.error());
+    }
+    auto sessionInput = input::OpenSession(host, system, prepared->Input.Mappings, prepared->Input.InitialMappings);
+    if (!sessionInput)
+    {
+        std::cerr << "Editor Play input: " << system.LastDiagnostic() << '\n';
+        return std::unexpected(sessionInput.error());
+    }
+    inputs.emplace(std::move(*sessionInput));
+    if (const auto focus = system.SetFocus(inputs->Context()); !focus)
+    {
+        return focus;
+    }
+    return session.RequestPlay(std::move(prepared->Recipe), prepared->Revision);
+}
+
 [[nodiscard]] Status RunEditorScene(engine::EngineHost& host, module::ModuleId project, const fs::path& manifest,
-                                    const ProjectTable& source, const fs::path& sceneKey)
+                                    const fs::path& sceneKey)
 {
     const auto projectRoot = manifest.has_parent_path() ? manifest.parent_path() : fs::path{"."};
-    const auto assets = projectRoot / "Assets";
     const auto invalid = std::unexpected(ecs::MakeEcsError(ecs::EcsError::kInvalidSceneRecipe));
-    if (!IsPackageMember(projectRoot, "Assets", false))
+    editor::EditorAssetIndex index;
+    input::InputSystem system;
+    std::optional<input::InputSession> inputs;
+    const auto author = asset_tools::ReadAuthorProject(manifest, projectRoot / "AssetStage.json", PG_PROJECT_PLATFORM);
+    if (!author || !index.RefreshAuthor(*author))
     {
-        std::cerr << "Assets must resolve inside the project root\n";
+        std::cerr << "Cannot open author project\n";
         return invalid;
     }
-    auto schema = ReadEditorSchema(source, assets);
-    if (!schema)
+    editor::SceneDocumentSession documents(host, index, author->ProjectRoot(), AuthorSchema(*author), project);
+    if (documents.OpenScene(Utf8(sceneKey), editor::DirtyChoice::kAsk).State != editor::EditorOpenState::kOpened)
     {
+        std::cerr << "Invalid author scene selection: " << Utf8(sceneKey) << '\n';
         return invalid;
     }
-    const auto key = asset::NormalizeAssetPath(Utf8(sceneKey), ".scene.json");
-    editor::SceneWorkspace workspace(std::move(*schema));
-    std::map<scene::AssetId, std::string> sourcePaths;
-    const auto root = key ? RegisterEditorScenes(source, assets, *key, workspace, sourcePaths) : std::nullopt;
-    if (!root)
-    {
-        std::cerr << "Invalid source scene selection: " << Utf8(sceneKey) << '\n';
-        return invalid;
-    }
-    editor::ScenePlaySession session;
-    scene::SceneReport report;
-    const auto preview = session.OpenPreview(host, workspace, *root, report, project);
-    const auto requested = preview ? session.RequestPlay() : preview;
-    const auto running = requested ? session.PumpPlay(report) : requested;
+    auto& session = *documents.Play();
+    auto report = session.PreviewReport();
+    EditorStage stage(host, editor::ConfiguredPreviewTools().Target);
+    const auto preview = PrepareHeadlessPlay(host, documents, index, stage, system, inputs);
+    const auto running = preview ? session.PumpPlay(report) : preview;
     if (!report.Issues.empty() || !running)
     {
-        ReportEditorScene(report, sourcePaths);
+        ReportEditorScene(report);
     }
     auto sceneStatus = running;
     if (sceneStatus)
@@ -629,7 +561,8 @@ void ReportEditorScene(const scene::SceneReport& report, const std::map<scene::A
         else
         {
             constexpr double kFrameSeconds = 1.0 / 60.0;
-            const auto tick = (*play)->Progress(kFrameSeconds);
+            const auto tick = inputs ? app::AdvanceInputSimulation(**play, kFrameSeconds, system, inputs->Context())
+                                     : (*play)->Progress(kFrameSeconds);
             if (!tick)
             {
                 sceneStatus = std::unexpected(tick.error());
@@ -657,54 +590,19 @@ void ReportEditorScene(const scene::SceneReport& report, const std::map<scene::A
         std::cerr << "Editor scene cleanup failed: domain=" << closed.error().Domain().Value()
                   << " code=" << closed.error().Code() << '\n';
     }
+    inputs.reset();
+    if (const auto released = stage.Close(); !released)
+    {
+        return released;
+    }
     if (sceneStatus && closed)
     {
-        std::cout << "Editor scene play completed: " << Utf8(*key) << '\n';
+        std::cout << "Editor scene play completed: " << Utf8(sceneKey) << '\n';
     }
     return sceneStatus ? closed : sceneStatus;
 }
-#endif
-
-#ifdef PG_PROJECT_DESKTOP_EDITOR
-[[nodiscard]] std::optional<std::vector<editor::DeclaredAsset>> ReadEditorAssets(const ProjectTable& source)
-{
-    using editor::AssetKind;
-    using Declaration = std::pair<std::string_view, AssetKind>;
-    constexpr std::array kFields{
-        Declaration{"assets.scenes", AssetKind::kScene},
-        Declaration{"assets.prefabs", AssetKind::kPrefab},
-        Declaration{"assets.meshes", AssetKind::kMesh},
-        Declaration{"assets.baseColorTextures", AssetKind::kTexture},
-    };
-    std::vector<editor::DeclaredAsset> assets;
-    for (const auto& [field, kind] : kFields)
-    {
-        const auto entries = source.at_path(field);
-        if (!entries)
-        {
-            continue;
-        }
-        const auto* array = entries.as_array();
-        if (array == nullptr)
-        {
-            return std::nullopt;
-        }
-        for (const auto& entry : *array)
-        {
-            const auto* table = entry.as_table();
-            auto key = table == nullptr ? entry.value<std::string>() : table->at_path("path").value<std::string>();
-            if (!key)
-            {
-                return std::nullopt;
-            }
-            assets.push_back({.Key = std::move(*key), .Kind = kind});
-        }
-    }
-    return assets;
-}
-
 [[nodiscard]] Status RunDesktopEditor(engine::EngineHost& host, const ProjectSelection& selection,
-                                      const fs::path& manifest, const ProjectTable& source, const fs::path& sceneKey)
+                                      const fs::path& manifest, const fs::path& sceneKey)
 {
     const auto invalid = std::unexpected(ecs::MakeEcsError(ecs::EcsError::kInvalidSceneRecipe));
     std::error_code error;
@@ -714,33 +612,33 @@ void ReportEditorScene(const scene::SceneReport& report, const std::map<scene::A
         std::cerr << "Could not resolve the project root\n";
         return invalid;
     }
-    const auto assets = editor::EditorAssetIndex::ResolveProjectAssets(directory);
-    if (!assets)
+    const bool author = UsesAuthorPolicy(directory);
+    auto schema = [&]
     {
-        std::cerr << "Assets must resolve inside the project root\n";
-        return invalid;
-    }
-    auto schema = ReadEditorSchema(source, *assets);
-    auto declarations = ReadEditorAssets(source);
-    if (!schema || !declarations)
-    {
-        std::cerr << "Invalid Editor project asset declarations\n";
-        return invalid;
-    }
+        if (!author)
+        {
+            return scene::BuiltinSceneSchema();
+        }
+        const auto policy =
+            asset_tools::ReadAuthorProject(manifest, directory / "AssetStage.json", PG_PROJECT_PLATFORM);
+        // 读取失败时保留编辑窗口，RefreshEditorAssets 会显示具体诊断。
+        return policy ? AuthorSchema(*policy) : scene::BuiltinSceneSchema();
+    }();
+    auto tools = editor::ConfiguredPreviewTools();
+    EditorStage stage(host, tools.Target);
     const editor::EditorProject project{
         .Directory = std::move(directory),
         .GameModule = selection.Owner,
-        .Schema = std::move(*schema),
-        .DeclaredAssets = std::move(*declarations),
+        .Schema = std::move(schema),
         .Renderer =
             {
                 .ShaderRoot = selection.ShaderRoot,
                 .ProjectName = selection.Name,
                 .ShaderFiles = selection.ShaderFiles,
-                .AssetRoot = selection.AssetRoot,
-                .AssetFiles = selection.AssetFiles,
             },
-        .Input = selection.Input,
+        .AuthorPolicy = author ? std::optional{fs::path{"AssetStage.json"}} : std::nullopt,
+        .Tools = std::move(tools),
+        .AssetAccess = &stage,
     };
     const auto key = Utf8(sceneKey);
     const auto result =
@@ -750,7 +648,8 @@ void ReportEditorScene(const scene::SceneReport& report, const std::map<scene::A
         const auto error = result.error();
         std::cerr << "Editor window failed: domain=" << error.Domain().Value() << " code=" << error.Code() << '\n';
     }
-    return result;
+    const auto closed = stage.Close();
+    return result ? closed : result;
 }
 #endif
 
@@ -815,24 +714,10 @@ void ReportEditorScene(const scene::SceneReport& report, const std::map<scene::A
     else
 #endif
     {
-        const auto recipe =
-            ReadGameSceneRecipe(selection.AssetFiles, sceneUtf8, [&](const std::string& member)
-                                { return ReadGameSceneFile(NativePath(selection.AssetRoot) / NativePath(member)); });
-        if (!recipe)
-        {
-            return std::unexpected(recipe.error());
-        }
 #ifdef PG_PROJECT_DESKTOP_SETTINGS
-        std::string diagnostic;
-        const auto mappings = ReadGameInput(selection, diagnostic);
-        if (!mappings)
-        {
-            std::println(stderr, "Game input {}: {}", selection.Name, diagnostic);
-            return std::unexpected(mappings.error());
-        }
-        game = run(*recipe, selection.AssetRoot, selection.AssetFiles, *mappings);
+        game = run({}, {}, {}, {});
 #else
-        game = run(*recipe, selection.AssetRoot, selection.AssetFiles);
+        game = run({}, {}, {});
 #endif
     }
     if (!game)
@@ -853,7 +738,7 @@ int LaunchProject(const fs::path& manifest, [[maybe_unused]] const fs::path& sce
                   [[maybe_unused]] const GameArguments* gameArgs = nullptr)
 {
     std::vector<module::ModuleLoadCandidate> modules;
-#ifdef PG_PROJECT_STAGE_STARTUP
+#if defined(PG_PROJECT_STAGE_STARTUP) && !defined(PG_PROJECT_DESKTOP_EDITOR)
     fs::path deploymentRoot;
     std::optional<deployment::DeploymentView> stageView;
 #endif
@@ -899,7 +784,7 @@ int LaunchProject(const fs::path& manifest, [[maybe_unused]] const fs::path& sce
         {
             return EXIT_FAILURE;
         }
-#ifdef PG_PROJECT_STAGE_STARTUP
+#if defined(PG_PROJECT_STAGE_STARTUP) && !defined(PG_PROJECT_DESKTOP_EDITOR)
         deploymentRoot = path.parent_path();
 #endif
     }
@@ -916,10 +801,6 @@ int LaunchProject(const fs::path& manifest, [[maybe_unused]] const fs::path& sce
 #ifdef PG_PROJECT_STAGE_STARTUP
         deploymentRoot = package.parent_path();
 #endif
-        if (!selection.Deployment && !selection.AssetRoot.empty())
-        {
-            selection.AssetRoot = Utf8(package.parent_path() / NativePath(selection.AssetRoot));
-        }
         const bool hasPackage = fs::exists(package, error);
 #if defined(PG_PROJECT_DESKTOP_SETTINGS) && !defined(PG_PROJECT_STATIC_CATALOG)
         if (!hasPackage)
@@ -938,7 +819,7 @@ int LaunchProject(const fs::path& manifest, [[maybe_unused]] const fs::path& sce
         }
     }
 #endif
-#ifdef PG_PROJECT_STAGE_STARTUP
+#if defined(PG_PROJECT_STAGE_STARTUP) && !defined(PG_PROJECT_DESKTOP_EDITOR)
     if (selection.Deployment)
     {
         std::string diagnostic;
@@ -977,7 +858,7 @@ int LaunchProject(const fs::path& manifest, [[maybe_unused]] const fs::path& sce
     {
         residentQueries = queries;
     }
-#ifdef PG_PROJECT_STAGE_STARTUP
+#if defined(PG_PROJECT_STAGE_STARTUP) && !defined(PG_PROJECT_DESKTOP_EDITOR)
     const auto stageQueries = StageQueries(queries);
     if (stageView)
     {
@@ -985,13 +866,22 @@ int LaunchProject(const fs::path& manifest, [[maybe_unused]] const fs::path& sce
     }
 #endif
 #ifdef PG_PROJECT_DESKTOP_EDITOR
-    const std::array editorQueries{
-        renderer::QueryRendererModule, input::QueryInputModule,        app::QueryApplicationModule,
-        ecs::QueryEcsModule,           editor::QuerySceneEditorModule, window::QueryWindowModule,
-    };
+    const auto editorQueries = StageQueries(std::array{
+        renderer::QueryRendererModule,
+        input::QueryInputModule,
+        app::QueryApplicationModule,
+        ecs::QueryEcsModule,
+        editor::QuerySceneEditorModule,
+        window::QueryWindowModule,
+    });
     if (desktopEdit)
     {
         residentQueries = editorQueries;
+    }
+    const auto headlessQueries = StageQueries(queries);
+    if (!desktopEdit && !scene.empty() && UsesAuthorPolicy(manifest.parent_path()))
+    {
+        residentQueries = headlessQueries;
     }
 #endif
 #endif
@@ -1057,13 +947,18 @@ int LaunchProject(const fs::path& manifest, [[maybe_unused]] const fs::path& sce
 #ifdef PG_PROJECT_DESKTOP_EDITOR
         if (desktopEdit && source)
         {
-            return RunDesktopEditor(host, selection, manifest, source->table(), scene);
+            return RunDesktopEditor(host, selection, manifest, scene);
         }
-#endif
         if (!scene.empty() && source)
         {
-            return RunEditorScene(host, selection.Owner, manifest, source->table(), scene);
+            return RunEditorScene(host, selection.Owner, manifest, scene);
         }
+#else
+        if (!scene.empty())
+        {
+            return std::unexpected(ecs::MakeEcsError(ecs::EcsError::kInvalidSceneRecipe));
+        }
+#endif
 #endif
         return {};
     };

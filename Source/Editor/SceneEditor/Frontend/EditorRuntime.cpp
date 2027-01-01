@@ -1,8 +1,14 @@
 #include "EditorRuntime.h"
+#ifdef PG_EDITOR_ASSET_OBSERVATION
+#include <EditorAssetObservation.h>
+#include <cstdio>
+#include <print>
+#endif
 #include "DesktopDrawable.h"
 #include "DesktopEvents.h"
 #include "DesktopInput.h"
 #include "DesktopSurface.h"
+#include "EditorAssetAccess.h"
 #include "EditorInput.h"
 #include "EditorOverlay.h"
 #include "EditorPanels.h"
@@ -12,16 +18,23 @@
 #include "EditorScenePreview.h"
 #include "GamepadSource.h"
 #include "PlayInput.h"
+#include "PreviewWorker.h"
 #include "RendererShutdown.h"
 #include "SceneEditor.h"
+#include "SceneEditorModule.h"
 #include "WindowController.h"
+#include <AssetIdentity.h>
+#include <AssetUpdate.h>
+#include <AuthorScene.h>
 #include <EditorAssetIndex.h>
 #include <Error.h>
 #include <HostOperation.h>
+#include <HostServiceAccess.h>
 #include <InputEvent.h>
 #include <LogConfig.h>
 #include <ModuleError.h>
 #include <PanguPlatform.h>
+#include <PreviewBuildQueue.h>
 #if PG_PLATFORM_LINUX
 #include "LinuxGamepad.h" // IWYU pragma: keep
 #elif PG_PLATFORM_MACOS
@@ -37,6 +50,7 @@
 #include <SceneDocumentSession.h>
 #include <SceneGraph.h>
 #include <ScenePlaySession.h>
+#include <SceneWorkspace.h>
 #include <ScopeIdentity.h>
 #include <Window.h>
 #include <WindowTypes.h>
@@ -53,6 +67,7 @@
 #include <thread>
 #include <utility>
 #include <variant>
+#include <vector>
 
 namespace pg::editor
 {
@@ -138,16 +153,24 @@ struct EditorRuntime::State
     EditorWindowDriver Driver{Window, Platform};
     app::detail::DesktopInput Desktop;
     app::detail::PlatformGamepadSource Pads;
-    PlayInput Input{Host, Desktop, Project, [this](std::string_view name) { return ReadPlayAsset(Project, name); }};
+    PlayInput Input{Host, Desktop, Project};
     EditorRouter Router{Desktop, Platform, Input};
     EditorPlay& Play{Input.Play()};
     window::Point Pointer{};
     unsigned Dockspace{};
     EditorPlay::Clock::time_point LastFrame{EditorPlay::Clock::now()};
     EditorAssetIndex Assets;
+    SceneWorkspace EmptyWorkspace{Project.Schema};
     EditorPanels Panels;
     EditorOverlay Overlay;
     SceneDocumentSession Documents{Host, Assets, Project.Directory, Project.Schema, Project.GameModule};
+    std::optional<PreviewMonitor> Builds;
+    PreviewDelivery Delivery;
+    std::string StageDiagnostic;
+    bool HasStage{};
+    bool Rebind{};
+    std::optional<std::uint64_t> RootsRevision;
+    std::vector<asset_tools::ProductId> Roots;
     EditorScenePreview Preview;
     EditorScenePreview Game;
     engine::HostOperationReport HostReport;
@@ -158,6 +181,10 @@ struct EditorRuntime::State
     std::uint64_t SyncedDevice{};
     bool GraphicsUnavailable{};
     bool RestartRenderer{};
+#ifdef PG_EDITOR_ASSET_OBSERVATION
+    observation::Probe Probe{Project.Directory};
+    std::string Diagnostic;
+#endif
 
     State(engine::EngineHost& host, window::Window& window, RendererSession& session,
           app::detail::DesktopEvents& events, EditorPlatform& platform, const EditorProject& project,
@@ -170,6 +197,83 @@ struct EditorRuntime::State
         , Project(project)
         , RenderDevice(renderDevice)
     {
+        Panels.BindAssets(Project.AssetAccess);
+    }
+
+    void PumpBuilds()
+    {
+        if (!Builds)
+        {
+            if ((Assets.Author() == nullptr) && !Assets.Disk().Stale)
+            {
+                return;
+            }
+            auto pin = engine::detail::HostResourceAccess::TryPin(Host, kSceneEditorModuleId);
+            if (!pin)
+            {
+                return;
+            }
+            Builds.emplace(Project.Directory, Project.AuthorPolicy.value_or("AssetStage.json"), Project.Tools,
+                           task::TaskProtection{{}, std::move(*pin)});
+        }
+        const auto* scene = Documents.Play();
+        const auto revision = (scene != nullptr) ? scene->PreviewRevision() : EmptyWorkspace.Revision();
+        if (RootsRevision != revision)
+        {
+            Roots = PreviewRoots(Documents.AuthoringScene());
+            RootsRevision = revision;
+        }
+        const auto epoch = Assets.Epoch();
+        auto result = Builds->Pump(Assets, revision, Roots, Documents.IsDirty());
+#ifdef PG_EDITOR_ASSET_OBSERVATION
+        if (result)
+        {
+            Probe.Published(*result);
+        }
+        if (Probe.CloseWhileBuilding && PreviewMonitorTestAccess::Building(*Builds))
+        {
+            std::println("editor close while building");
+            Play.RequestClose(Documents);
+        }
+#endif
+        if (auto* access = Project.AssetAccess; access != nullptr)
+        {
+            const auto device = Session.OverlayDeviceGeneration();
+            const auto delivery = Delivery.Pump(
+                *access, std::move(result), device,
+                [this, device](const PreviewResult& candidate)
+                {
+                    const auto* active = Documents.Play();
+                    const auto current = active != nullptr ? active->PreviewRevision() : EmptyWorkspace.Revision();
+                    return Builds && candidate.Stamp.Revision == current && !RestartRenderer &&
+                           !Session.DeviceLostError() && Session.OverlayDeviceGeneration() == device &&
+                           Builds->ValidateDelivery(Assets, candidate);
+                },
+                &Assets);
+            if (delivery)
+            {
+                const auto& report = *delivery;
+                if (!report)
+                {
+                    StageDiagnostic = std::format("Preview package rejected (code={})", report.error().Code());
+                }
+                else
+                {
+                    Rebind = !HasStage;
+                    HasStage = true;
+                    SyncedRevision = 0;
+                    const auto rejected =
+                        std::ranges::count(report->Groups, false, &asset::UpdateGroupReport::Accepted);
+                    StageDiagnostic = rejected != 0
+                                          ? std::format("Preview kept previous assets for {} groups", rejected)
+                                          : std::string{};
+                }
+            }
+        }
+        if (Assets.Epoch() != epoch && !Assets.Disk().Stale)
+        {
+            Panels.ShowRefreshResult();
+        }
     }
 
     [[nodiscard]] pg::Status Stop()
@@ -178,7 +282,12 @@ struct EditorRuntime::State
         {
             return detached;
         }
-        return Input.FinishStop(*Documents.Play(), HostReport);
+        const auto stopped = Input.FinishStop(*Documents.Play(), HostReport);
+        if (stopped)
+        {
+            Delivery.ConsumerExited();
+        }
+        return stopped;
     }
 };
 
@@ -301,6 +410,7 @@ Result<std::optional<EditorFrame>> EditorRuntime::NextFrame()
                 Data.Surface.reset();
                 Data.RestartRenderer = false;
                 Data.PreviewScope = {};
+                Data.Delivery.ConsumerExited();
                 if (Data.Play.Mode() == EditorPlay::State::kPlaying)
                 {
                     [[maybe_unused]] const auto bound = Data.Game.Bind(Data.Host, Data.Session, Data.GameScope);
@@ -348,17 +458,27 @@ Result<std::optional<EditorFrame>> EditorRuntime::NextFrame()
                 }
                 continue;
             }
+            Data.PumpBuilds();
             auto* scene = Data.Documents.Play();
             const auto scope = scene != nullptr ? scene->PreviewReport().World : module::ScopeHandle{};
             const auto retired = [&] -> pg::Status
             {
-                if (Data.PreviewScope != scope)
+                if (Data.Rebind && Data.Play.Mode() == EditorPlay::State::kPlaying)
+                {
+                    if (const auto detached = Data.Game.Detach(Data.Session); !detached)
+                    {
+                        return detached;
+                    }
+                    [[maybe_unused]] const auto bound = Data.Game.Bind(Data.Host, Data.Session, Data.GameScope);
+                }
+                if (Data.PreviewScope != scope || Data.Rebind)
                 {
                     if (const auto detached = Data.Preview.Detach(Data.Session); !detached)
                     {
                         return detached;
                     }
                     Data.PreviewScope = scope;
+                    Data.Rebind = false;
                     if (scope.IsValid())
                     {
                         [[maybe_unused]] const auto bound = Data.Preview.Bind(Data.Host, Data.Session, scope);
@@ -379,7 +499,24 @@ Result<std::optional<EditorFrame>> EditorRuntime::NextFrame()
             const auto device = Data.Session.OverlayDeviceGeneration();
             std::string viewDiagnostic;
             std::optional<SceneId> drawable;
-            if (scene != nullptr && Data.Play.Mode() == EditorPlay::State::kPlaying)
+            if (scene != nullptr && Data.Play.Mode() == EditorPlay::State::kPlaying && Data.Input.Starting())
+            {
+                // 冷产品可能在首次绑定时才报告失败。严格启动不能把 GPU 替代项算作就绪。
+                const auto synced = Data.Game.Sync(Data.Session, scene->PlayWorld(), false);
+                Data.Play.ResetClock();
+                if (synced && Data.Input.ConfirmStartup(*scene, Data.Game.ProductsReady(), Data.Game.Substitutions()))
+                {
+                    drawable = Data.Game.Drawable();
+                    viewDiagnostic = Data.Game.Diagnostic();
+                }
+                else if (synced || (!IsBusy(synced.error()) && !Data.Session.DeviceLostError()))
+                {
+                    Data.Panels.ShowPlayDiagnostic("Could not start Play. " + Data.Input.Diagnostic() + "\n" +
+                                                   Data.Game.Diagnostic());
+                    Data.Play.RequestStop();
+                }
+            }
+            else if (scene != nullptr && Data.Play.Mode() == EditorPlay::State::kPlaying)
             {
                 const auto stepped = Data.Input.Step(*scene, EditorPlay::Clock::now());
                 if (!stepped)
@@ -390,7 +527,7 @@ Result<std::optional<EditorFrame>> EditorRuntime::NextFrame()
 
                 if (Data.Play.Mode() == EditorPlay::State::kPlaying)
                 {
-                    [[maybe_unused]] const auto synced = Data.Game.Sync(Data.Session, scene->PlayWorld());
+                    [[maybe_unused]] const auto synced = Data.Game.Sync(Data.Session, scene->PlayWorld(), false);
                     drawable = Data.Game.Drawable();
                     viewDiagnostic = Data.Game.Diagnostic();
                 }
@@ -398,6 +535,22 @@ Result<std::optional<EditorFrame>> EditorRuntime::NextFrame()
             else if (scene != nullptr && Data.Play.Mode() == EditorPlay::State::kEditing)
             {
                 viewDiagnostic = SceneDiagnostic(Data.Assets, scene->PreviewReport(), Data.Preview.Diagnostic());
+            }
+            if (Data.Builds && !Data.Builds->Diagnostic().empty())
+            {
+                if (!viewDiagnostic.empty())
+                {
+                    viewDiagnostic += '\n';
+                }
+                viewDiagnostic += Data.Builds->Diagnostic();
+            }
+            if (!Data.StageDiagnostic.empty())
+            {
+                if (!viewDiagnostic.empty())
+                {
+                    viewDiagnostic += '\n';
+                }
+                viewDiagnostic += Data.StageDiagnostic;
             }
 #if PG_PLATFORM_MACOS
             if (const auto& platformDiagnostic = Data.Platform.Diagnostic(); !platformDiagnostic.empty())
@@ -411,21 +564,42 @@ Result<std::optional<EditorFrame>> EditorRuntime::NextFrame()
 #endif
 
             const auto now = EditorPlay::Clock::now();
+#ifdef PG_EDITOR_ASSET_OBSERVATION
+            Data.Probe.Input();
+            if (!Data.Probe.Control.empty() &&
+                (scene == nullptr || !Data.Probe.Replay(*scene, Data.Input, Data.Desktop)))
+            {
+                std::println(stderr, "Editor fixed-step observation failed");
+                Data.Play.RequestClose(Data.Documents);
+            }
+            Data.Diagnostic = viewDiagnostic;
+#endif
             Data.Platform.NewFrame(metrics, std::chrono::duration<float>(now - Data.LastFrame).count());
             Data.LastFrame = now;
             Data.Dockspace = Data.Panels.Draw(Data.Assets, &Data.Documents, viewDiagnostic, Data.Play.Mode(),
-                                              Data.Play.ConfirmingClose());
+                                              Data.Play.ConfirmingClose(), &Data.EmptyWorkspace);
+#ifdef PG_EDITOR_ASSET_OBSERVATION
+            Data.Probe.MarkFrame();
+#endif
             ImGui::Render();
 
-            if (scene != nullptr && Data.Play.Mode() == EditorPlay::State::kEditing)
+            if (scene != nullptr &&
+                (Data.Play.Mode() == EditorPlay::State::kEditing || Data.Play.Mode() == EditorPlay::State::kPlaying))
             {
                 if (Data.SyncedRevision != scene->PreviewRevision() || Data.SyncedDevice != device)
                 {
-                    [[maybe_unused]] const auto synced = Data.Preview.Sync(Data.Session, scene->PreviewWorld());
-                    Data.SyncedRevision = scene->PreviewRevision();
-                    Data.SyncedDevice = device;
+                    const auto synced = Data.Preview.Sync(Data.Session, scene->PreviewWorld());
+                    // 首次同步可能仍在等待共享读取或设备上传，下一帧继续推进。
+                    if (synced || !IsBusy(synced.error()))
+                    {
+                        Data.SyncedRevision = scene->PreviewRevision();
+                        Data.SyncedDevice = device;
+                    }
                 }
-                drawable = Data.Preview.Drawable();
+                if (Data.Play.Mode() == EditorPlay::State::kEditing)
+                {
+                    drawable = Data.Preview.Drawable();
+                }
             }
 
             const auto& drawData = *ImGui::GetDrawData();
@@ -450,7 +624,18 @@ Result<std::optional<EditorFrame>> EditorRuntime::NextFrame()
 
 std::optional<FrameResult> EditorRuntime::Present(const EditorFrame& prepared)
 {
+#ifdef PG_EDITOR_ASSET_OBSERVATION
+    auto primary = prepared.Drawable;
+    std::optional<SceneId> right;
+    if (Data.Play.Mode() == EditorPlay::State::kPlaying && primary && Data.Preview.Drawable())
+    {
+        right = primary;
+        primary = Data.Preview.Drawable();
+    }
+    const auto frame = Session().PresentOverlay(primary, prepared.View, kSceneBackground, prepared.Draw, right);
+#else
     const auto frame = Session().PresentOverlay(prepared.Drawable, prepared.View, kSceneBackground, prepared.Draw);
+#endif
     if (!frame)
     {
         RetryGraphics(frame.error());
@@ -459,6 +644,21 @@ std::optional<FrameResult> EditorRuntime::Present(const EditorFrame& prepared)
     if (*frame == FrameResult::kPresentRequested)
     {
         Data.Overlay.ConfirmPresented();
+#ifdef PG_EDITOR_ASSET_OBSERVATION
+        const auto playing = right ? Data.GameScope : module::ScopeHandle{};
+        Data.Probe.Presented(*Data.Project.AssetAccess, Data.PreviewScope, playing, prepared.View,
+                             Session().OverlayDeviceGeneration(),
+                             Data.Preview.ProductsReady() && (!right || Data.Game.ProductsReady()),
+                             Data.Documents.IsDirty(), Data.Diagnostic, Data.Documents.Key());
+        if (std::exchange(Data.Probe.Reopen, false))
+        {
+            RequestRestart();
+        }
+        if (Data.Probe.Closing)
+        {
+            Data.Play.RequestClose(Data.Documents);
+        }
+#endif
         if (Data.GraphicsUnavailable)
         {
             [[maybe_unused]] const auto renamed = Data.Window.Apply(0, std::string{kWindowTitle});
@@ -475,6 +675,7 @@ void EditorRuntime::ApplyActions(FrameResult frame)
 {
     auto* scene = Data.Documents.Play();
     const auto action = Data.Panels.TakePlayAction();
+    const auto inspection = Data.Panels.TakeInspectorAction();
     const auto refresh = Data.Panels.TakeRefreshRequest();
     const auto open = Data.Panels.TakeOpenRequest();
     const auto closeChoice = Data.Panels.TakeCloseChoice();
@@ -488,7 +689,26 @@ void EditorRuntime::ApplyActions(FrameResult frame)
     }
     if (refresh)
     {
-        Data.Panels.ShowRefreshResult(Data.Assets.RefreshProject(Data.Project.Directory, Data.Project.DeclaredAssets));
+        RefreshEditorAssets(Data.Project, Data.Assets, Data.Panels);
+    }
+    if (inspection.Retry && Data.Project.AssetAccess != nullptr)
+    {
+        if (inspection.Failure)
+        {
+            const auto retried = Data.Project.AssetAccess->Retry(*inspection.Failure);
+            Data.StageDiagnostic = retried ? std::string{} : "Unable to retry this read. Check the source and rebuild.";
+        }
+        else if (Data.Builds)
+        {
+            Data.Delivery.ConsumerExited();
+            Data.Builds->Wake();
+        }
+        Data.SyncedRevision = 0;
+    }
+    if (Data.Play.Mode() == EditorPlay::State::kEditing && Data.Assets.Author() != nullptr)
+    {
+        auto* workspace = Data.Documents.Workspace();
+        Data.Panels.Browser().Pump(Data.Assets, workspace != nullptr ? *workspace : Data.EmptyWorkspace);
     }
     if (action && scene != nullptr)
     {
@@ -503,11 +723,20 @@ void EditorRuntime::ApplyActions(FrameResult frame)
         else
         {
             scene::SceneReport report;
+            if (*action == PlayAction::kAllowFallback)
+            {
+                Data.Input.AllowFallbackOnce();
+            }
             if (const auto started = Data.Router.StartPlay(*scene, report, EditorPlay::Clock::now()); started)
             {
-                Data.Panels.ShowPlayDiagnostic({});
+                Data.Panels.ShowPlayDiagnostic(Data.Input.Diagnostic());
                 Data.GameScope = report.World;
-                [[maybe_unused]] const auto bound = Data.Game.Bind(Data.Host, Data.Session, Data.GameScope);
+                if (const auto bound = Data.Game.Bind(Data.Host, Data.Session, Data.GameScope); !bound)
+                {
+                    Data.Panels.ShowPlayDiagnostic(
+                        PlayError("Could not bind Play for", Data.Documents.Key(), bound.error()));
+                    Data.Play.RequestStop();
+                }
                 Data.Play.ResetClock();
             }
             else
@@ -522,7 +751,15 @@ void EditorRuntime::ApplyActions(FrameResult frame)
     }
     if (open)
     {
-        Data.Panels.ShowOpenResult(open->Key, Data.Documents.OpenScene(open->Key, open->Choice));
+        const auto result = Data.Documents.OpenScene(open->Key, open->Choice);
+        if (result.State == EditorOpenState::kOpened && Data.Builds)
+        {
+            Data.Builds->NewSession();
+            Data.Delivery.Reset();
+            Data.StageDiagnostic.clear();
+            Data.RootsRevision.reset();
+        }
+        Data.Panels.ShowOpenResult(open->Key, result);
     }
 }
 
@@ -538,7 +775,11 @@ namespace
     {
         return bound;
     }
-    state.Panels.ShowRefreshResult(state.Assets.RefreshProject(state.Project.Directory, state.Project.DeclaredAssets));
+    RefreshEditorAssets(project, state.Assets, state.Panels);
+    if (!state.EmptyWorkspace.BindAssetEditHost(project.Directory) && state.Assets.Author() != nullptr)
+    {
+        state.Panels.ShowAuthorError("Project Assets is unavailable for editing. Browsing remains available.");
+    }
     if (initialScene)
     {
         state.Panels.ShowOpenResult(*initialScene, state.Documents.OpenScene(*initialScene, DirtyChoice::kAsk));
@@ -546,6 +787,11 @@ namespace
 
     EditorRuntime runtime(state);
     const auto run = RunEditorLoop(runtime);
+    const auto drained = state.Builds ? state.Builds->Close() : pg::Status{};
+#ifdef PG_EDITOR_ASSET_OBSERVATION
+    std::println("editor drained={}", drained.has_value());
+#endif
+    state.Delivery.Reset();
     state.Play.RequestStop();
     const auto closed = [&] -> pg::Status
     {
@@ -586,6 +832,10 @@ namespace
     if (!run)
     {
         return run;
+    }
+    if (!drained)
+    {
+        return drained;
     }
     return retired ? detached : retired;
 }

@@ -156,7 +156,7 @@ PluginCollaboration 真实筛选 `^MyGamePluginCollaborationTests[.]` 并执行 
 
 | 旧位置与输入 | 接收检查与实际结果 |
 | --- | --- |
-| ExternalSwitch 的共享 Editor 和实际项目清单 | CheckSharedEditorBuild 枚举并实际启动各项目，切换前后的宿主时间戳、Ninja 动作与编译数据库相同。接收夹具按宿主查找规则生成 Project.run.json。合法 X2 清单通过，注入 OriginGame DLL 引用时拒绝。 |
+| ExternalSwitch 的共享 Editor 和实际项目清单 | CheckSharedEditorBuild 枚举并实际启动各项目，切换前后的宿主时间戳、Ninja 动作与编译数据库相同。接收夹具按宿主查找规则生成 ProjectRun.json。合法 X2 清单通过，注入 OriginGame DLL 引用时拒绝。 |
 | NativeTargets 的 Game、Editor 和显式清单 | CheckNativeProjectTargets 检查碰撞名称与 OFF 模块、目标隔离和产物。增加 Additional.cpp 生成对象，删除后退出 Ninja 图。相邻 X2Game 带编译错误时单选 Origin 通过，构建整个 Editor 命中 X2_neighbor_must_fail。Custom.toml 从 Before 改为 After 后编出新模块。 |
 | IncrementalBuild 的私有翻译单元、插件和链接模式 | CheckPluginBuildReuse 在同一目录往返 Modular → Monolithic → Modular。未消费或禁用的插件源码变更仍为 no-op，已消费源码变更只影响 Gameplay。工具失效及插件规模仍在旧项。 |
 | Windows SharedEditor、SharedGame 的产品增量 | CheckWritableEditorBuild 核对源码修改、真实激活、未变的相邻 DLL 和宿主时间戳，以及公开头的跨图重编。CheckGameBuildInputs 分别验证 C++ 和 Shader 的内容散列、另一侧时间戳和相邻项目产物。 |

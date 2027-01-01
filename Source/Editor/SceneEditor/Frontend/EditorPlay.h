@@ -21,6 +21,7 @@ class DesktopInput;
 }
 namespace pg::editor
 {
+struct PlaySnapshot;
 class EditorPlay final
 {
 public:
@@ -59,7 +60,8 @@ public:
 
 private:
     friend class PlayInput;
-    [[nodiscard]] pg::Status Start(ScenePlaySession& session, scene::SceneReport& report, Clock::time_point now);
+    [[nodiscard]] pg::Status Start(ScenePlaySession& session, scene::SceneReport& report, Clock::time_point now,
+                                   PlaySnapshot& prepared);
     void EndInput();
     void ResumeEditor();
     enum class Close : std::uint8_t

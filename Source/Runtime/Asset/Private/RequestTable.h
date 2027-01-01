@@ -4,6 +4,7 @@
 #include "UpdateGroup.h"
 #include <AssetLoadHandle.h>
 #include <AssetManager.h>
+#include <ModuleCodePin.h>
 #include <ModuleIdentity.h>
 #include <Result.h>
 #include <cstddef>
@@ -71,11 +72,13 @@ public:
     RequestTable(RequestTable&&) = delete;
     RequestTable& operator=(RequestTable&&) = delete;
 
-    [[nodiscard]] Status AddParticipant(ProductId id, std::shared_ptr<UpdateParticipant> participant);
+    [[nodiscard]] Status AddParticipant(ProductId id, std::shared_ptr<UpdateParticipant> participant,
+                                        module::ModuleCodePin protection);
+    [[nodiscard]] Status RemoveParticipant(ProductId id, const std::shared_ptr<UpdateParticipant>& participant);
     [[nodiscard]] Status SetGroupParticipant(std::weak_ptr<GroupParticipant> participant);
     [[nodiscard]] Result<BlockLease> ReopenBlock(ProductId id);
-    [[nodiscard]] Result<UpdateTicket> PrepareUpdate(AssetSource source, UpdateReason reason);
-    [[nodiscard]] Status FinishUpdate(const UpdateTicket& ticket, bool commit);
+    [[nodiscard]] Result<UpdateTicket> PrepareUpdate(AssetSource source, UpdateReason reason, UpdateReport& failure);
+    [[nodiscard]] Status FinishUpdate(const UpdateTicket& ticket, UpdateReport* report);
     [[nodiscard]] Result<ClientId> OpenClient();
     [[nodiscard]] Status CloseClient(const ClientId& client);
     [[nodiscard]] Status BeginClose();
@@ -86,10 +89,11 @@ public:
     [[nodiscard]] Result<External> LoadSynchronous(LoadSpec spec, const std::type_info& type);
     [[nodiscard]] Result<std::size_t> Pump(std::size_t limit);
     [[nodiscard]] bool ShouldRefreshFailure(const LoadReport& failure) const;
+    [[nodiscard]] AssetStats Inspect() const;
 
 private:
     [[nodiscard]] Status CheckUpdate() const;
-    void StopUpdates();
+    void StopUpdates(module::ModuleId provider = {});
     void ReleaseInputs();
     void RevokeLocked(module::ModuleId provider, const std::set<ProductId>* affected,
                       std::vector<std::unique_ptr<Delivery>>& revoked);

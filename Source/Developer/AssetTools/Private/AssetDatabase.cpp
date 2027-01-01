@@ -72,8 +72,8 @@ using Json = nlohmann::json;
 using Bytes = std::vector<std::uint8_t>;
 
 // 解析语义变更时升级规则版本。磁盘布局独立演进。
-constexpr std::uint64_t kFormatVersion = 2;
-constexpr std::uint64_t kAnalysisVersion = 1;
+constexpr std::uint64_t kFormatVersion = 4;
+constexpr std::uint64_t kAnalysisVersion = 2;
 constexpr std::size_t kMaxFileBytes = 16UZ * 1024UZ * 1024UZ;
 constexpr std::size_t kMaxStringBytes = 64UZ * 1024UZ;
 constexpr std::size_t kMaxCollectionSize = 64UZ * 1024UZ;
@@ -281,10 +281,15 @@ template <typename Tag>
     {
         inputs.push_back(Row(EncodeStamp(input.File), input.Location));
     }
+    auto settings = Json::array();
+    for (const auto& size : analysis.SettingsTrace)
+    {
+        settings.push_back(EncodeSettings({.MaxSize = size}));
+    }
     return Row(EncodeStamp(record.Source), record.Configuration, EncodeId(analysis.Id),
                std::to_underlying(analysis.Kind), analysis.Version, analysis.Tags, analysis.Importer,
-               EncodeSettings(analysis.EffectiveSettings), EncodeOptional(analysis.NextSubId), std::move(products),
-               std::move(references), std::move(inputs),
+               std::move(settings), EncodeOptional(analysis.NextSubId), std::move(products), std::move(references),
+               std::move(inputs),
                analysis.Scene ? scene::detail::EncodeSceneDocumentValue(*analysis.Scene) : Json(nullptr),
                analysis.Mapping ? EncodeMapping(*analysis.Mapping) : Json(nullptr));
 }
@@ -689,11 +694,20 @@ template <typename Value>
         !Decode(row.at(1), record.Configuration) || !Decode(row.at(2), analysis.Id) ||
         !Decode(row.at(3), analysis.Kind) || !Decode(row.at(4), analysis.Version) ||
         !Decode(row.at(5), analysis.Tags) || !Decode(row.at(6), analysis.Importer) ||
-        !Decode(row.at(7), analysis.EffectiveSettings.MaxSize) || !Decode(row.at(8), analysis.NextSubId) ||
+        !Decode(row.at(7), analysis.SettingsTrace) || !Decode(row.at(8), analysis.NextSubId) ||
         !Decode(row.at(9), analysis.Products) || !Decode(row.at(10), analysis.References) ||
         !Decode(row.at(11), record.Inputs))
     {
         return false;
+    }
+    if (!analysis.SettingsTrace.empty())
+    {
+        if (std::ranges::adjacent_find(analysis.SettingsTrace, std::greater_equal{}, &TextureSizeSetting::Layer) !=
+            analysis.SettingsTrace.end())
+        {
+            return false;
+        }
+        analysis.EffectiveSettings.MaxSize = analysis.SettingsTrace.back();
     }
     analysis.Key = record.Source.Key;
     if (!row.at(12).is_null())

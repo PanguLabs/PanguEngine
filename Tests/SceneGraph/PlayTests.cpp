@@ -53,7 +53,7 @@ const ResolvedTarget kRightWall{.Instance = {}, .Object = {.Placements = {kRight
 const ResolvedTarget kDockNode{.Instance = {}, .Object = {.Placements = {}, .Node = {.Low = 0x101}}};
 const ResolvedTarget kAnnexPier{.Instance = {kAnnex}, .Object = {.Placements = {}, .Node = kPier}};
 const auto kDockingAssets = std::filesystem::path{__FILE__}.parent_path() / "Fixtures/Docking/Assets";
-const auto kEngineFile = kDockingAssets / "Prefabs/engine.prefab.json";
+const auto kEngineFile = kDockingAssets / "Prefabs/engine.prefab";
 const FieldKey kWallTransform{
     .Object = {.Placements = {}, .Node = kWall},
     .Component = kSceneSpatialComponent,
@@ -71,8 +71,8 @@ class Play : public testing::Test
 protected:
     void SetUp() override
     {
-        ASSERT_TRUE(EditWorkspace.Register(kDock, kDockingAssets / "Scenes/dock.scene.json"));
-        ASSERT_TRUE(EditWorkspace.Register(kShip, kDockingAssets / "Prefabs/ship.prefab.json"));
+        ASSERT_TRUE(EditWorkspace.Register(kDock, kDockingAssets / "Scenes/dock.scene"));
+        ASSERT_TRUE(EditWorkspace.Register(kShip, kDockingAssets / "Prefabs/ship.prefab"));
         ASSERT_TRUE(EditWorkspace.Register(kEngine, kEngineFile));
         ASSERT_TRUE(ecs::test::StartEcsHost(TestHost, OperationReport));
     }
@@ -130,11 +130,11 @@ protected:
             .Overrides = {},
         });
         ASSERT_TRUE(bytes);
-        std::ofstream output("annex.scene.json", std::ios::binary);
+        std::ofstream output("annex.scene", std::ios::binary);
         output << *bytes;
         output.close();
         ASSERT_TRUE(output);
-        ASSERT_TRUE(EditWorkspace.Register(kSeparate, "annex.scene.json"));
+        ASSERT_TRUE(EditWorkspace.Register(kSeparate, "annex.scene"));
     }
 
     engine::EngineHost& Host() { return TestHost; }
@@ -263,17 +263,18 @@ TEST_F(Play, CrossDocumentUndoKeepsPreviewIdentity)
             {
                 {.Document = kDock,
                  .Change = SetField{.Key = kLeftWallMaterial,
-                                    .Value = {.Type = kSceneResourceKeyType, .Data = R"("Textures/changed.png")"}}},
+                                    .Value = {.Type = kSceneResourceKeyType,
+                                              .Data = R"({"asset":"00000000000000000000000000006000","subId":0})"}}},
                 {.Document = kEngine,
                  .Change = SetField{.Key = kWallTransform,
                                     .Value = {.Type = kSceneAffineType, .Data = "[1,0,0,0,0,1,0,0,0,0,1,0,0,5,0,1]"}}},
             },
     }));
-    EXPECT_EQ(Material(**edit, *left), "Textures/changed.png");
+    EXPECT_EQ(Material(**edit, *left), R"({"asset":"00000000000000000000000000006000","subId":0})");
     EXPECT_NEAR(Height(**edit, *left), 5., 1.e-8);
     ASSERT_TRUE(Workspace().Undo());
     EXPECT_EQ(Session().FindPreview(kLeftWall), left);
-    EXPECT_EQ(Material(**edit, *left), "Textures/tile.png");
+    EXPECT_EQ(Material(**edit, *left), R"({"asset":"00000000000000000000000000006001","subId":0})");
     EXPECT_NEAR(Height(**edit, *left), 0.25, 1.e-8);
     ASSERT_TRUE(Session().RequestPlay());
     ASSERT_TRUE(Session().PumpPlay(Report()));

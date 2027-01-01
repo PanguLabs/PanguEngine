@@ -16,18 +16,21 @@
 #include <SceneBuiltinSchema.h>
 #include <SceneContentTypes.h>
 #include <algorithm>
+#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <memory>
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <set>
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -265,46 +268,7 @@ class SceneInputs final : public scene::ContentSource
 {
 public:
     std::map<AssetId, scene::SceneDocument> Documents;
-    std::map<std::string, const ReferenceSite*, std::less<>> Sites;
-
-    void MarkResources(scene::SceneDocument& document, const SourceAnalysis& analysis)
-    {
-        std::map<scene::FieldKey, const ReferenceSite*> fields;
-        for (const auto& site : analysis.References)
-        {
-            if (site.TargetKind == ReferenceTargetKind::kProduct)
-            {
-                fields.emplace(site.Field, &site);
-            }
-        }
-        const auto mark = [&](scene::FieldValue& value, const scene::FieldKey& field)
-        {
-            const auto site = fields.find(field);
-            if (site != fields.end())
-            {
-                const auto token = std::to_string(Sites.size());
-                Sites.emplace(token, site->second);
-                value.Data = '"' + token + '"';
-            }
-        };
-        for (auto& node : document.Nodes)
-        {
-            for (auto& component : node.Components)
-            {
-                for (auto& field : component.Fields)
-                {
-                    mark(field.Value,
-                         {.Object = {.Placements = {}, .Node = node.Id}, .Component = component.Id, .Field = field.Id});
-                }
-            }
-        }
-        for (auto& overrideRecord : document.Overrides)
-        {
-            auto key = overrideRecord.Key;
-            key.Object.Placements.insert(key.Object.Placements.begin(), overrideRecord.TopPlacement);
-            mark(overrideRecord.OriginalValue, key);
-        }
-    }
+    std::vector<ReferenceSite> Sites;
 
     [[nodiscard]] std::expected<scene::SceneDocument, scene::ContentIssue> Read(AssetId asset) override
     {
@@ -320,18 +284,11 @@ public:
     }
 };
 
-[[nodiscard]] Result<void> BindSceneResources(BuildScene& scene, const SceneInputs& source, const BuildTask& task)
+template <class Bind>
+[[nodiscard]] Result<void> BindResources(scene::SceneRecipe& recipe, std::span<const ReferenceSite> sites, bool cooking,
+                                         Bind bind)
 {
-    std::map<GraphLocation, const PlannedReference*> references;
-    for (const auto& reference : task.Outputs.front().References)
-    {
-        if (!references.emplace(reference.Edge.Location, &reference).second)
-        {
-            return Invalid(AssetIssueCategory::kDuplicateIdentity, reference.Edge.Location.Key,
-                           reference.Edge.Location.Pointer, "同一合成位置存在多个资源引用");
-        }
-    }
-    for (auto& instance : scene.Recipe.Instances)
+    for (auto& instance : recipe.Instances)
     {
         for (auto& node : instance.Nodes)
         {
@@ -347,37 +304,69 @@ public:
                         fields.push_back(std::move(field));
                         continue;
                     }
-                    const auto site = source.Sites.find(key->Value);
-                    if (site == source.Sites.end())
+                    std::size_t position{};
+                    const auto* end = std::to_address(key->Value.end());
+                    const auto parsed = std::from_chars(key->Value.data(), end, position);
+                    if (parsed.ec != std::errc{} || parsed.ptr != end || position >= sites.size())
                     {
-                        return Invalid(AssetIssueCategory::kUnresolvedReference, task.SourceKey, {},
-                                       "合成后的资源位置缺少快照中的作者引用");
+                        return Invalid(AssetIssueCategory::kUnresolvedReference, {}, {},
+                                       "合成后的资源位置缺少作者引用");
                     }
-                    if (site->second->Policy.Scope == ReferenceScope::kEditorOnly)
+                    const auto& site = sites.subspan(position).front();
+                    if (cooking && site.Policy.Scope == ReferenceScope::kEditorOnly)
                     {
                         continue;
                     }
-                    GraphLocation location{
-                        .Key = site->second->Key,
-                        .Pointer = site->second->Location,
-                        .Field = site->second->Field,
-                    };
-                    location.Field.Object.Placements = instance.Placement;
-                    location.Field.Object.Placements.append_range(node.Key.Placements);
-                    const auto resolved = references.find(location);
-                    if (resolved == references.end() || resolved->second->Edge.To != GraphNode{site->second->Target})
+                    if (auto bound = bind(*key, site, instance, node); !bound)
                     {
-                        return Invalid(AssetIssueCategory::kUnresolvedReference, location.Key, location.Pointer,
-                                       "合成后的资源位置与本次有效依赖不一致");
+                        return bound;
                     }
-                    key->Value = std::to_string(scene.Resources.size());
-                    scene.Resources.push_back({.Key = key->Value, .Reference = *resolved->second});
-                    references.erase(resolved);
                     fields.push_back(std::move(field));
                 }
                 component.Fields = std::move(fields);
             }
         }
+    }
+    return {};
+}
+
+[[nodiscard]] Result<void> BindSceneResources(BuildScene& scene, const SceneInputs& source, const BuildTask& task)
+{
+    std::map<GraphLocation, const PlannedReference*> references;
+    for (const auto& reference : task.Outputs.front().References)
+    {
+        if (!references.emplace(reference.Edge.Location, &reference).second)
+        {
+            return Invalid(AssetIssueCategory::kDuplicateIdentity, reference.Edge.Location.Key,
+                           reference.Edge.Location.Pointer, "同一合成位置存在多个资源引用");
+        }
+    }
+    const auto bound =
+        BindResources(scene.Recipe, source.Sites, true,
+                      [&](scene::ResourceKey& key, const ReferenceSite& site, const scene::InstanceRecipe& instance,
+                          const scene::NodeRecipe& node) -> Result<void>
+                      {
+                          GraphLocation location{
+                              .Key = site.Key,
+                              .Pointer = site.Location,
+                              .Field = site.Field,
+                          };
+                          location.Field.Object.Placements = instance.Placement;
+                          location.Field.Object.Placements.append_range(node.Key.Placements);
+                          const auto resolved = references.find(location);
+                          if (resolved == references.end() || resolved->second->Edge.To != GraphNode{site.Target})
+                          {
+                              return Invalid(AssetIssueCategory::kUnresolvedReference, location.Key, location.Pointer,
+                                             "合成后的资源位置与本次有效依赖不一致");
+                          }
+                          key.Value = std::to_string(scene.Resources.size());
+                          scene.Resources.push_back({.Key = key.Value, .Reference = *resolved->second});
+                          references.erase(resolved);
+                          return {};
+                      });
+    if (!bound)
+    {
+        return bound;
     }
     if (!references.empty())
     {
@@ -432,7 +421,7 @@ public:
     {
         return Invalid(AssetIssueCategory::kInvalidIdentity, source.File.Key, "/asset", "无法绑定映射身份");
     }
-    const auto mapping = input::content::ReadSourceMappingV2(*id, *document);
+    const auto mapping = input::content::ReadSourceMapping(*id, *document);
     if (!mapping)
     {
         return Invalid(AssetIssueCategory::kInvalidDocument, source.File.Key, mapping.error().FieldPath,
@@ -579,6 +568,93 @@ public:
 }
 } // namespace
 
+void MarkSceneResources(scene::SceneDocument& document, const SourceAnalysis& analysis,
+                        std::vector<ReferenceSite>& sites)
+{
+    std::map<scene::FieldKey, const ReferenceSite*> fields;
+    for (const auto& site : analysis.References)
+    {
+        if (site.TargetKind == ReferenceTargetKind::kProduct)
+        {
+            fields.emplace(site.Field, &site);
+        }
+    }
+    const auto mark = [&](scene::FieldValue& value, const scene::FieldKey& field)
+    {
+        const auto site = fields.find(field);
+        if (site != fields.end())
+        {
+            const auto token = std::to_string(sites.size());
+            sites.push_back(*site->second);
+            value.Data = '"' + token + '"';
+        }
+    };
+    for (auto& node : document.Nodes)
+    {
+        for (auto& component : node.Components)
+        {
+            for (auto& field : component.Fields)
+            {
+                mark(field.Value,
+                     {.Object = {.Placements = {}, .Node = node.Id}, .Component = component.Id, .Field = field.Id});
+            }
+        }
+    }
+    for (auto& overrideRecord : document.Overrides)
+    {
+        auto key = overrideRecord.Key;
+        key.Object.Placements.insert(key.Object.Placements.begin(), overrideRecord.TopPlacement);
+        mark(overrideRecord.OriginalValue, key);
+    }
+}
+
+Result<void> ProjectSceneResources(scene::Composition& composition, const RegistrySnapshot& snapshot,
+                                   std::span<const ReferenceSite> sites)
+{
+    return BindResources(
+        composition.Recipe, sites, false,
+        [&](scene::ResourceKey& key, const ReferenceSite& site, const scene::InstanceRecipe&,
+            const scene::NodeRecipe&) -> Result<void>
+        {
+            // 快照确定文档来源，目标允许暂缺，不能用磁盘分析覆盖内存中的新引用。
+            if (!snapshot.FindSourceAt(site.Key) || site.TargetKind != ReferenceTargetKind::kProduct ||
+                !site.Target.Asset.IsValid())
+            {
+                return Invalid(AssetIssueCategory::kUnresolvedReference, site.Key, site.Location,
+                               "作者引用的来源或目标无效");
+            }
+            auto& product = key.Product.emplace();
+            const auto id = site.Target.Asset;
+            for (std::size_t i = 0; i < 8; ++i)
+            {
+                const auto shift = (7 - i) * 8;
+                product.Asset.at(i) = static_cast<std::byte>(id.High >> shift);
+                product.Asset.at(i + 8) = static_cast<std::byte>(id.Low >> shift);
+            }
+            product.SubId = site.Target.SubId;
+            switch (site.ExpectedKind)
+            {
+            case AssetKind::kMesh:
+                product.Kind = "Mesh";
+                break;
+            case AssetKind::kMaterial:
+                product.Kind = "Material";
+                break;
+            case AssetKind::kTexture:
+                product.Kind = "Texture";
+                break;
+            default:
+                return Invalid(AssetIssueCategory::kReferenceKindMismatch, site.Key, site.Location, "不支持的资源类型");
+            }
+            product.Load =
+                site.Policy.Load == ReferenceLoad::kHard ? scene::ResourceLoad::kHard : scene::ResourceLoad::kSoft;
+            product.Location = site.Policy.Location == ReferenceLocation::kExternal ? scene::ResourceLocation::kExternal
+                                                                                    : scene::ResourceLocation::kLocal;
+            key.Value.clear();
+            return {};
+        });
+}
+
 Result<BuildScene> ComposeBuildScene(const BuildTask& task)
 {
     const auto* registry = task.Registry();
@@ -599,13 +675,13 @@ Result<BuildScene> ComposeBuildScene(const BuildTask& task)
         const auto* author = registry->FindSourceAt(input.File.Key);
         if (author != nullptr && author->Analysis.Scene)
         {
-            auto document = scene::detail::DecodeSceneSourceV2(*json);
+            auto document = scene::detail::DecodeSceneSource(*json);
             if (!document || document->Asset != author->Analysis.Id)
             {
                 return Invalid(AssetIssueCategory::kInvalidDocument, input.File.Key,
                                document ? "/asset" : document.error().Path, "构建快照中的场景文档与来源不一致");
             }
-            source.MarkResources(*document, author->Analysis);
+            MarkSceneResources(*document, author->Analysis, source.Sites);
             const auto asset = document->Asset;
             if (!source.Documents.emplace(asset, std::move(*document)).second)
             {

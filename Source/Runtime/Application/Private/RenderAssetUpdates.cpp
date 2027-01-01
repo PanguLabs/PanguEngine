@@ -7,6 +7,7 @@
 #include <AssetHandle.h>
 #include <AssetIdentityTypes.h>
 #include <AssetLoader.h>
+#include <AssetManager.h>
 #include <AssetRef.h>
 #include <AssetSource.h>
 #include <AssetUpdate.h>
@@ -33,8 +34,30 @@ namespace
 {
 using asset::ProductId;
 using Items = std::map<ProductId, const asset::GroupItem*>;
+using Interfaces = std::map<ProductId, const ShaderInterface*>;
 
 [[nodiscard]] auto Stale() { return std::unexpected(asset::MakeAssetError(asset::AssetError::kInvalidHandle)); }
+
+// 重验以管线为单位。未改动阶段的需求在首次绑定或上次提交时已核对，布局在绑定期内不变。
+[[nodiscard]] Status CheckInterfaces(ShaderPipelineBinding& pipeline, const Interfaces& changes)
+{
+    ++pipeline.InterfaceChecks;
+    for (const auto& [id, shader] : changes)
+    {
+        if (pipeline.Stages.contains(id) && (shader->RequiredBindings & ~pipeline.AvailableBindings) != 0)
+        {
+            return std::unexpected(asset::MakeAssetError(asset::AssetError::kTypeMismatch));
+        }
+    }
+    return {};
+}
+
+// 内建解码器统一输出单层 RGBA8 sRGB。校验尺寸与实际字节，兼容 DDS 和 KTX 容器。
+[[nodiscard]] bool Compatible(const TextureAsset& texture)
+{
+    return texture.Width != 0 && texture.Height != 0 && texture.Pixels().size() % 4U == 0 &&
+           std::uint64_t{texture.Width} * texture.Height == texture.Pixels().size() / 4U;
+}
 
 struct ScenePlan
 {
@@ -48,6 +71,47 @@ struct ScenePlan
     std::vector<asset::AssetBorrow<TextureAsset>> Borrowed;
 };
 } // namespace
+
+Result<std::shared_ptr<const ShaderPipelineBinding>> RenderAssetUpdates::BindPipeline(asset::AssetManager& manager,
+                                                                                      std::span<const ProductId> stages,
+                                                                                      std::uint64_t availableBindings)
+{
+    if (stages.empty())
+    {
+        return Stale();
+    }
+    auto pipeline = std::make_shared<ShaderPipelineBinding>();
+    pipeline->AvailableBindings = availableBindings;
+    Interfaces interfaces;
+    std::vector<asset::AssetBorrow<ShaderInterface>> borrowed;
+    for (const auto id : stages)
+    {
+        if (pipeline->Stages.contains(id))
+        {
+            continue;
+        }
+        auto handle = asset::AssetRef<ShaderInterface>(id).LoadSynchronous(manager);
+        if (!handle)
+        {
+            return std::unexpected(handle.error());
+        }
+        auto shader = handle->Borrow();
+        if (!shader)
+        {
+            return std::unexpected(shader.error());
+        }
+        pipeline->Stages.emplace(id, std::move(*handle));
+        interfaces.emplace(id, shader->Get());
+        borrowed.push_back(std::move(*shader));
+    }
+    if (auto status = CheckInterfaces(*pipeline, interfaces); !status)
+    {
+        return std::unexpected(status.error());
+    }
+    std::erase_if(Pipelines, [](const auto& pipeline) { return pipeline.expired(); });
+    Pipelines.push_back(pipeline);
+    return pipeline;
+}
 
 void RenderAssetUpdates::Remove(const std::shared_ptr<VisibleScene>& visible)
 {
@@ -92,6 +156,12 @@ void RenderAssetUpdates::Register(RenderAssetBinding& binding, renderer::Rendere
     add(binding.Textures);
 }
 
+bool RenderAssetUpdates::GroupsSoftMapping(const asset::ProductInfo& parent,
+                                           const asset::AssetDependency& edge) const noexcept
+{
+    return Conservative && parent.Kind == "Material" && edge.Kind == "Texture";
+}
+
 bool RenderAssetUpdates::NeedsSoftTarget(const asset::ProductInfo& parent,
                                          const asset::AssetDependency& edge) const noexcept
 {
@@ -112,8 +182,34 @@ public:
     {
         Items members;
         Scenes visible;
+        Interfaces shaders;
         for (const auto& item : items)
         {
+            if (item.Candidate != nullptr)
+            {
+                if (const auto* shader = item.Candidate->Get<ShaderInterface>())
+                {
+                    shaders.emplace(item.Id, shader);
+                    UpdatedShaders.insert(item.Id);
+                }
+                if (const auto* texture = item.Candidate->Get<TextureAsset>())
+                {
+                    if (!Compatible(*texture))
+                    {
+                        return std::unexpected(asset::MakeAssetError(asset::AssetError::kInvalidSource));
+                    }
+                    if (item.Change != nullptr)
+                    {
+                        item.Change->Details.Width = texture->Width;
+                        item.Change->Details.Height = texture->Height;
+                        const auto* prior = item.Previous != nullptr ? item.Previous->Get<TextureAsset>() : nullptr;
+                        if (prior == nullptr || prior->Width != texture->Width || prior->Height != texture->Height)
+                        {
+                            item.Change->Add(asset::ChangeFlag::kLayout);
+                        }
+                    }
+                }
+            }
             members.emplace(item.Id, &item);
             if (!item.ContentChanged && item.Candidate == nullptr)
             {
@@ -126,8 +222,32 @@ public:
             auto& expected = Expected[item.Id];
             if (const auto found = Owner.Active.find(item.Id); found != Owner.Active.end())
             {
+                if (Owner.Conservative && item.ContentChanged &&
+                    std::ranges::any_of(found->second,
+                                        [&](const auto& row)
+                                        {
+                                            const auto scene = row.second.lock();
+                                            return scene && scene->Binding.get().Meshes.contains(item.Id);
+                                        }))
+                {
+                    return std::unexpected(asset::MakeAssetError(asset::AssetError::kBusy));
+                }
                 expected = found->second;
                 visible.insert(expected.begin(), expected.end());
+            }
+        }
+        if (!shaders.empty())
+        {
+            for (const auto& weak : Owner.Pipelines)
+            {
+                if (const auto pipeline = weak.lock(); pipeline && Affected(*pipeline))
+                {
+                    if (auto status = CheckInterfaces(*pipeline, shaders); !status)
+                    {
+                        return status;
+                    }
+                    CheckedPipelines.insert(weak);
+                }
             }
         }
         for (const auto& [_, weak] : visible)
@@ -194,6 +314,18 @@ public:
 
     [[nodiscard]] Status Validate() const noexcept override
     {
+        // 准备后绑定的新管线只验证过旧接口，不能随该票据切换。
+        if (!UpdatedShaders.empty())
+        {
+            for (const auto& weak : Owner.Pipelines)
+            {
+                if (const auto pipeline = weak.lock();
+                    pipeline && Affected(*pipeline) && !CheckedPipelines.contains(weak))
+                {
+                    return Stale();
+                }
+            }
+        }
         // 包括准备时没有可见消费者的产品。相同场景新增同产品的实例也会替换弱登记。
         for (const auto& [id, expected] : Expected)
         {
@@ -310,6 +442,11 @@ public:
     }
 
 private:
+    [[nodiscard]] bool Affected(const ShaderPipelineBinding& pipeline) const
+    {
+        return std::ranges::any_of(UpdatedShaders, [&](ProductId id) { return pipeline.Stages.contains(id); });
+    }
+
     struct Lease
     {
         asset::AssetHandle<TextureAsset> Handle;
@@ -419,7 +556,7 @@ private:
                 change.Leases.try_emplace(entity);
             }
         }
-        if (texture == nullptr)
+        if (texture == nullptr || !Compatible(*texture))
         {
             return Stale();
         }
@@ -586,6 +723,8 @@ private:
     asset::AssetSource Catalog;
     std::uint64_t VisibilityRevision;
     std::set<ProductId> Migrations;
+    std::set<ProductId> UpdatedShaders;
+    std::set<std::weak_ptr<ShaderPipelineBinding>, std::owner_less<>> CheckedPipelines;
     Index Expected;
     Index Added;
     std::vector<Replacement> Changes;

@@ -53,11 +53,20 @@ function Assert-StartupRejected($run) {
 
 $run = Start-Control 'Immediate'
 try {
+    $run.ObservePreviewTools($Evidence)
     $null = Wait-ControlOutput $run 'exited:0'
     $active = @($run.JobMembers -split ' ' | Where-Object { $_ }).Count
     if ($run.ProcessCount -le $active) { throw 'Job did not observe the already exited startup child' }
     Assert-StartupRejected $run
     Write-Output "PASS startup child retained in job accounting and rejected ($($run.ProcessCount))"
+    $rejected = $false
+    try { $run.VerifyPreviewTools() }
+    catch {
+        if ($_.Exception.Message -notlike '*Preview job validation failed*') { throw }
+        $rejected = $true
+    }
+    if (!$rejected) { throw 'Unexpected preview child accepted' }
+    Write-Output 'PASS exited child rejected even under the preview policy'
     [IO.File]::WriteAllText("$launcher.done", '')
     if (!$run.App.WaitForExit(10000) -or $run.App.ExitCode -ne 0) { throw 'Launcher did not finish cleanly' }
 }

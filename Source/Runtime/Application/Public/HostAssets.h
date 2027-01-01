@@ -4,9 +4,11 @@
 #include <AssetSource.h>
 #include <PanguApplicationExport.h>
 #include <Result.h>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 
 namespace pg::engine
@@ -53,6 +55,7 @@ using HostAssetObserver = void (*)(const HostAssetObservation&) noexcept;
                                                                  HostAssetObserver observer);
 
 class HostAssets;
+struct ShaderPipelineBinding;
 // 仅在 Ready 宿主线程装配。同一 Host 同时只有一份资产运行实例。
 [[nodiscard]] PG_APPLICATION_API Result<std::unique_ptr<HostAssets>> OpenHostAssets(engine::EngineHost& host,
                                                                                     asset::AssetSource source,
@@ -69,6 +72,11 @@ public:
     HostAssets(HostAssets&&) = delete;
     HostAssets& operator=(HostAssets&&) = delete;
     [[nodiscard]] asset::AssetManager& Manager() noexcept;
+    // 仅在首次绑定场景前启用。推迟可见网格变更，材质与已安装的 Soft 纹理统一切换来源。
+    void UseConservativeRenderUpdates() noexcept;
+    // 宿主安全点为使用中的管线加载指定 Shader 接口。释放最后一份绑定后停止重验，须在宿主关闭前释放。
+    [[nodiscard]] Result<std::shared_ptr<const ShaderPipelineBinding>>
+    BindShaderPipeline(std::span<const asset::ProductId> stages, std::uint64_t availableBindings);
     // 仅在启动产品交付前调用。失败时不发布部分选择。
     [[nodiscard]] Status AcquireRenderDefaults(const detail::DefaultSelection& selection, std::string& diagnostic);
     // 在宿主安全点让仍等待本次读取的场景共同重试。解码失败须通过新的发布版本修复。

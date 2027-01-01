@@ -91,7 +91,7 @@ Task 1、2、3 依次建立以下三个目标。新单测目标 `PanguWindowTest
 - [x] **红灯用例** `WindowLaunch.InvalidFields` 与根图 `Window.Settings`（在 T/CMakeLists.txt 注册，工具独立图名 `WindowSettings`，均执行 WindowSettingsTests.cmake） 分别通过真实命令行解析器和 `PanguBuildTool projects --engine-root <root> --project <Project.toml>` 拒绝错误类型、零、负数、溢出、缺值、重复或冲突模式、未知模式和字段；`EXPECT_NE(error.find("width"), std::string::npos)`。测试中文标题、空格、引号及参数后紧跟无值模式开关。保留 `--project`、`--scene` 和 Editor 的独立语法。模式开关只接受 `--windowed`、`--fullscreen`，不可同时出现。
 - [x] **验证红灯** `Invoke-WindowCheck 'WindowLaunch[.]|^Window[.]Settings$'` 应缺少解析入口或错误地接受非法表。
 - [x] **实现解析** `WindowSettings.cpp` 只接受 `title,width,height,mode,resizable`，宽高须落在 `1..INT32_MAX`，模式字符串固定为 `Windowed`、`Borderless`。先校验项目，再逐字段应用 CLI，最后按能力回退。编辑器使用自己的设置。输入映射沿用现有登记解析，不扫描目录。工具只包含纯值头，更新缓存失效清单和独立工具镜像。
-- [x] **实现传递** 将规范化 `window`、`assets.inputMappings[{id,path}]`、`input.initialMappings[{id,priority}]` 从 `projectDescription` 传给 `Project.run.json` 和 Monolithic 的 `LinkedGameSelection()`。使用相同的无异常 JSON 解码 `Status ReadDesktopSettings(std::string_view json, ProjectSelection& out, std::string& error)`，保留登记和初始顺序，输入部分只携带 ID、相对路径及优先级。不把仅供打包使用的 sourceMember 传给运行时。保持开发描述 sourceRoot 的归属检查，正式包移除机器源路径。链接描述以 UTF-8 字节数组生成，避免把标题拼进 C++ 字面量。包内描述与链接身份或登记不符须拒绝，Monolithic 缺少整份包描述时保留链接默认值，Modular 无法解析项目时按现有入口失败；旧项目无登记可启动。两种编译路径都接入 DesktopLaunch.cpp，含 `PanguGameHostSupport`。仅 Windows 图形相关宿主依赖这些头。
+- [x] **实现传递** 将规范化 `window`、`assets.inputMappings[{id,path}]`、`input.initialMappings[{id,priority}]` 从 `projectDescription` 传给 `ProjectRun.json` 和 Monolithic 的 `LinkedGameSelection()`。使用相同的无异常 JSON 解码 `Status ReadDesktopSettings(std::string_view json, ProjectSelection& out, std::string& error)`，保留登记和初始顺序，输入部分只携带 ID、相对路径及优先级。不把仅供打包使用的 sourceMember 传给运行时。保持开发描述 sourceRoot 的归属检查，正式包移除机器源路径。链接描述以 UTF-8 字节数组生成，避免把标题拼进 C++ 字面量。包内描述与链接身份或登记不符须拒绝，Monolithic 缺少整份包描述时保留链接默认值，Modular 无法解析项目时按现有入口失败；旧项目无登记可启动。两种编译路径都接入 DesktopLaunch.cpp，含 `PanguGameHostSupport`。仅 Windows 图形相关宿主依赖这些头。
 - [x] **验证绿灯** 重跑红灯命令与 `Invoke-WindowCheck 'Input[.]Cook|EditorHost[.]LaunchModes|ProjectPathCanBeginWithDashes'`。用 `WindowLaunch.RoundTrip` 断言 `EXPECT_EQ(linked.Input.InitialMappings.at(0).Priority, -7)`，两份描述解码相同且不改变 Project.toml。
 - [x] **提交** `git commit -m "feat: 传递桌面窗口设置与项目输入登记"`
 
@@ -194,12 +194,12 @@ Task 1、2、3 依次建立以下三个目标。新单测目标 `PanguWindowTest
 
 **Interfaces:** `pg::project::ReadGameInput(const ProjectSelection& selection, std::string& error)` 返回 `Result<input::MappingBundle>`。新增 `app::detail::DesktopGame` 持有 Settings、DesktopInput、GameInput 和本次窗口状态；`Status Run(engine::EngineHost& host, module::ModuleId owner, std::string_view project, std::string_view scene, renderer::RendererOpenDesc desc, const scene::SceneRecipe* recipe, const input::MappingBundle& inputs)`。复用 `GameEntry.cpp` 的 WithGameEntry 生命周期，新增可带实例的私有入口 `Status RunWithEntry(engine::EngineHost& host, module::ModuleId owner, std::string_view project, std::string_view scene, const scene::SceneRecipe* recipe, const std::function<Status(GameEntry&)>& run)`。保留公开 `RunGame` 及原 GameLoop 函数类型，禁止用全局变量传上下文。
 
-- [x] **红灯用例** `DesktopGame.DeploymentOnly` 让项目存在可读 JSON 但缺失、调包或损坏未激活 Recipe，分别断言 `EXPECT_FALSE(started)`、`EXPECT_EQ(sourceReads, 0U)`、`EXPECT_EQ(worldStarts, 0U)`，错误中含资源 ID 或索引路径。无登记列表不访问 Input/index.json。
+- [x] **红灯用例** `DesktopGame.DeploymentOnly` 让项目存在可读 JSON 但缺失、调包或损坏未激活 Recipe，分别断言 `EXPECT_FALSE(started)`、`EXPECT_EQ(sourceReads, 0U)`、`EXPECT_EQ(worldStarts, 0U)`，错误中含资源 ID 或索引路径。无登记列表不访问 Input/Index.json。
 - [x] **红灯用例** `DesktopGame.OneStepPerFrame` 注入同一帧 E 按放按、最小化、恢复、退出，`EXPECT_EQ(count, 2U)`、`EXPECT_EQ(progressCalls, drawableSteps)`。拒绝启动、无 World、Frame 错误均检查 Stop 和宿主释放次数。
 - [x] **验证红灯** `Invoke-WindowCheck 'DesktopGame[.]' PanguDesktopHostTests` 应缺部署读取器或入口。
 - [x] **读取与初始化** 用 Task 2 的 `selection.Input` 和 `AssetRoot` 调用 `input::LoadRecipes(manifest, read, error)`。只允许登记的编译目录内成员，拒绝绝对路径、越界、链接逃逸、短读和根路径错配；禁止由索引反推清单。保留原有 ReadGameSceneRecipe。Host 启动完成后创建输入会话，核对所有者和映射再 Start/StartWorld，失败输出 LastDiagnostic 并逆序回收。
 - [x] **执行循环** 在独立测试入口组合 Tasks 3–9。`DesktopGame` 以 `explicit DesktopGame(window::Settings settings)` 接收最终配置，调用 RunWithEntry 并复用 RunGameGraphics 的 Renderer 借用，Windows 测试通过替换 WindowDriver 和 GamepadSource 控制结果。主线程先泵送并依序路由，轮询手柄，再处理已排队请求；非暂停时推进一次 GameEntry::AdvanceInput，Progress 结束后处理当前步请求，退出优先于下一次 Frame。等待时照常处理关闭、焦点和热插拔。处理无 World 的 clear、triangle、indexed-mesh 和 mesh-transform 路径。保留原来的 `GraphicsApplication::Run` 与 WithGameEntry 间 FinishWorld 幂等约定，确保 World 退休、Renderer 解绑、窗口销毁、输入释放、宿主关停顺序可证。产品分派在 Task 14 启用。
-- [x] **验证绿灯** 重跑筛选和 `Invoke-WindowCheck 'InputParity[.]|PanguRendererTests[.]Application[.]'`。对照场景读取器与输入读取器的根目录，`EXPECT_EQ(readPaths.front(), "Input/index.json")`，错误不启动游戏或留下插件保护。
+- [x] **验证绿灯** 重跑筛选和 `Invoke-WindowCheck 'InputParity[.]|PanguRendererTests[.]Application[.]'`。对照场景读取器与输入读取器的根目录，`EXPECT_EQ(readPaths.front(), "Input/Index.json")`，错误不启动游戏或留下插件保护。
 - [x] **提交** `git commit -m "feat: 从部署配方驱动桌面游戏输入会话"`
 
 ### Task 11: PIE 每次读源与可重试停止
@@ -282,7 +282,7 @@ Windows 红灯 `8d4c051` 在静态断言失败。实现 `6fb8acd` 的两轮定�
 - [x] **红灯用例** 为每种链接模式建立无窗口表和带窗口表两个项目变体。用夹具内的真实 GameEntry 启动 D3D12，`UsesWorld()` 返回 true，`BindWorld(const engine::EngineHost&, module::ScopeHandle) noexcept` 注册同步系统，从 ReadSimulationInput 复制 Requests，借助工作线程依次提交标题、切换、尺寸、指针控制和退出请求。每个请求打印 ID、终态和已确认状态，在 Stop 记录关闭结果。另登记手柄轴与扳机数字动作并输出原始值、最终值和按下次数，供 Task 17 观察。脚本断言 `if(NOT output MATCHES "window-session-closed")` 报错。故意漏掉一项 Window 运行库或静态 Query 的负对照必须失败，不能从 PATH 或源码树找到备用产物。
 - [x] **验证红灯** 先注册拒绝探针并运行 `Invoke-WindowCheck '^Window[.]IndependentProject$'`，在启用完整接线和包检查前应拒绝缺失模块或缺少生命周期证据。不能把未注册 CTest 当作失败证明。
 - [x] **实施夹具** 用 `Engine.commit` 固定干净提交，构建 WindowProjectForGame 和 WindowProjectDeployGame。复制正式包到含空格和中文的隔离路径，从无关目录启动，分别检查 Modular 的 PanguGame.exe、PanguWindow.dll 及查询，Monolithic 的 WindowProject.exe、静态依赖及无重复模块。用 `llvm-readobj --coff-imports`、Ninja 真实目标和子进程模块清单核对。禁止将 Editor、ImGui 或项目绝对开发路径带入包。
-- [x] **实施资源反例** 检查 `CompiledAssets/Input/index.json` 和全部 `.input.recipe`、精确排除的项目源和保留的未登记同后缀文件。以坏摘要、未知版本、未激活错键、缺少索引、索引与登记不符和越界成员分别启动，要求非零退出、明确诊断、无启动成功标记。刻意放回合法源也不能救活损坏的 Game。Editor 带有不可用映射仍能预览，Play 须失败并能在修复后重试。无登记项目不访问输入文件。
+- [x] **实施资源反例** 检查 `CompiledAssets/Input/Index.json` 和全部 `.input.recipe`、精确排除的项目源和保留的未登记同后缀文件。以坏摘要、未知版本、未激活错键、缺少索引、索引与登记不符和越界成员分别启动，要求非零退出、明确诊断、无启动成功标记。刻意放回合法源也不能救活损坏的 Game。Editor 带有不可用映射仍能预览，Play 须失败并能在修复后重试。无登记项目不访问输入文件。
 - [x] **验证绿灯** `Invoke-WindowCheck '^(Window[.]IndependentProject|Input[.](IndependentProject|Deployment)|Renderer[.]Headless|SceneGraph[.]ProjectScene)$'`，五项均通过。核对实际编译头、链接、加载和发布清单，所有嵌套命令沿用 PANGU_TEST_BUILD_JOBS；严禁降低既有无窗口检查。
 - [x] **提交** `git commit -m "test: 验证独立窗口项目的双模式部署与依赖隔离"`
 
@@ -321,7 +321,7 @@ cmake -Dcase=Incremental -P Tests/BuildSystem/ProjectContracts/Run.cmake
 if ($LASTEXITCODE) { throw '工具缓存回归失败' }
 ```
 
-分别执行以下产品构建；每条命令要求退出 0。检查两种 Game 包的 Project.run.json、编译映射、依赖和真实启动，不能以构建成功替代运行。
+分别执行以下产品构建；每条命令要求退出 0。检查两种 Game 包的 ProjectRun.json、编译映射、依赖和真实启动，不能以构建成功替代运行。
 
 ```powershell
 .\Scripts\build.ps1 build -Project .\Projects\OriginGame -Kind Editor -LinkMode Modular
@@ -349,7 +349,7 @@ if ($LASTEXITCODE) { throw '工具缓存回归失败' }
 | --- | --- |
 | Windows | 上述 windows-tests 配置、PanguTestsFull 构建和阶段筛选通过 216/216。包含真实 Game、编辑器、进程归属、独立项目、输入部署、场景呈现和无窗口回归。 |
 | 预提交与增量 | `cmake --workflow --preset windows-precommit` 首轮 590/591，EngineHostDestructor 的 log-clean 子进程返回 0xc0000409。未改源码，单独 `ctest --preset windows-precommit -j 1 -R '^EngineHostDestructor$' --repeat until-fail:5` 连续通过五轮，完整工作流复跑 591/591。原因未确定。上文 Incremental 专项通过。 |
-| 产品 | 上述三条 build.ps1 命令均成功。两包均包含 Project.run.json 和 Gameplay Recipe，未带源映射，仅 Modular 带 PanguWindow.dll。按上文参数启动自建进程，确认窗口归属、场景网格上传和正常退出。150% 下窗口化 Modular 为 1920 × 1080，全屏 Monolithic 为 3840 × 2160，Editor 为 1680 × 1080。 |
+| 产品 | 上述三条 build.ps1 命令均成功。两包均包含 ProjectRun.json 和 Gameplay Recipe，未带源映射，仅 Modular 带 PanguWindow.dll。按上文参数启动自建进程，确认窗口归属、场景网格上传和正常退出。150% 下窗口化 Modular 为 1920 × 1080，全屏 Monolithic 为 3840 × 2160，Editor 为 1680 × 1080。 |
 | Ubuntu | 上述 linux-full 筛选在 `fc6211e`（tree `9ea0061c552c0227c64ffaa03ca6e70a27b66260`）首轮 96/100。共享盘 TheForge 子模块工作副本为 CRLF，Linux 报 dirty，四个嵌套工程被拒。在验收进程中按 Windows 设置 `core.autocrlf=true`，保留严格锁。在 `3deebd0` 上复跑 Input.Cook、Input.IndependentProject、Input.Deployment、SceneGraph.OriginGameDoor、Renderer.Headless，5/5 通过。两提交间仅涉及 Windows 测试。 |
 | macOS | 同一挂载源码、进程级换行设置和 macos-full 筛选，100/100 通过。 |
 | Android 与 iOS | 按 MobileLink 的 CrossCompileTests.cmake 步骤分别运行 arm64 Monolithic 和 Modular，4/4 通过最终链接、架构、Query 与依赖检查。未修改 APK 过滤，未做移动端设备运行。 |

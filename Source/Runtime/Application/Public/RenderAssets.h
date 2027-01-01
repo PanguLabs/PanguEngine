@@ -7,10 +7,25 @@
 #include <Result.h>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <string_view>
 
 namespace pg::app
 {
+// Shader 提供方只交付反射出的资源槽位需求。每一位代表一个由管线布局定义的绑定。
+struct PG_APPLICATION_API ShaderInterface
+{
+    std::uint64_t RequiredBindings{};
+};
+
+// 宿主线程持有的管线绑定。各阶段通过稳定句柄读取本次接纳的接口。
+struct ShaderPipelineBinding
+{
+    std::uint64_t AvailableBindings{};
+    std::map<asset::ProductId, asset::AssetHandle<ShaderInterface>> Stages;
+    std::uint64_t InterfaceChecks{};
+};
+
 struct PG_APPLICATION_API TextureAsset
 {
     asset::Bytes Storage;
@@ -69,6 +84,11 @@ struct PG_APPLICATION_API MaterialAsset
 } // namespace pg::app
 namespace pg::asset
 {
+template <>
+struct AssetType<app::ShaderInterface>
+{
+    static constexpr std::string_view kKind = "Shader";
+};
 template <>
 struct AssetType<app::MeshAsset>
 {

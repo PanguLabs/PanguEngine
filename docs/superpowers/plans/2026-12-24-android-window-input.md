@@ -85,7 +85,7 @@ EXPECT_TRUE(reads.empty());
 // MobileInput.OriginRegistersGameplay
 ASSERT_EQ(bundle->InitialMappings.size(), 1U);
 EXPECT_EQ(bundle->InitialMappings.front().Priority, 0);
-EXPECT_EQ(reads.front(), "Input/index.json");
+EXPECT_EQ(reads.front(), "Input/Index.json");
 EXPECT_EQ(reads.back(), "Input/00000000000000000000000000003000.input.recipe");
 // MobileInput.CorruptInactiveMemberFailsStartup
 EXPECT_FALSE(corrupt);
@@ -95,7 +95,7 @@ EXPECT_FALSE(diagnostic.empty());
 - [x] **2. 确认红灯。** `Invoke-StageFiveTest PanguDesktopHostTests 'MobileInput[.]'`，应缺少 ReadMobileInput。
 - [x] **3. 生成配置。** 仅对 Android 的项目宿主调用现有 JSON 生成函数，按字节数组或经过转义的字符串生成 GameInputSettings，保留 UTF-8、ID、路径、初始顺序及有符号优先级。用 `_pangu_attach_desktop_settings` 和 `ThirdParty::NlohmannJson` 复用解析器，仅取 Input 字段，不应用桌面窗口配置。确认 ProjectSelection 在同一目标的所有翻译单元定义一致。
 - [x] **4. 读取包。** 在 MobileInput.h 先解析再 LoadRecipes。AndroidGame.cpp 用 `ReadActivityInputFile(AAssetManager* manager, std::string_view member) -> Result<std::vector<std::byte>>` 打开 `CompiledAssets/` 下已验证的成员，按长度检查、循环读满、RAII 关闭。无映射允许空包，声明后任何失败带成员诊断退出，禁止回退作者 JSON。RunAndroidProject 在启动宿主前读取一次，任务 3 传入会话。
-- [x] **5. 核对部署。** CheckPackage.ps1 接收 `-Mode Monolithic|Modular`，按 output-metadata.json 定位唯一 APK。检查 `assets/CompiledAssets/Input/index.json`、上述 ID 的 Recipe 和场景 Recipe，确认无映射源文件，用 AssetRoot.txt 指向的 Stage 产物逐字节比较。用临时 ZIP 副本删掉映射成员，脚本须非零退出且指出成员。
+- [x] **5. 核对部署。** CheckPackage.ps1 接收 `-Mode Monolithic|Modular`，按 output-metadata.json 定位唯一 APK。检查 `assets/CompiledAssets/Input/Index.json`、上述 ID 的 Recipe 和场景 Recipe，确认无映射源文件，用 AssetRoot.txt 指向的 Stage 产物逐字节比较。用临时 ZIP 副本删掉映射成员，脚本须非零退出且指出成员。
 - [x] **6. 验绿。** 重跑步骤 2，另对两种模式运行 `Invoke-OriginPackage $mode` 和 `.\Tests\Window\Android\CheckPackage.ps1 -Mode $mode`，全部通过。保留两种模式的成员清单与 APK 摘要。
 - [x] **7. 提交。** `git commit -m "feat: 加载 Android 项目的包内输入映射"`
 

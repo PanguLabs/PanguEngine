@@ -1,6 +1,6 @@
 # 资产编辑器
 
-> Partially Frozen · 2026-12-26 · 已确认下述职责，具体接口与文件编码仍为草案。尚未完成实施和验收。
+> Partially Frozen · 2026-12-31 · 阶段六已接入多根索引、作者文档保存与撤销、预览、PIE 和正式 OriginGame。具体接口和文件编码仍按各自的冻结状态执行。[实施及验收记录](../../docs/superpowers/plans/2026-12-30-asset-stage-six.md#执行记录)
 
 [ADR-0044](../decisions/0044-asset-editing.md) · [设计规格](../../docs/superpowers/specs/2026-12-26-asset-editor-design.md)
 

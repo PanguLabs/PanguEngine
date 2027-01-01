@@ -63,7 +63,7 @@ else()
     )
 endif()
 string(
-    REGEX MATCHALL "PanguModuleQueryV1"
+    REGEX MATCHALL "[ \t]_?PanguModuleQuery(\r?\n|$)"
     nativeQueries
     "${commandOutput}"
 )

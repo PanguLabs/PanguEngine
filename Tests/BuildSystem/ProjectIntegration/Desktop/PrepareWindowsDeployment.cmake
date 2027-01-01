@@ -19,7 +19,7 @@ if(NOT checkWindowsGameReuse)
 endif()
 _pangu_build_windows_game("${external}" FixtureGameBDeployGame)
 _pangu_run_project_command(PASS "" ${gameReuseObserver} "${projectBinary}" "${externalActions}" "${projectBinary}")
-file(READ "${package}/Project.run.json" manifest)
+file(READ "${package}/ProjectRun.json" manifest)
 _pangu_reject_test_text("${manifest}" "${PANGU_TEST_ROOT}")
 _pangu_reject_test_text("${manifest}" "FixtureEditor")
 foreach(

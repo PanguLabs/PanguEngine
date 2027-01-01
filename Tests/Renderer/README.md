@@ -11,7 +11,7 @@ cmake -P Tests/BuildSystem/ProjectIntegration/Desktop/OriginAssetTests.cmake
 cmake -DverifyGraphics=ON -P Tests/BuildSystem/ProjectIntegration/Desktop/OriginAssetTests.cmake
 ```
 
-普通项将 OriginGame 复制到用例目录，运行迁移工具的 export 和 apply。独立 Bundle 验证成功后为 Modular 和 Monolithic 分别构建 Development 与 Deploy。每次从回执根搬移完整包，断开作者树、工具、数据库与 DDC 的原路径，在单独的工作目录启动。错误 Bundle 入口必须在启动前被拒绝。空选择、未知名称及 `/Game/Scenes/origin.scene` 分别核对 Game 接收的值，后者按原 [门轨迹](../SceneGraph/OriginGameDoor.cmake)逐步验证 E 和 FaceSouth 的 12 个固定步。输入直接提交到游戏进程的 InputSystem，未覆盖实体设备。
+普通项将 OriginGame 连同正式策略复制到用例目录。独立 Bundle 验证成功后为 Modular 和 Monolithic 分别构建 Development 与 Deploy。每次从回执根搬移完整包，断开作者树、工具、数据库与 DDC 的原路径，在单独的工作目录启动。错误 Bundle 入口必须在启动前被拒绝。空选择、未知名称及 `/Game/Scenes/origin.scene` 分别核对 Game 接收的值，后者按原 [门轨迹](../SceneGraph/OriginGameDoor.cmake)逐步验证 E 和 FaceSouth 的 12 个固定步。输入直接提交到游戏进程的 InputSystem，未覆盖实体设备。
 
 图形项另验 `retained-scene` 手写路径和 right-panel 网格。主场景的两个 World 使用同一宿主及同一 RenderSession 上的不同 RenderScene。按初始、开门、tile 改色、第二场景拒绝、设备重开、同字节重包和回退顺序验证。重包将 brick 与伴随文件一同移动，禁用 DDC 后重新转换 wall。每次切换都要求同一窗口先出现白帧、再呈现期望的内部色块和边界。观察器校验本轮 PID、窗口、呈现进度、资源槽、上传次数、设备代次、Fence 与关停次序。
 
@@ -19,7 +19,7 @@ Windows 使用本轮 HWND 的 PrintWindow 和客户区坐标，检查遮挡与�
 
 ## 网格转换
 
-`Renderer.ConvertAssets` 对 wall 和 mixed 分别启动四次独立转换，比较同宿主、同配置下的完整文件。另在独立目录直接调用补丁版 `ForgeAssetPipelineCmd`，要求原始输出与发布字节相同。验证指针占位为零、只读校验不改写候选、非法段长和绘制范围被拒绝，截断与索引越界不改变发布文件或归属记录；同时核对顶点修改和不变输入零重转。
+`PanguForgeCookTests.BuiltinCook.MixedPrimitives` 将点、线和三角形写入隔离的 glTF 副本，使用独立索引缓冲和交错的位置、UV 数据。测试核对 Forge 输出的 GeometryTF，确认仅保留两次三角形绘制，并逐项检查绘制参数、重定位索引、顶点位置和 half2 UV。`PanguForgeCookTests.BuiltinCook.Invalidation` 验证增量结果与干净构建一致。`OriginAssets.RelocatedGame` 核对最终分发包内的 Catalog 和产品摘要。
 
 ## 桌面常驻场景与组合 Shader
 

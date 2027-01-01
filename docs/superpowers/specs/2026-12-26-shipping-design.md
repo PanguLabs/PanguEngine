@@ -39,15 +39,15 @@ Shipping 采用正向清单。AssetTools 汇总按闭包选中的 Cook 产品、
 
 新模式将清单路径和消费者对生产步骤的依赖交给 CMake。桌面部署、Android 各变体的 Gradle 任务和 iOS 资源复制均在构建时读取清单，跟踪清单及其引用文件的变化。Shipping 的原始文件只来自该批次的准入项，不继承开发复制树。项目宿主只固化项目、目标与部署入口，不再用配置期的 `assetInitializers`、`GameInputSettings` 或 `AssetFiles.txt` 锁定成员。输入适配器从本次 Catalog、输入索引和同步生成的启动配置取得映射集合与初始项，仍完整校验。旧生成路径仅保留至阶段 6 退役。部署描述供构建工具使用，游戏只读正式入口。
 
-桌面可写根使用 `current.json`。只读应用包把同样的运行时字段固化进部署描述。入口 v1 包含项目标识、目标配置标识、版本根相对路径、按域列出的目录版本、位置、长度和预期目录字节摘要。桌面构建另记工具侧输入清单摘要。项目和目标必须与宿主请求一致，不能根据机器路径或目录名猜测目标。先检查长度上限，再读完整目录，校验原始字节之后才解析。校验用于发现损坏和混版，不提供来源认证。
+桌面可写根使用 `Current.json`。只读应用包把同样的运行时字段固化进部署描述。入口 v1 包含项目标识、目标配置标识、版本根相对路径、按域列出的目录版本、位置、长度和预期目录字节摘要。桌面构建另记工具侧输入清单摘要。项目和目标必须与宿主请求一致，不能根据机器路径或目录名猜测目标。先检查长度上限，再读完整目录，校验原始字节之后才解析。校验用于发现损坏和混版，不提供来源认证。
 
 ```text
 <桌面部署根>/
-  current.json
+  Current.json
   Versions/<发布标识>/CompiledAssets/
-    catalog.json  (单目录夹具)
+    Catalog.json  (单目录夹具)
     Scenes/origin.scene.recipe
-    Input/index.json
+    Input/Index.json
     Input/<id>.input.recipe
     Materials/<id>.material.recipe
     ...
@@ -64,7 +64,7 @@ Shipping 采用正向清单。AssetTools 汇总按闭包选中的 Cook 产品、
 | 环境 | 接入与检查 |
 | --- | --- |
 | Windows、Linux、macOS | 在 [Game 部署](../../../cmake/DeployProjectGame.cmake.in) 中按模式选择入口。新版先解析版本根，再创建文件读取器，绝对宿主路径不得进入 Catalog。遵守现有用户文件归属与拼写迁移保护 |
-| Android | [Gradle 暂存任务](../../../Templates/Android/app/build.gradle.kts) 按物理文件清单装包。根级 `catalog.json` 直接放进 `CompiledAssets/`，须处理文件名不含斜杠的情况。通过 [AndroidGame](../../../Source/Runtime/ProjectHost/AndroidGame.cpp) 的包读取能力取字节，不能要求可写目录或任意文件偏移 |
+| Android | [Gradle 暂存任务](../../../Templates/Android/app/build.gradle.kts) 按物理文件清单装包。根级 `Catalog.json` 直接放进 `CompiledAssets/`，须处理文件名不含斜杠的情况。通过 [AndroidGame](../../../Source/Runtime/ProjectHost/AndroidGame.cpp) 的包读取能力取字节，不能要求可写目录或任意文件偏移 |
 | iOS | 宿主工具在 Mac 上生成同一逻辑布局。App 资源根只读，按 Bundle 提供的版本根打开。分别记录包结构、原生链接和设备读取证据 |
 | Forge 与着色器 | 网格和纹理沿用当前目标编码与资源映射。Forge 若只能接受路径，首版保留独立文件。Shader、GPUCfg 和 PathStatement 继续独立部署，不能因产品装包而丢失 |
 
@@ -84,7 +84,7 @@ Shipping 采用正向清单。AssetTools 汇总按闭包选中的 Cook 产品、
 }
 ```
 
-示例仅示外层。外层清单同时记录或引用不可变的目标清单摘要。单目标 CatalogHash 的候选定义为按 Owner、Provider 和目录逻辑位置排序后，对含版本及长度的规范目录摘要列表计算 SHA-256。它覆盖全套目录，区别于单份 catalog.json 摘要和入口修订号。
+示例仅示外层。外层清单同时记录或引用不可变的目标清单摘要。单目标 CatalogHash 的候选定义为按 Owner、Provider 和目录逻辑位置排序后，对含版本及长度的规范目录摘要列表计算 SHA-256。它覆盖全套目录，区别于单份 Catalog.json 摘要和入口修订号。
 
 目标清单含目标和二进制摘要、原生匹配标识、符号摘要、Plugin 及版本、各域目录摘要、实际来源和工具指纹。Windows 对照 PDB 标识，Linux/Android 对照构建标识与独立调试数据，macOS/iOS 对照 dSYM UUID。对每个随包发行的自有可执行文件和动态库逐个校验。禁止用同名文件推断匹配。玩家包不附完整符号、绝对源码路径或私有归档位置。
 

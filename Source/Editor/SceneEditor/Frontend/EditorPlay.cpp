@@ -1,5 +1,6 @@
 #include "EditorPlay.h"
 #include "DesktopInput.h"
+#include "PlaySnapshot.h"
 
 #include <RendererTypes.h>
 #include <Result.h>
@@ -16,9 +17,10 @@
 
 namespace pg::editor
 {
-pg::Status EditorPlay::Start(ScenePlaySession& session, scene::SceneReport& report, Clock::time_point now)
+pg::Status EditorPlay::Start(ScenePlaySession& session, scene::SceneReport& report, Clock::time_point now,
+                             PlaySnapshot& prepared)
 {
-    const auto requested = session.RequestPlay();
+    const auto requested = session.RequestPlay(std::move(prepared.Recipe), prepared.Revision);
     if (!requested)
     {
         report = {};
@@ -148,8 +150,7 @@ void EditorPlay::RequestClose(SceneDocumentSession& documents)
     {
         return;
     }
-    const auto* workspace = documents.Workspace();
-    CloseState = workspace != nullptr && workspace->IsDirty(documents.Root()) ? Close::kConfirming : Close::kClosing;
+    CloseState = documents.IsDirty() ? Close::kConfirming : Close::kClosing;
     ResetClock();
     if (Game && ConfirmingClose())
     {

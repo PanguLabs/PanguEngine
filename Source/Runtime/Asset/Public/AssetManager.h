@@ -6,6 +6,7 @@
 #include <AssetLoader.h>
 #include <AssetSource.h>
 #include <AssetUpdate.h>
+#include <ModuleCodePin.h>
 #include <ModuleIdentity.h>
 #include <PanguAssetExport.h>
 #include <Result.h>
@@ -91,13 +92,21 @@ public:
     // 仅在宿主安全点调用。参与方由宿主持有，过期后不再接收新提案。
     // 同一实例只可登记在一个管理器的一个产品上。原管理器撤销准备并关闭登记后可重新登记。
     [[nodiscard]] Status AddUpdateParticipant(ProductId id, std::shared_ptr<UpdateParticipant> participant);
+    // 可卸载模块须传入代码保护，宿主撤销登记前先结束待决提案。
+    [[nodiscard]] Status AddUpdateParticipant(ProductId id, std::shared_ptr<UpdateParticipant> participant,
+                                              module::ModuleCodePin protection);
+    [[nodiscard]] Status RemoveUpdateParticipant(ProductId id, const std::shared_ptr<UpdateParticipant>& participant);
     // 每个管理器登记一个整组参与方，空弱引用撤销。存在待决票据时不可变更。
     [[nodiscard]] Status SetGroupParticipant(std::weak_ptr<GroupParticipant> participant);
     // 仅宿主安全点。同步重读已驻留产品当前接纳的 Main 0，块租约归还前会阻止关闭。
     [[nodiscard]] Result<BlockLease> ReopenBlock(ProductId id);
     [[nodiscard]] Result<UpdateTicket> PrepareUpdate(AssetSource source, UpdateReason reason);
+    // 无组可提交时仍返回原错误，失败报告保留逐组拒绝证据。取得票据后统一从 CommitUpdate 读取报告。
+    [[nodiscard]] Result<UpdateTicket> PrepareUpdate(AssetSource source, UpdateReason reason, UpdateReport& report);
     // 有独立组通过时返回票据。Commit 消费票据并报告首个组错误，已通过的组仍然提交。
     [[nodiscard]] Status CommitUpdate(UpdateTicket ticket);
+    // 即使返回错误也应读取逐组结果。通知失败记录在已接纳组中，不改变返回值。
+    [[nodiscard]] Status CommitUpdate(UpdateTicket ticket, UpdateReport& report);
     [[nodiscard]] Status AbortUpdate(UpdateTicket ticket);
     // LoadAsync 和 Retry 可从 Worker 提交。客户端管理、接纳、装配和通知在宿主线程进行。
     [[nodiscard]] Result<ClientId> OpenClient();

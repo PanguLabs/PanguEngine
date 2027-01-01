@@ -12,6 +12,7 @@
 #include <AssetManager.h>
 #include <AssetSource.h>
 #include <AssetUpdate.h>
+#include <ModuleCodePin.h>
 #include <Result.h>
 #include <TaskScheduler.h>
 #include <cstddef>
@@ -77,7 +78,16 @@ Result<std::unique_ptr<AssetManager>> AssetManager::Create(ManagerDesc desc)
 
 Status AssetManager::AddUpdateParticipant(ProductId id, std::shared_ptr<UpdateParticipant> participant)
 {
-    return Requests->AddParticipant(id, std::move(participant));
+    return AddUpdateParticipant(id, std::move(participant), {});
+}
+Status AssetManager::AddUpdateParticipant(ProductId id, std::shared_ptr<UpdateParticipant> participant,
+                                          module::ModuleCodePin protection)
+{
+    return Requests->AddParticipant(id, std::move(participant), std::move(protection));
+}
+Status AssetManager::RemoveUpdateParticipant(ProductId id, const std::shared_ptr<UpdateParticipant>& participant)
+{
+    return Requests->RemoveParticipant(id, participant);
 }
 Status AssetManager::SetGroupParticipant(std::weak_ptr<GroupParticipant> participant)
 {
@@ -86,13 +96,32 @@ Status AssetManager::SetGroupParticipant(std::weak_ptr<GroupParticipant> partici
 Result<BlockLease> AssetManager::ReopenBlock(ProductId id) { return Requests->ReopenBlock(id); }
 Result<UpdateTicket> AssetManager::PrepareUpdate(AssetSource source, UpdateReason reason)
 {
-    return Requests->PrepareUpdate(std::move(source), reason);
+    UpdateReport report;
+    return PrepareUpdate(std::move(source), reason, report);
+}
+Result<UpdateTicket> AssetManager::PrepareUpdate(AssetSource source, UpdateReason reason, UpdateReport& report)
+{
+    UpdateReport failure;
+    auto ticket = Requests->PrepareUpdate(std::move(source), reason, failure);
+    report = std::move(failure);
+    return ticket;
 }
 // 按值固定票据，避免在参与方回调期间借用宿主的票据存储。
+Status AssetManager::CommitUpdate(UpdateTicket ticket)
+{
+    UpdateReport report;
+    return CommitUpdate(std::move(ticket), report);
+}
 // NOLINTNEXTLINE(performance-unnecessary-value-param)
-Status AssetManager::CommitUpdate(UpdateTicket ticket) { return Requests->FinishUpdate(ticket, true); }
+Status AssetManager::CommitUpdate(UpdateTicket ticket, UpdateReport& report)
+{
+    UpdateReport result;
+    auto status = Requests->FinishUpdate(ticket, &result);
+    report = std::move(result);
+    return status;
+}
 // NOLINTNEXTLINE(performance-unnecessary-value-param)
-Status AssetManager::AbortUpdate(UpdateTicket ticket) { return Requests->FinishUpdate(ticket, false); }
+Status AssetManager::AbortUpdate(UpdateTicket ticket) { return Requests->FinishUpdate(ticket, nullptr); }
 
 Result<ClientId> AssetManager::OpenClient() { return Requests->OpenClient(); }
 Status AssetManager::CloseClient(const ClientId& client) { return Requests->CloseClient(client); }
@@ -123,7 +152,7 @@ Result<std::uint64_t> AssetManager::TrimIdle(std::uint64_t targetIdleBytes)
     return Records->TrimIdle(targetIdleBytes);
 }
 Result<std::uint64_t> AssetManager::ClearIdle() { return TrimIdle(0); }
-AssetStats AssetManager::Inspect() const { return Records->Inspect(); }
+AssetStats AssetManager::Inspect() const { return Requests->Inspect(); }
 
 Result<bool> AssetManager::Resolve(ProductId id, std::string_view kind, const std::type_info& type,
                                    detail::RecordKey& cache, detail::External* acquire) const

@@ -133,7 +133,7 @@ constexpr std::string_view kPayload = "palette";
                     .Owner = "Project",
                     .Provider = "Project",
                     .Version = 1,
-                    .Path = "catalog.json",
+                    .Path = "Catalog.json",
                     .Size = catalog.size(),
                     .Sha256 = Digest(catalog),
                 },
@@ -194,7 +194,7 @@ void WriteEntry(const fs::path& root, const Entry& entry)
 {
     const auto bytes = EncodeEntry(entry);
     ASSERT_TRUE(bytes);
-    Write(root / "current.json", EntryJson(*bytes).dump());
+    Write(root / "Current.json", EntryJson(*bytes).dump());
 }
 
 template <class T>
@@ -212,7 +212,7 @@ TEST_F(DeploymentRead, CheckOrder)
     ASSERT_TRUE(entry);
     const auto good = EntryJson(*entry);
     ASSERT_FALSE(good.is_discarded());
-    const std::string catalogPath = "CompiledAssets/catalog.json";
+    const std::string catalogPath = "CompiledAssets/Catalog.json";
     const std::string memberPath = "CompiledAssets/" + std::string{kMember};
     Bundle bundle;
     bundle.Files[catalogPath] = Bytes(catalog);
@@ -222,7 +222,7 @@ TEST_F(DeploymentRead, CheckOrder)
         SCOPED_TRACE(field);
         auto bad = good;
         bad.at(field) = "../outside";
-        bundle.Files["current.json"] = Bytes(bad.dump());
+        bundle.Files["Current.json"] = Bytes(bad.dump());
         EXPECT_FALSE(OpenDeployment(bundle.Open(), kIdentity, Layout::kBundle));
     }
     EXPECT_EQ(bundle.Reads.size(), 1U);
@@ -230,12 +230,12 @@ TEST_F(DeploymentRead, CheckOrder)
 
     auto bad = good;
     bad.at("catalogs").at(0).at("size") = kMaxDeploymentBytes + 1;
-    bundle.Files["current.json"] = Bytes(bad.dump());
+    bundle.Files["Current.json"] = Bytes(bad.dump());
     EXPECT_FALSE(OpenDeployment(bundle.Open(), kIdentity, Layout::kBundle));
     EXPECT_EQ(bundle.Reads[catalogPath], 0U);
 
     // 等长且无法解析的字节应在摘要检查处失败。
-    bundle.Files["current.json"] = *entry;
+    bundle.Files["Current.json"] = *entry;
     bundle.Files[catalogPath] = Bytes(std::string(catalog.size(), '!'));
     const auto badHash = OpenDeployment(bundle.Open(), kIdentity, Layout::kBundle);
     ASSERT_FALSE(badHash);
@@ -264,7 +264,7 @@ TEST_F(DeploymentRead, PinnedSource)
     EXPECT_NE(firstRoot, secondRoot);
     for (const auto& version : {firstRoot, secondRoot})
     {
-        ASSERT_NO_FATAL_FAILURE(Write(version / "catalog.json", catalog));
+        ASSERT_NO_FATAL_FAILURE(Write(version / "Catalog.json", catalog));
         ASSERT_NO_FATAL_FAILURE(Write(version / kMember, kPayload));
     }
     ASSERT_NO_FATAL_FAILURE(WriteEntry(root, MakeEntry(kFirst, catalog)));
@@ -288,7 +288,7 @@ TEST_F(DeploymentRead, StopsReadingAfterAggregateLimit)
 {
     constexpr std::size_t kDomainCount = 4;
     constexpr auto kProductsPerCatalog = (kMaxDeploymentRecords / (kDomainCount - 1)) + 1;
-    constexpr std::string_view kUnread = "CompiledAssets/Domains/3/catalog.json";
+    constexpr std::string_view kUnread = "CompiledAssets/Domains/3/Catalog.json";
     const std::array<std::string_view, kDomainCount> owners{
         "Engine",
         "EnginePlugin/example.core",
@@ -322,13 +322,13 @@ TEST_F(DeploymentRead, StopsReadingAfterAggregateLimit)
     }
     const auto bytes = EncodeEntry(entry);
     ASSERT_TRUE(bytes);
-    bundle.Files["current.json"] = *bytes;
+    bundle.Files["Current.json"] = *bytes;
     const auto opened = OpenDeployment(bundle.Open(), kIdentity, Layout::kBundle);
     ASSERT_FALSE(opened);
     EXPECT_EQ(opened.error().Code, DeploymentErrorCode::kLimit);
     EXPECT_EQ(opened.error().Field, "catalogs.records");
     EXPECT_EQ(opened.error().Member, "Project");
-    const auto third = bundle.Reads.find("CompiledAssets/Domains/2/catalog.json");
+    const auto third = bundle.Reads.find("CompiledAssets/Domains/2/Catalog.json");
     ASSERT_NE(third, bundle.Reads.end());
     EXPECT_EQ(third->second, 1U);
     EXPECT_FALSE(bundle.Reads.contains(kUnread));
@@ -342,11 +342,11 @@ TEST_F(DeploymentRead, PreservesDomainAndStartupOrdering)
     const auto projectCatalog = CatalogText();
     auto entry = MakeEntry(kBundleRoot, projectCatalog);
     entry.Install.Owners.emplace("Engine", OwnerBinding{.Provider = "Engine"});
-    entry.Catalogs.front().Path = "Domains/1/catalog.json";
+    entry.Catalogs.front().Path = "Domains/1/Catalog.json";
     entry.Catalogs.insert(entry.Catalogs.begin(), {
                                                       .Owner = "Engine",
                                                       .Provider = "Engine",
-                                                      .Path = "Domains/0/catalog.json",
+                                                      .Path = "Domains/0/Catalog.json",
                                                       .Size = engineCatalog.size(),
                                                       .Sha256 = Digest(engineCatalog),
                                                   });
@@ -364,9 +364,9 @@ TEST_F(DeploymentRead, PreservesDomainAndStartupOrdering)
     ASSERT_TRUE(bytes);
     Bundle bundle;
     bundle.Files = {
-        {"current.json", *bytes},
-        {"CompiledAssets/Domains/0/catalog.json", Bytes(engineCatalog)},
-        {"CompiledAssets/Domains/1/catalog.json", Bytes(projectCatalog)},
+        {"Current.json", *bytes},
+        {"CompiledAssets/Domains/0/Catalog.json", Bytes(engineCatalog)},
+        {"CompiledAssets/Domains/1/Catalog.json", Bytes(projectCatalog)},
         {"CompiledAssets/Domains/0/" + std::string{kMember}, Bytes(kEnginePayload)},
         {"CompiledAssets/Domains/1/" + std::string{kMember}, Bytes(kPayload)},
     };
@@ -392,7 +392,7 @@ TEST_F(DeploymentRead, RejectsPhysicalAliases)
     const auto root = TestRoot() / "Install";
     const auto version = root / kFirst;
     const auto outside = TestRoot() / "Outside";
-    ASSERT_NO_FATAL_FAILURE(Write(version / "catalog.json", catalog));
+    ASSERT_NO_FATAL_FAILURE(Write(version / "Catalog.json", catalog));
     ASSERT_NO_FATAL_FAILURE(Write(outside / "palette.bin", kPayload));
     ASSERT_NO_FATAL_FAILURE(WriteEntry(root, MakeEntry(kFirst, catalog)));
     std::error_code error;
@@ -417,8 +417,8 @@ TEST_F(DeploymentRead, RejectsLinksToMatchingOutsideBytes)
     const auto root = TestRoot() / "Install";
     const auto version = root / kFirst;
     const auto outside = TestRoot() / "Outside";
-    ASSERT_NO_FATAL_FAILURE(Write(version / "catalog.json", catalog));
-    ASSERT_NO_FATAL_FAILURE(Write(outside / "catalog.json", catalog));
+    ASSERT_NO_FATAL_FAILURE(Write(version / "Catalog.json", catalog));
+    ASSERT_NO_FATAL_FAILURE(Write(outside / "Catalog.json", catalog));
     ASSERT_NO_FATAL_FAILURE(Write(outside / "Products/palette.bin", kPayload));
     ASSERT_NO_FATAL_FAILURE(WriteEntry(root, MakeEntry(kFirst, catalog)));
 
@@ -436,8 +436,8 @@ TEST_F(DeploymentRead, RejectsLinksToMatchingOutsideBytes)
     fs::create_symlink(outside / kMember, version / kMember, error);
     ASSERT_FALSE(error) << "需要真实文件符号链接";
     ASSERT_NO_FATAL_FAILURE(ExpectPathError(ReadBlock(*opened, kBlock)));
-    ASSERT_TRUE(fs::remove(version / "catalog.json", error)) << error.message();
-    fs::create_symlink(outside / "catalog.json", version / "catalog.json", error);
+    ASSERT_TRUE(fs::remove(version / "Catalog.json", error)) << error.message();
+    fs::create_symlink(outside / "Catalog.json", version / "Catalog.json", error);
     ASSERT_FALSE(error);
     ASSERT_NO_FATAL_FAILURE(ExpectPathError(OpenDeployment(*source, kIdentity, Layout::kDesktop)));
     fs::create_directories((root / kSecond).parent_path(), error);

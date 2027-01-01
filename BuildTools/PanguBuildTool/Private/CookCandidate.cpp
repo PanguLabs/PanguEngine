@@ -49,7 +49,7 @@ using namespace asset_tools;
 namespace fs = std::filesystem;
 using Json = nlohmann::json;
 
-constexpr std::string_view kIndex = "Input/index.json";
+constexpr std::string_view kIndex = "Input/Index.json";
 constexpr std::string_view kManifestFile = "manifest.json";
 
 [[nodiscard]] std::unexpected<ddc::Error> Fail(const fs::path& path, std::string reason,

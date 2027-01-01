@@ -1,10 +1,16 @@
 #include "StageFixture.h"
 
+#include "BuiltinCook.h"
+#include "BuiltinCookCommand.h"
 #include "BuiltinCookFixture.h"
 #include "PathEncoding.h"
 #include "StageBatch.h"
 #include "StageCommand.h"
 
+#include <AssetRegistry.h>
+#include <AuthorProject.h>
+#include <DerivedDataKey.h>
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <filesystem>
@@ -127,6 +133,84 @@ TEST_F(StageCommand, ProducerOwnsBatch)
     EXPECT_EQ(nextReceipt.at("targetId"), "windows-x64-debug");
     WriteAssetFixture(receipt, next.Stdout);
     EXPECT_EQ(Verify(request, receipt, kRetryBatch), 0);
+}
+
+TEST_F(StageCommand, AuthorPolicy)
+{
+    const CookWorkspace workspace(CommandWorkspace(TestRoot()));
+    ASSERT_NO_FATAL_FAILURE(workspace.Prepare());
+    auto json = WriteRequest(workspace);
+    const auto manifest = workspace.Work() / "Game/Project.toml";
+    const auto request = workspace.Work() / "AssetStage.json";
+    json.at("cook").at("roots").push_back("00000000000000000000000000001000");
+    json.at("cook").emplace("defaults", Json::array({"00000000000000000000000000005000"}));
+    json.at("initialMappings").push_back({{"id", "00000000000000000000000000003000"}, {"priority", 5}});
+    WriteAssetFixture(request, json.dump());
+    const auto decoded = asset_tools::ReadAuthorProject(manifest, request, "Windows");
+    ASSERT_TRUE(decoded) << decoded.error().Reason;
+    const auto parity = cook_request::WithCookRequest(
+        cook_request::ParseRequest(json.dump()), request,
+        [&](const BuiltinCookRequest& cook, const auto&) -> ddc::Result<void>
+        {
+            const auto scan = decoded->Scan();
+            EXPECT_EQ(scan.Mounts.front().PhysicalRoot, cook.Scan.Mounts.front().PhysicalRoot);
+            EXPECT_EQ(scan.Mounts.front().Owner, cook.Scan.Mounts.front().Owner);
+            EXPECT_EQ(scan.Analysis.Target, cook.Scan.Analysis.Target);
+            EXPECT_EQ(scan.Analysis.InitialMappings.front().Priority,
+                      cook.Scan.Analysis.InitialMappings.front().Priority);
+            EXPECT_TRUE(std::ranges::equal(decoded->Selection().Roots, cook.Selection.Roots));
+            EXPECT_TRUE(std::ranges::equal(decoded->Selection().DefaultResources, cook.Selection.DefaultResources));
+            EXPECT_EQ(scan.Cache.Access, asset_tools::AssetCacheAccess::kDisabled);
+            EXPECT_EQ(cook.Scan.Cache.Access, asset_tools::AssetCacheAccess::kBuildToolWrite);
+            return {};
+        });
+    ASSERT_TRUE(parity) << Explain(parity.error());
+
+    const auto check = [&](std::string_view diagnostic)
+    {
+        WriteAssetFixture(request, json.dump());
+        const auto author = asset_tools::ReadAuthorProject(manifest, request, "Windows");
+        ASSERT_FALSE(author);
+        EXPECT_TRUE(author.error().Location.contains(diagnostic)) << author.error().Location;
+        const auto stage = Stage(request, kFirstBatch);
+        EXPECT_NE(stage.Exit, 0);
+        EXPECT_TRUE(stage.Stderr.contains(diagnostic)) << stage.Stderr;
+    };
+    json.at("mounts").front().at("physicalRoot") = "Engine";
+    ASSERT_NO_FATAL_FAILURE(check("/mounts"));
+    json = WriteRequest(workspace);
+    json.emplace("sceneSchema", "/Game/Bad.json");
+    workspace.Write("Bad.json", "{");
+    ASSERT_NO_FATAL_FAILURE(check("/sceneSchema"));
+}
+
+TEST_F(StageCommand, GraphPreservesAuthorStrategy)
+{
+    const CookWorkspace workspace(CommandWorkspace(TestRoot()));
+    ASSERT_NO_FATAL_FAILURE(workspace.Prepare());
+    const auto policy = WriteRequest(workspace);
+    WriteAssetFixture(workspace.Work() / "AssetStage.json", policy.dump());
+    // 普通构建图中的同名字段不能改变磁盘 Shipping 策略，也不能让核验误判为预览。
+    auto graph = policy;
+    graph.at("strategy") = "development";
+    const auto request = workspace.Work() / "request.json";
+    const auto receipt = workspace.Work() / "receipt.json";
+    WriteAssetFixture(request, Json{{"version", 1}, {"policy", "AssetStage.json"}, {"buildGraph", graph}}.dump());
+    const auto result = Stage(request, kFirstBatch);
+    ASSERT_EQ(result.Exit, 0) << result.Stderr;
+    WriteAssetFixture(receipt, result.Stdout);
+    EXPECT_EQ(Verify(request, receipt, kFirstBatch), 0);
+    const auto manifest = Json::parse(
+        ReadCookFile(workspace.Work() / "Build/Stage/Batches" / kFirstBatch / "deployment.json"), nullptr, false);
+    ASSERT_TRUE(manifest.is_object());
+    EXPECT_EQ(manifest.at("strategy"), "shipping");
+
+    graph.emplace("previewRoots", Json::array());
+    WriteAssetFixture(request, Json{{"version", 1}, {"policy", "AssetStage.json"}, {"buildGraph", graph}}.dump());
+    EXPECT_NE(Verify(request, receipt, kFirstBatch), 0);
+    const auto rejected = Stage(request, kNextBatch);
+    EXPECT_NE(rejected.Exit, 0);
+    EXPECT_TRUE(rejected.Stdout.empty());
 }
 
 TEST_F(StageCommand, Identity)

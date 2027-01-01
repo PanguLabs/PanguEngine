@@ -90,7 +90,7 @@ namespace fs = std::filesystem;
     if (task.Kind == BuildTaskKind::kInputIndex)
     {
         return !output.Id.Asset.IsValid() && output.Id.SubId == 0 && output.References.empty() &&
-               output.Member == "Input/index.json" && output.Name == "index" && output.Purpose == "index";
+               output.Member == "Input/Index.json" && output.Name == "index" && output.Purpose == "index";
     }
     const auto* registry = task.Registry();
     if (registry == nullptr || !registry->MatchesCookReferences(output.Id, output.References) ||

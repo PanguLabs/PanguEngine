@@ -2,6 +2,8 @@
 #include "RecordTable.h"
 #include "Retirement.h"
 #include <AssetUpdate.h>
+#include <ModuleCodePin.h>
+#include <list>
 #include <map>
 #include <memory>
 #include <optional>
@@ -11,7 +13,13 @@
 
 namespace pg::asset::detail
 {
-using Participants = std::map<ProductId, std::vector<std::weak_ptr<UpdateParticipant>>>;
+// 节点独立销毁，避免移动赋值在释放弱引用前先释放代码保护。
+struct UpdateSubscription
+{
+    module::ModuleCodePin Protection;
+    std::weak_ptr<UpdateParticipant> Listener;
+};
+using Participants = std::map<ProductId, std::list<UpdateSubscription>>;
 
 class UpdateGroup final
 {
@@ -29,15 +37,19 @@ public:
     [[nodiscard]] Status Validate() const;
     [[nodiscard]] Status PublishLocked(LoadGraph& graph, const AssetSource& source);
     void Commit();
-    void Notify();
+    void Notify(const AssetSource& source);
+    void Fail(UpdateStage stage, Error cause, const AssetSource& source);
+    [[nodiscard]] UpdateGroupReport TakeReport() { return std::move(Report); }
     [[nodiscard]] bool HasChanges() const { return !Changed.empty(); }
     void RejectLocked(RecordTable& records) const;
 
 private:
+    UpdateGroupReport Report;
     struct Candidate
     {
         RecordKey Expected;
         std::uint64_t Revision{};
+        ProductChange Change;
         std::unique_ptr<Record> NewRecord;
         Reservation Held;
         std::unique_ptr<PayloadVersion> Version;
@@ -50,7 +62,14 @@ private:
     std::map<ProductId, Candidate> Items;
     std::vector<ProductId> Order;
     std::shared_ptr<UpdateBudget> Budget = std::make_shared<UpdateBudget>();
-    std::vector<std::shared_ptr<UpdateParticipant>> Ready;
+    struct Consumer
+    {
+        ProductId Id;
+        std::shared_ptr<UpdateParticipant> Listener;
+    };
+    std::vector<Consumer> Ready;
+    std::vector<Consumer> Dependents;
+    std::optional<ProductId> Context;
     std::unique_ptr<GroupChange> Change;
     bool Committed{};
 };
@@ -71,5 +90,6 @@ struct UpdateTransaction
     std::shared_ptr<GroupParticipant> Host;
     std::vector<std::unique_ptr<UpdateGroup>> Groups;
     std::optional<Error> Failure;
+    UpdateReport Report;
 };
 } // namespace pg::asset::detail

@@ -8,7 +8,6 @@
 #include <DerivedDataKey.h>
 #include <array>
 #include <chrono>
-#include <cstddef>
 #include <expected>
 #include <filesystem>
 #include <gtest/gtest.h>
@@ -22,18 +21,7 @@
 #include <utility>
 
 #ifdef PANGU_COOK_EXE
-#ifdef _WIN32
-#include <process.h>
-#else
-#include <cerrno>
-#include <spawn.h>
-#include <sys/wait.h>
-#ifdef __APPLE__
-#include <crt_externs.h>
-#else
-#include <unistd.h>
-#endif
-#endif
+#include "CookProcess.h"
 #endif
 
 #ifdef PANGU_FORGE_FIXTURE_ROOT
@@ -46,7 +34,10 @@
 #include <AssetCookPlan.h>
 #include <AssetRegistry.h>
 #include <algorithm>
+#include <bit>
+#include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <ranges>
 #include <stop_token>
@@ -78,46 +69,6 @@ private:
 };
 
 #ifdef PANGU_COOK_EXE
-[[nodiscard]] int RunCMakeScript(const fs::path& script)
-{
-    const fs::path command{PANGU_COOK_CMAKE};
-    const std::array arguments{command, fs::path("-P"), script};
-    std::array<fs::path::string_type, arguments.size()> strings;
-    std::array<fs::path::value_type*, arguments.size() + 1U> pointers{};
-    for (std::size_t index{}; index < arguments.size(); ++index)
-    {
-#ifdef _WIN32
-        strings.at(index) = L"\"" + arguments.at(index).native() + L"\"";
-#else
-        strings.at(index) = arguments.at(index).native();
-#endif
-        pointers.at(index) = strings.at(index).data();
-    }
-#ifdef _WIN32
-    return static_cast<int>(_wspawnv(_P_WAIT, command.c_str(), pointers.data()));
-#else
-    pid_t process{};
-#ifdef __APPLE__
-    auto* const environment = *_NSGetEnviron();
-#else
-    auto* const environment = environ;
-#endif
-    if (posix_spawn(&process, command.c_str(), nullptr, nullptr, pointers.data(), environment) != 0)
-    {
-        return -1;
-    }
-    int status{};
-    while (waitpid(process, &status, 0) < 0)
-    {
-        if (errno != EINTR)
-        {
-            return -1;
-        }
-    }
-    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-#endif
-}
-
 [[nodiscard]] Json RequestJson(const BuiltinCookRequest& request)
 {
     const auto path = [](const fs::path& value) { return plugin::PathToUtf8(value, true); };
@@ -274,7 +225,7 @@ TEST_F(BuiltinCook, MappingPriority)
     CookReceipt changedFiles;
     const auto changed = RunCook(request, changedFiles);
     ASSERT_TRUE(changed) << Explain(changed.error());
-    const std::set<CookTaskId> indexOnly{{"Input/index.json", "input-index"}};
+    const std::set<CookTaskId> indexOnly{{"Input/Index.json", "input-index"}};
     EXPECT_EQ(changed->Encoded, indexOnly);
     EXPECT_EQ(changed->ConverterStarts, 0U);
     EXPECT_EQ(changed->TaskHits, baseline->TaskKeys.size() - 1U);
@@ -718,6 +669,96 @@ void CheckInvalidation(const CookWorkspace& workspace, const BuiltinCookRequest&
     EXPECT_EQ(gltf.at("meshes").size(), 2U);
     EXPECT_EQ(gltf.at("meshes").at(0).at("primitives").size() + gltf.at("meshes").at(1).at("primitives").size(), 3U);
     ASSERT_NO_FATAL_FAILURE(ExpectCleanVariant(request, *afterBufferEdit, meshFiles));
+}
+
+TEST_F(BuiltinCook, MixedPrimitives)
+{
+    const CookWorkspace workspace(TestRoot());
+    ASSERT_NO_FATAL_FAILURE(PrepareOrigin(workspace));
+    const auto source = ReadCookFile(workspace.Assets() / "Meshes/wall-data.bin");
+    ASSERT_EQ(source.size(), 144U);
+    auto mesh = Json::parse(ReadCookFile(workspace.Assets() / kWallFile), nullptr, false);
+    ASSERT_TRUE(mesh.is_object());
+
+    // 将六个顶点的位置与 UV 交错存放，索引单独放入第一个缓冲，避免依赖原始布局。
+    std::string vertices;
+    for (std::size_t vertex = 0; vertex < 6; ++vertex)
+    {
+        vertices.append(source, vertex * 12, 12);
+        vertices.append(source, 72 + (vertex * 8), 8);
+    }
+    workspace.Write("Meshes/indices.bin", source.substr(120));
+    workspace.Write("Meshes/vertices.bin", vertices);
+    mesh.at("buffers") =
+        Json::array({{{"uri", "indices.bin"}, {"byteLength", 24}}, {{"uri", "vertices.bin"}, {"byteLength", 120}}});
+    mesh.at("bufferViews") =
+        Json::array({{{"buffer", 1}, {"byteLength", 120}, {"byteStride", 20}}, {{"buffer", 0}, {"byteLength", 24}}});
+    auto& accessors = mesh.at("accessors");
+    accessors.at(1).at("bufferView") = 0;
+    accessors.at(1).update({{"byteOffset", 12}});
+    for (std::size_t index = 2; index < accessors.size(); ++index)
+    {
+        accessors.at(index).at("bufferView") = 1;
+    }
+    // 两个三角形图元之间插入线和点。被跳过的图元没有索引或 UV。
+    mesh.at("meshes").at(0).at("primitives").at(1) = {{"mode", 1}, {"attributes", {{"POSITION", 0}}}};
+    auto& second = mesh.at("meshes").at(1).at("primitives");
+    second.insert(second.cbegin(), Json{{"mode", 0}, {"attributes", {{"POSITION", 0}}}});
+    workspace.Write(kWallFile, mesh.dump());
+
+    const auto tools = Forge();
+    ASSERT_TRUE(tools) << Explain(tools.error());
+    constexpr std::array kRoots{kWall};
+    auto request = workspace.Request();
+    request.Selection.Roots = kRoots;
+    request.Forge = *tools;
+    CookReceipt files;
+    const auto report = Clean(request, files);
+    ASSERT_TRUE(report) << Explain(report.error());
+    const auto geometry = FindMember(files, kWall);
+    ASSERT_TRUE(geometry.starts_with("GeometryTF"));
+
+    // Forge v1.63 的 Geometry 占 352 字节，两个 20 字节的 draw 参数整体按 16 字节对齐。
+    static_assert(std::endian::native == std::endian::little);
+    constexpr std::array<std::uint32_t, 10> kDraws{3, 1, 0, 0, 0, 6, 1, 3, 0, 0};
+    constexpr std::array<std::uint16_t, 9> kIndices{0, 1, 2, 7, 10, 9, 9, 10, 11};
+    // 原始 UV 中 0、0.5、1 分别对应 half 的 0、0x3800、0x3c00。
+    constexpr std::array<std::uint16_t, 12> kUv{0, 0x3c00, 0x3800, 0x3c00, 0, 0, 0x3800, 0, 0x3c00, 0x3c00, 0x3c00, 0};
+    constexpr std::size_t kPositions = 72;
+    constexpr auto kPayload = sizeof(kIndices) + (2 * (kPositions + sizeof(kUv)));
+    ASSERT_GE(geometry.size(), 14 + 352 + 48 + kPayload);
+    const auto word = [&](std::size_t offset)
+    {
+        std::uint32_t value{};
+        std::memcpy(&value, geometry.substr(offset).data(), sizeof(value));
+        return value;
+    };
+    EXPECT_EQ(word(10), 352U + 48U);
+    // 布局字的高 22 位记录绘制次数。
+    EXPECT_EQ(word(14 + 196) >> 10U, 2U);
+    const auto checkValues =
+        []<typename T, std::size_t Size>(std::string_view bytes, const std::array<T, Size>& expected)
+    {
+        std::array<T, Size> actual{};
+        ASSERT_GE(bytes.size(), sizeof(actual));
+        std::memcpy(actual.data(), std::span(bytes).first(sizeof(actual)).data(), sizeof(actual));
+        EXPECT_EQ(actual, expected);
+    };
+    checkValues(geometry.substr(14 + 352), kDraws);
+    auto payload = geometry.substr(geometry.size() - kPayload);
+    checkValues(payload, kIndices);
+    payload.remove_prefix(sizeof(kIndices));
+    for (int draw = 0; draw < 2; ++draw)
+    {
+        EXPECT_EQ(payload.substr(0, kPositions), source.substr(0, kPositions)) << draw;
+        payload.remove_prefix(kPositions);
+    }
+    for (int draw = 0; draw < 2; ++draw)
+    {
+        SCOPED_TRACE(draw);
+        checkValues(payload, kUv);
+        payload.remove_prefix(sizeof(kUv));
+    }
 }
 
 TEST_F(BuiltinCook, Invalidation)

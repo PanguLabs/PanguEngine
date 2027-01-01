@@ -1,0 +1,43 @@
+{
+  "cache": {
+    "mode": "readWrite"
+  },
+  "cook": {
+    "roots": [
+      "10f3953e321dacc1230ab97c29654244",
+      "00000000000000000000000000001000"
+    ]
+  },
+  "exportedTags": [],
+  "initialMappings": [
+    {
+      "id": "00000000000000000000000000003000",
+      "priority": 0
+    }
+  ],
+  "mounts": [
+    {
+      "owner": "game",
+      "physicalRoot": "Assets",
+      "virtualPrefix": "/Game"
+    }
+  ],
+  "owners": [
+    {
+      "declarationKey": "/Project.toml",
+      "domain": "Project",
+      "id": "game"
+    }
+  ],
+  "raw": [],
+  "sceneSchema": "/Game/Scenes/Origin.schema",
+  "strategy": "shipping",
+  "version": 1,
+  "window": {
+    "height": 480,
+    "mode": "Windowed",
+    "resizable": true,
+    "title": "Pangu Application",
+    "width": 720
+  }
+}

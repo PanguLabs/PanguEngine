@@ -1,61 +1,25 @@
 #include "PlayInput.h"
 #include "DesktopInput.h"
-#include <EditorAssetIndex.h>
+#include "PlaySnapshot.h"
+#include <AssetIdentity.h>
+#include <AssetIdentityTypes.h>
 #include <Error.h>
-#include <InputAssets.h>
+#include <HostOperation.h>
 #include <MappingIdentity.h>
 #include <ModuleError.h>
 #include <Result.h>
 #include <SceneEditor.h>
 #include <SceneGraph.h>
 #include <ScenePlaySession.h>
-#include <cstddef>
 #include <expected>
-#include <filesystem>
 #include <format>
-#include <fstream>
-#include <ios>
-#include <limits>
+#include <optional>
+#include <span>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <utility>
-#include <vector>
 namespace pg::editor
 {
-pg::Result<std::vector<std::byte>> ReadPlayAsset(const EditorProject& project, std::string_view name)
-{
-    namespace fs = std::filesystem;
-    const auto invalid = std::unexpected(module::MakeModuleError(module::ModuleError::kInvalidPath));
-    const auto root = EditorAssetIndex::ResolveProjectAssets(project.Directory);
-    const fs::path relative{std::u8string{name.begin(), name.end()}};
-    if (!root || relative.has_root_path() || relative.lexically_normal() != relative || relative.empty() ||
-        *relative.begin() == "..")
-    {
-        return invalid;
-    }
-    std::error_code error;
-    const auto file = fs::canonical(*root / relative, error);
-    if (error || file != *root / relative || !fs::is_regular_file(file, error))
-    {
-        return invalid;
-    }
-    std::ifstream stream(file, std::ios::binary);
-    stream.seekg(0, std::ios::end);
-    const auto size = static_cast<std::streamoff>(stream.tellg());
-    if (size <= 0 || std::cmp_greater(size, std::numeric_limits<std::streamsize>::max()) || !stream.seekg(0))
-    {
-        return invalid;
-    }
-    std::vector<std::byte> bytes(static_cast<std::size_t>(size));
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast) -- 二进制流通过 char 写入字节存储。
-    if (!stream.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(size)) ||
-        stream.peek() != std::char_traits<char>::eof() || stream.bad())
-    {
-        return invalid;
-    }
-    return bytes;
-}
 pg::Status PlayInput::BindDriver(app::detail::WindowDriver& driver)
 {
     if (State.Game)
@@ -76,6 +40,7 @@ pg::Status PlayInput::Start(ScenePlaySession& session, scene::SceneReport& repor
 {
     report = {};
     Message.clear();
+    const auto policy = std::exchange(NextPolicy, PlayPolicy::kStrict);
     const auto fail = [&](Error error, std::string_view stage) -> pg::Status
     {
         report.Failure = error;
@@ -94,17 +59,22 @@ pg::Status PlayInput::Start(ScenePlaySession& session, scene::SceneReport& repor
     {
         return fail(module::MakeModuleError(module::ModuleError::kInvalidState), "Window driver unavailable");
     }
-    const auto bundle = input::LoadSources(Project.Input, Read, Message);
-    if (!bundle)
+    const auto* index = session.AuthorIndex();
+    if (index == nullptr || Project.AssetAccess == nullptr)
     {
-        return fail(bundle.error(), "Load input");
+        return fail(module::MakeModuleError(module::ModuleError::kInvalidState), "Missing editor asset host or index");
+    }
+    auto snapshot = PreparePlay(*session.Workspace(), session.Root(), *index, *Project.AssetAccess, policy, Message);
+    if (!snapshot)
+    {
+        return fail(snapshot.error(), "Prepare Play");
     }
     auto& game = State.Game.emplace();
-    if (auto status = game.Start(Host, Desktop.System(), *bundle, true); !status)
+    if (auto status = game.Start(Host, Desktop.System(), snapshot->Input, true); !status)
     {
         // 会话校验以映射 ID 定位未声明动作，编辑器同时显示对应的源文件。
         Message = Desktop.System().LastDiagnostic();
-        for (const auto& asset : Project.Input.Mappings)
+        for (const auto& asset : snapshot->Manifest.Mappings)
         {
             if (Message.starts_with(input::content::FormatMappingId(asset.Id)))
             {
@@ -115,7 +85,7 @@ pg::Status PlayInput::Start(ScenePlaySession& session, scene::SceneReport& repor
         State.Game.reset();
         return fail(status.error(), "Open input session");
     }
-    if (auto status = State.Start(session, report, now); !status)
+    if (auto status = State.Start(session, report, now, *snapshot); !status)
     {
         game.BeginStop();
         if (!session.HasPlay())
@@ -132,8 +102,42 @@ pg::Status PlayInput::Start(ScenePlaySession& session, scene::SceneReport& repor
     if (!status)
     {
         RequestStop();
+        engine::HostOperationReport cleanup;
+        if (auto stopped = FinishStop(session, cleanup); !stopped)
+        {
+            report.CleanupFailure = stopped.error();
+        }
         return fail(status.error(), "Attach play input");
     }
+    for (const auto& id : snapshot->Missing)
+    {
+        Message += std::format("Missing optional texture {}:{} (base color fallback)\n",
+                               asset_tools::FormatAssetId(id.Asset), id.SubId);
+    }
+    Pending = std::move(*snapshot);
     return {};
+}
+
+pg::Status PlayInput::ConfirmStartup(const ScenePlaySession& session, bool ready,
+                                     std::span<const asset::ProductId> replaced)
+{
+    const auto pending = std::exchange(Pending, std::nullopt);
+    const auto* index = session.AuthorIndex();
+    if (!pending || index == nullptr || Project.AssetAccess == nullptr)
+    {
+        RequestStop();
+        return std::unexpected(module::MakeModuleError(module::ModuleError::kInvalidState));
+    }
+    if (ready && replaced.empty())
+    {
+        return {};
+    }
+    auto accepted = ConfirmPlayFallbacks(*session.Workspace(), session.Root(), *index, *Project.AssetAccess, *pending,
+                                         replaced, Message);
+    if (!accepted)
+    {
+        RequestStop();
+    }
+    return accepted;
 }
 } // namespace pg::editor

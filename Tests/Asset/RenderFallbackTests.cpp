@@ -5,6 +5,7 @@
 #include "RenderWorldFixture.h"
 #include "StageStartup.h"
 #include <ApplicationModule.h>
+#include <AssetBudget.h>
 #include <AssetError.h>
 #include <AssetLoadHandle.h>
 #include <AssetManager.h>
@@ -45,6 +46,7 @@
 #include <string_view>
 #include <thread>
 #include <utility>
+#include <vector>
 
 namespace pg::asset::test
 {
@@ -65,6 +67,8 @@ struct Options
     bool Hard{};
     bool BindChecker{};
     bool RequiredPanel{};
+    bool SecondMesh{};
+    char RequiredPixel{'c'};
 };
 
 Bundle Stage(Options options = {})
@@ -125,11 +129,16 @@ Bundle Stage(Options options = {})
         add(kRequiredMaterial, "Material", "material-recipe", "Required.recipe",
             Cbor({"PGMATERIAL", 1U, kRequiredMaterial, {kRequired, 0U, 7U, 0U, 0U, 0U}}),
             Json::array({Edge(kRequired, "Texture", true)}));
+        pixels.at(148) = options.RequiredPixel;
         add(kRequired, "Texture", "dds", "Required.dds", pixels);
+    }
+    if (options.SecondMesh)
+    {
+        add("0b000000000000000000000000000000", "Mesh", "geometry-tf", "Second.bin", Triangle());
     }
     std::ranges::sort(members.get_ref<Json::array_t&>(),
                       [](const auto& left, const auto& right) { return left.at("name") < right.at("name"); });
-    files.AddCatalog("Project", "catalog.json", products, members);
+    files.AddCatalog("Project", "Catalog.json", products, members);
     auto& defaults = files.Entry.Startup.RenderDefaults.emplace();
     defaults.Roles.emplace("geometry", deployment::ProductKey{.Asset = std::string{kMesh}});
     defaults.Roles.emplace("baseColor", deployment::ProductKey{.Asset = std::string{kChecker}});
@@ -261,12 +270,12 @@ protected:
         return Failure && Failure->Report ? &*Failure->Report : nullptr;
     }
     [[nodiscard]] Status Sync() { return Sync(View); }
-    [[nodiscard]] Status Sync(renderer::test::View& view)
+    [[nodiscard]] Status Sync(renderer::test::View& view, bool preview = false)
     {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
         for (;;)
         {
-            auto result = view.Bridge->SyncWithDiagnostics(*view.World, *Session, Failure);
+            auto result = view.Bridge->SyncWithDiagnostics(*view.World, *Session, Failure, preview);
             if (result || result.error() != renderer::MakeRendererError(renderer::RendererStage::kScene,
                                                                         renderer::RendererError::kBusy))
             {
@@ -289,6 +298,52 @@ protected:
     }
 
     void CheckDisplay(char pixel, unsigned count = 1) const { CheckDisplay(View, pixel, count); }
+    void CheckRecovery(bool meshFirst)
+    {
+        ASSERT_NO_FATAL_FAILURE(Start(Stage()));
+        View.World->Native().each<scene::SceneRenderable>(
+            [](scene::SceneRenderable& panel)
+            {
+                if (panel.Mesh.Product && panel.Material.Product)
+                {
+                    panel.Mesh.Product->Asset = Id(11).Asset.Bytes;
+                    panel.Material.Product->Asset = Id(9).Asset.Bytes;
+                }
+            });
+        const auto check = [&](bool mesh, bool material)
+        {
+            ASSERT_TRUE(Sync(View, true));
+            if (!mesh || !material)
+            {
+                ASSERT_NE(FailureReport(), nullptr);
+                EXPECT_EQ(FailureReport()->Id, Id(mesh ? 9 : 11));
+            }
+            else
+            {
+                EXPECT_FALSE(Failure);
+            }
+            const auto stats = Manager().Inspect();
+            const auto external = [&](unsigned id)
+            {
+                const auto found = std::ranges::find(stats.Holders, Id(id), &AssetHolders::Id);
+                return found == stats.Holders.end() ? 0U : found->External;
+            };
+            EXPECT_EQ(external(11), mesh ? 1U : 0U);
+            EXPECT_EQ(external(9), material ? 1U : 0U);
+            EXPECT_EQ(external(4), mesh ? 1U : 2U);
+            EXPECT_EQ(external(8), material ? 1U : 2U);
+            CheckDisplay(material ? 'r' : 'c');
+            ASSERT_TRUE(Sync(View, true));
+            EXPECT_EQ(Manager().Inspect().PhysicalReads, stats.PhysicalReads);
+            EXPECT_EQ(Manager().Inspect().AdmissionAttempts, stats.AdmissionAttempts);
+        };
+        ASSERT_NO_FATAL_FAILURE(check(false, false));
+        ASSERT_NO_FATAL_FAILURE(
+            Refresh(Stage({.RequiredPanel = !meshFirst, .SecondMesh = meshFirst, .RequiredPixel = 'r'})));
+        ASSERT_NO_FATAL_FAILURE(check(meshFirst, !meshFirst));
+        ASSERT_NO_FATAL_FAILURE(Refresh(Stage({.RequiredPanel = true, .SecondMesh = true, .RequiredPixel = 'r'})));
+        ASSERT_NO_FATAL_FAILURE(check(true, true));
+    }
     void CheckDisplay(const renderer::test::View& view, char pixel, unsigned count = 1) const
     {
         const auto& records = *RendererSessionTestAccess::Scenes(*Session).Find(view.Scene);
@@ -303,6 +358,134 @@ protected:
         EXPECT_EQ(visible, count);
     }
 };
+
+using AuthorScene = RenderFallback;
+TEST_F(AuthorScene, MissingAndRestored)
+{
+    const auto files = Stage({.BrokenError = true});
+    auto view = files.Open();
+    ASSERT_TRUE(view);
+    std::string diagnostic;
+    ASSERT_FALSE(project::StartStageSession(Host, std::move(*view), "", {}, diagnostic));
+    const auto defaultFailureCount = files.Pack->Reads.at(kErrorPath);
+    EXPECT_EQ(defaultFailureCount, 1U);
+    EXPECT_NE(diagnostic.find("errorMaterial"), std::string::npos);
+    ASSERT_NO_FATAL_FAILURE(Start(Stage({.BindChecker = true})));
+    AddPanel(View, 9);
+    ASSERT_TRUE(Sync(View, true));
+    ASSERT_NE(FailureReport(), nullptr);
+    const auto originalProduct = Id(9);
+    EXPECT_EQ(FailureReport()->Id, originalProduct);
+    const auto missing = AssetRef<app::MaterialAsset>(originalProduct).Get(Manager());
+    const bool markedReady = missing && *missing;
+    EXPECT_FALSE(markedReady);
+    CheckDisplay('c', 2);
+    const auto attempt = FailureReport()->Attempt;
+    ASSERT_TRUE(Sync(View, true));
+    ASSERT_NE(FailureReport(), nullptr);
+    EXPECT_EQ(FailureReport()->Attempt, attempt);
+    ASSERT_NO_FATAL_FAILURE(Refresh(Stage({.BindChecker = true, .RequiredPanel = true})));
+    ASSERT_TRUE(Sync(View, true));
+    EXPECT_FALSE(Failure);
+    const auto stats = Manager().Inspect();
+    const auto holder = std::ranges::find(stats.Holders, originalProduct, &AssetHolders::Id);
+    ASSERT_NE(holder, stats.Holders.end());
+    EXPECT_EQ(holder->External, 1U);
+    const auto restoredProduct = holder->Id;
+    EXPECT_EQ(restoredProduct, originalProduct);
+    const auto restored = AssetRef<app::MaterialAsset>(originalProduct).Get(Manager());
+    ASSERT_TRUE(restored && *restored);
+    const auto material = restored->Borrow();
+    ASSERT_TRUE(material);
+    EXPECT_EQ((*material)->BaseColor.GetProductId(), Id(10));
+}
+
+TEST_F(AuthorScene, KeepLastBinding)
+{
+    ASSERT_NO_FATAL_FAILURE(Start(Stage({.Installed = true})));
+    ASSERT_TRUE(Sync(View, true));
+    CheckDisplay('o');
+    View.World->Native().each<scene::SceneRenderable>([](scene::SceneRenderable& panel)
+                                                      { panel.Material.Product->Asset = Id(9).Asset.Bytes; });
+    ASSERT_TRUE(Sync(View, true));
+    ASSERT_NE(FailureReport(), nullptr);
+    EXPECT_EQ(FailureReport()->Id, Id(9));
+    CheckDisplay('o');
+    ASSERT_TRUE(Session->Reopen({}));
+    CheckDisplay('o');
+    ASSERT_NO_FATAL_FAILURE(Refresh(Stage({.Installed = true, .RequiredPanel = true})));
+    ASSERT_TRUE(Sync(View, true));
+    EXPECT_FALSE(Failure);
+    CheckDisplay('c');
+}
+
+TEST_F(AuthorScene, MissingGeometry)
+{
+    ASSERT_NO_FATAL_FAILURE(Start(Stage({.BindChecker = true, .RequiredPanel = true})));
+    View.World->Native().each<scene::SceneRenderable>(
+        [](scene::SceneRenderable& panel)
+        {
+            if (panel.Mesh.Product && panel.Material.Product)
+            {
+                panel.Mesh.Product->Asset = Id(11).Asset.Bytes;
+                panel.Material.Product->Asset = Id(9).Asset.Bytes;
+            }
+        });
+    ASSERT_TRUE(Sync(View, true));
+    ASSERT_NE(FailureReport(), nullptr);
+    EXPECT_EQ(FailureReport()->Id, Id(11));
+    CheckDisplay('c');
+    const auto stats = Manager().Inspect();
+    const auto material = std::ranges::find(stats.Holders, Id(9), &AssetHolders::Id);
+    ASSERT_NE(material, stats.Holders.end());
+    EXPECT_EQ(material->External, 1U);
+}
+
+TEST_F(AuthorScene, RestoreMeshFirst) { CheckRecovery(true); }
+TEST_F(AuthorScene, RestoreMaterialFirst) { CheckRecovery(false); }
+
+TEST_F(AuthorScene, MissingMeshColdTexture)
+{
+    const auto files = Stage({.Installed = true});
+    ASSERT_NO_FATAL_FAILURE(Start(files));
+    View.World->Native().each<scene::SceneRenderable>(
+        [](scene::SceneRenderable& panel)
+        {
+            if (panel.Mesh.Product)
+            {
+                panel.Mesh.Product->Asset = Id(11).Asset.Bytes;
+            }
+        });
+    ASSERT_FALSE(files.Pack->Reads.contains(kOriginalPath));
+    ASSERT_TRUE(Sync(View, true));
+    ASSERT_NE(FailureReport(), nullptr);
+    EXPECT_EQ(FailureReport()->Id, Id(11));
+    CheckDisplay('o');
+    ASSERT_TRUE(Sync(View, true));
+    ASSERT_TRUE(files.Pack->Reads.contains(kOriginalPath));
+    EXPECT_EQ(files.Pack->Reads.at(kOriginalPath), 1U);
+    ASSERT_NO_FATAL_FAILURE(Refresh(Stage({.Installed = true, .SecondMesh = true})));
+    ASSERT_TRUE(Sync(View, true));
+    EXPECT_FALSE(Failure);
+    CheckDisplay('o');
+}
+
+TEST_F(AuthorScene, SoftDecodeFailure)
+{
+    const auto files = Stage({.Installed = true, .BrokenTexture = true});
+    ASSERT_NO_FATAL_FAILURE(Start(files));
+    ASSERT_TRUE(Sync(View, true));
+    ASSERT_NE(FailureReport(), nullptr);
+    EXPECT_EQ(FailureReport()->Id, Id(6));
+    EXPECT_EQ(FailureReport()->Stage, LoadStage::kDecode);
+    CheckDisplay('c');
+    ASSERT_TRUE(Sync(View, true));
+    EXPECT_EQ(files.Pack->Reads.at(kOriginalPath), 1U);
+    ASSERT_NO_FATAL_FAILURE(Refresh(Stage({.Installed = true})));
+    ASSERT_TRUE(Sync(View, true));
+    EXPECT_FALSE(Failure);
+    CheckDisplay('o');
+}
 
 TEST_F(RenderFallback, BrokenErrorMaterial)
 {
@@ -374,6 +557,11 @@ TEST_F(RenderFallback, RetryWaitsForGpu)
     auto original = files.Pack->Files.extract(kOriginalPath);
     ASSERT_NO_FATAL_FAILURE(Start(files));
     ASSERT_TRUE(Sync());
+    if (!Failure)
+    {
+        FAIL() << "冷读时未报告替代项";
+    }
+    EXPECT_EQ(Failure->Substitutions, (std::vector{Id(6)}));
     ASSERT_NE(FailureReport(), nullptr);
     EXPECT_EQ(FailureReport()->Failure, MakeAssetError(AssetError::kReadFailed));
     CheckDisplay('c');

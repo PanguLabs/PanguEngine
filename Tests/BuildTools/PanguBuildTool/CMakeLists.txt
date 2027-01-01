@@ -80,9 +80,12 @@ pangu_register_gtest(TARGET PanguPluginDiscoveryTests BOUNDARY integration AREA 
 pangu_register_gtest(TARGET PanguAssetToolsTests BOUNDARY integration AREA build TIER precommit REQUIRES subprocess)
 add_executable(PanguBuiltinCookTests AssetCookPlanTests.cpp BuiltinBuilderTests.cpp BuiltinRecipeTests.cpp CookCandidateTests.cpp BuiltinCookIntegrationTests.cpp)
 add_executable(PanguAssetStageTests StageCookTests.cpp CatalogCodecTests.cpp CatalogSetTests.cpp DeploymentReadTests.cpp
-    RenderDefaultsTests.cpp StageManifestTests.cpp StageCommandTests.cpp DesktopPublishTests.cpp AssetMigrationTests.cpp)
-target_compile_definitions(PanguAssetStageTests PRIVATE
-    "PANGU_MIGRATION_ORIGIN=\"${PANGU_ENGINE_ROOT}/Projects/OriginGame\"")
+    RenderDefaultsTests.cpp StageManifestTests.cpp StageCommandTests.cpp DesktopPublishTests.cpp
+    PreviewStageTests.cpp ProjectAssetModeTests.cpp FormalOriginTests.cpp)
+set(originFixture
+    "PANGU_PREVIEW_TEST_ROOT=\"${previewHostRoot}\""
+    "PANGU_FORMAL_ORIGIN=\"${PANGU_ENGINE_ROOT}/Projects/OriginGame\"")
+target_compile_definitions(PanguAssetStageTests PRIVATE ${originFixture})
 add_executable(PanguStageWorker StageWorker.cpp)
 target_compile_options(PanguStageWorker PRIVATE -fno-exceptions)
 target_link_libraries(PanguStageWorker PRIVATE PanguBuiltinCook)
@@ -133,15 +136,14 @@ pangu_register_test(
         subprocess
 )
 pangu_register_test(
-    NAME SceneCook
+    NAME PackageResources
     COMMAND
         "${CMAKE_COMMAND}"
         "-DPANGU_TOOL_EXE=$<TARGET_FILE:PanguBuildTool>"
-        "-DPANGU_TEST_ROOT=${PANGU_TEST_ARTIFACT_ROOT}/SceneCook/路径 空格"
+        "-DPANGU_TEST_ROOT=${PANGU_TEST_ARTIFACT_ROOT}/PackageResources/路径 空格"
         "-DPANGU_ENGINE_ROOT=${PANGU_ENGINE_ROOT}"
-        "-DPANGU_TEST_NINJA=${CMAKE_MAKE_PROGRAM}"
         -P
-        "${CMAKE_CURRENT_SOURCE_DIR}/SceneCookTests.cmake"
+        "${CMAKE_CURRENT_SOURCE_DIR}/PackageResourceTests.cmake"
     BOUNDARY system
     AREA build
     TIER precommit
@@ -154,12 +156,7 @@ pangu_register_test(
 
 if(PANGU_BUILD_FORGE_ASSET_PIPELINE)
     add_executable(PanguForgeCookTests
-        ForgeCookTests.cpp BuiltinCookIntegrationTests.cpp BuiltinCookCostsTests.cpp StageForgeTests.cpp
-        OriginMigrationCookTests.cpp MigrationRecoveryTests.cpp)
-    add_executable(PanguMigrationWorker MigrationWorker.cpp)
-    target_compile_options(PanguMigrationWorker PRIVATE -fno-exceptions)
-    target_link_libraries(PanguMigrationWorker PRIVATE PanguBuiltinCook)
-    add_dependencies(PanguForgeCookTests PanguMigrationWorker)
+        ForgeCookTests.cpp BuiltinCookIntegrationTests.cpp BuiltinCookCostsTests.cpp StageForgeTests.cpp OriginCookTests.cpp)
     add_executable(PanguForgeValidationWorker ForgeValidationWorker.cpp)
     target_include_directories(PanguForgeValidationWorker PRIVATE
         "${PANGU_ENGINE_ROOT}/BuildTools/ForgeAssetPipeline/Private")
@@ -168,7 +165,7 @@ if(PANGU_BUILD_FORGE_ASSET_PIPELINE)
     target_include_directories(PanguForgeCookTests PRIVATE "${PANGU_ENGINE_ROOT}/Tests/Support")
     target_compile_options(PanguForgeCookTests PRIVATE -fno-exceptions)
     target_compile_definitions(PanguForgeCookTests PRIVATE
-        "PANGU_MIGRATION_WORKER=\"$<TARGET_FILE:PanguMigrationWorker>\""
+        ${originFixture}
         "PANGU_COOK_EXE=\"$<TARGET_FILE:PanguBuildTool>\""
         "PANGU_COOK_CMAKE=\"${CMAKE_COMMAND}\""
         "PANGU_FORGE_VALIDATION_WORKER=\"$<TARGET_FILE:PanguForgeValidationWorker>\""
@@ -181,15 +178,4 @@ if(PANGU_BUILD_FORGE_ASSET_PIPELINE)
         "${PANGU_ENGINE_ROOT}/Source/Developer/AssetTools/Private")
     target_link_libraries(PanguForgeCookTests PRIVATE PanguBuiltinCook PanguInputCookCore ThirdParty::GoogleTestMain ThirdParty::NlohmannJson)
     pangu_register_gtest(TARGET PanguForgeCookTests BOUNDARY system AREA build TIER full REQUIRES subprocess)
-    # 全部写点依次在子进程真实 Cook、持久化和恢复，避免与千纹理成本采集争用磁盘。
-    set(migrationSchedule "${CMAKE_CURRENT_BINARY_DIR}/MigrationSchedule.cmake")
-    file(GENERATE OUTPUT "${migrationSchedule}" CONTENT [=[
-if(EXISTS "$<TARGET_FILE:PanguForgeCookTests>")
-    set_tests_properties(PanguForgeCookTests.MigrationRecovery.InterruptedAtEachWrite
-        PanguForgeCookTests.MigrationRecovery.InterruptedPreparation
-        PanguForgeCookTests.MigrationRecovery.InterruptedCandidates
-        PROPERTIES RUN_SERIAL ON)
-endif()
-]=])
-    set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${migrationSchedule}")
 endif()

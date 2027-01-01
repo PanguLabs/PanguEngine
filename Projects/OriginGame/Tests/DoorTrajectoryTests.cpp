@@ -2,19 +2,19 @@
 #include "DoorInput.h"
 #include "OriginGameModule.h"
 
-#include <DesktopLaunch.h>
+#include "OriginDoorWorkspace.h"
+#include "StageRecipe.h"
+#include <EditorAssetIndex.h>
 #include <EngineHost.h>
 #include <GameEntry.h>
 #include <HostOperation.h>
 #include <HostStartupConfig.h>
-#include <InputAssets.h>
 #include <InputEvent.h>
 #include <InputSession.h>
 #include <InputSystem.h>
 #include <LogTypes.h>
 #include <ModuleDescriptor.h>
 #include <PanguApplication.h>
-#include <ProjectSelection.h>
 #include <Result.h>
 #include <SceneContent.h>
 #include <SceneContentTypes.h>
@@ -46,7 +46,6 @@ namespace
 {
 using namespace door_fixture;
 constexpr scene::AssetId kScene{.Low = 0x1000};
-constexpr scene::AssetId kPanel{.Low = 0x2000};
 const scene::ObjectKey kLeft{.Placements = {}, .Node = {.Low = 0x1002}};
 const scene::ObjectKey kDoor{.Placements = {}, .Node = {.Low = 0x1003}};
 // 在 GameEntry 加载 Recipe 前订阅实例通知，保留可用于观测的根实例。
@@ -102,13 +101,9 @@ private:
 TEST(DoorTrajectory, GameplayRegistration)
 {
     std::string diagnostic;
-    project::ProjectSelection selection;
-    ASSERT_TRUE(project::ReadDesktopSettings(ReadBytes(PANGU_DOOR_PROJECT_SETTINGS), selection, diagnostic))
-        << diagnostic;
-    const auto& manifest = selection.Input;
-    const auto sources = input::LoadSources(manifest, ReadInputAssets(PANGU_DOOR_TEST_ASSET_ROOT), diagnostic);
+    const auto sources = ReadDoorMappings(false, diagnostic);
     ASSERT_TRUE(sources) << diagnostic;
-    const auto recipes = input::LoadRecipes(manifest, ReadInputAssets(PANGU_DOOR_COMPILED_ROOT), diagnostic);
+    const auto recipes = ReadDoorMappings(true, diagnostic);
     ASSERT_TRUE(recipes) << diagnostic;
 
     for (const bool registered : {false, true})
@@ -186,9 +181,9 @@ TEST(DoorTrajectory, GameplayRegistration)
 TEST(DoorTrajectory, GameEntryAndEditorPlayMatchEveryFixedStep)
 {
     const auto assets = std::filesystem::path{PANGU_DOOR_TEST_ASSET_ROOT};
-    const auto recipe = scene::DecodeRecipe(ReadBytes(PANGU_DOOR_TEST_RECIPE));
-    auto schema = scene::DecodeProjectSceneSchema(ReadBytes(assets / "Scenes/origin.schema.json"));
-    ASSERT_TRUE(recipe);
+    scene::SceneRecipe recipe;
+    ASSERT_NO_FATAL_FAILURE(scene::test::ReadStageRecipe(ReadBytes(PANGU_DOOR_TEST_RECIPE), recipe, 4));
+    auto schema = scene::DecodeProjectSceneSchema(ReadBytes(assets / "Scenes/Origin.schema"));
     ASSERT_TRUE(schema);
 
     engine::EngineHost host;
@@ -209,14 +204,14 @@ TEST(DoorTrajectory, GameEntryAndEditorPlayMatchEveryFixedStep)
     auto probe = std::make_unique<GameDocumentProbe>();
     const auto* gameWorld = probe.get();
     app::GameEntry game(std::move(probe));
-    ASSERT_TRUE(game.Start("OriginGame", "Scenes/origin.scene.json"));
-    ASSERT_TRUE(game.StartWorld(host, kModuleId, &*recipe));
+    ASSERT_TRUE(game.Start("OriginGame", "/Game/Scenes/origin.scene"));
+    ASSERT_TRUE(game.StartWorld(host, kModuleId, &recipe));
     const auto gameRoot = gameWorld->RootInstance();
     ASSERT_TRUE(gameRoot);
 
+    editor::EditorAssetIndex index;
     editor::SceneWorkspace workspace(std::move(*schema));
-    ASSERT_TRUE(workspace.Register(kScene, assets / "Scenes/origin.scene.json"));
-    ASSERT_TRUE(workspace.Register(kPanel, assets / "Prefabs/panel.prefab.json"));
+    ASSERT_NO_FATAL_FAILURE(scene::test::RegisterOriginDoor(workspace, index, assets));
     editor::ScenePlaySession editor;
     scene::SceneReport sceneReport;
     ASSERT_TRUE(editor.OpenPreview(host, workspace, kScene, sceneReport, kModuleId));

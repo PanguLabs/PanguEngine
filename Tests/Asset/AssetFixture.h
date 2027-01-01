@@ -89,7 +89,7 @@ struct Bundle
         Entry.Root = deployment::kBundleRoot;
         if (multiDomain)
         {
-            AddCatalog("Engine", "Domains/0/catalog.json", Json::array(), Json::array());
+            AddCatalog("Engine", "Domains/0/Catalog.json", Json::array(), Json::array());
         }
         auto main = Product(0, "Products/main");
         main.emplace("key", "/Game/Action.input");
@@ -109,10 +109,10 @@ struct Bundle
         Entry.Install.ExternalProducts.emplace(
             kExternalKey,
             deployment::ExternalProduct{.Owner = "ProjectPlugin/extra", .Provider = "extra", .Kind = "InputMapping"});
-        AddCatalog("Project", multiDomain ? "Domains/1/catalog.json" : "catalog.json",
+        AddCatalog("Project", multiDomain ? "Domains/1/Catalog.json" : "Catalog.json",
                    Json::array({main, Product(1, "Products/one"), Product(3, "Products/three")}),
                    Json::array({
-                       Member("Input/index.json", "index"),
+                       Member("Input/Index.json", "index"),
                        Member("Products/main", "main"),
                        Member("Products/one", "one"),
                        Member("Products/three", "three"),
@@ -121,7 +121,7 @@ struct Bundle
         Pack->Files[prefix + "Products/main"] = AsBytes("main");
         Pack->Files[prefix + "Products/one"] = AsBytes("one");
         Pack->Files[prefix + "Products/three"] = AsBytes("three");
-        Pack->Files[prefix + "Input/index.json"] = AsBytes("index");
+        Pack->Files[prefix + "Input/Index.json"] = AsBytes("index");
     }
 
     [[nodiscard]] deployment::Checked<deployment::DeploymentView> Open() const
@@ -131,7 +131,7 @@ struct Bundle
         {
             return std::unexpected(entry.error());
         }
-        Pack->Files["current.json"] = std::move(*entry);
+        Pack->Files["Current.json"] = std::move(*entry);
         return deployment::OpenDeployment(
             deployment::Source{
                 [pack = Pack](std::string_view name, std::uint64_t limit) -> deployment::Checked<deployment::Bytes>

@@ -144,7 +144,7 @@ def verify(args, rounds):
                          VK_APIDUMP_DETAILED="false", VK_APIDUMP_LOG_FILENAME=str(args.evidence / "api.log"))
             with editor.editor_window(args, tools, evidence, 1.0) as (view, _):
                 editor.check_scene(view, evidence, "initial")
-                device = exercise(view, keyboard, evidence, args.project.parent / "Assets/Scenes/origin.scene.json", rounds)
+                device = exercise(view, keyboard, evidence, args.project.parent / "Assets/Scenes/origin.scene", rounds)
     audit(args.evidence, rounds + 2, device)
 
 

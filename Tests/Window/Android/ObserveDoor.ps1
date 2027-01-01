@@ -223,7 +223,7 @@ $info = [ordered]@{
     ApkSHA256 = $hash
     InstalledSHA256 = $installedHash
     Activity = $activity
-    Scene = 'Scenes/origin.scene.json'
+    Scene = '/Game/Scenes/origin.scene'
     InitialFocus = ($initialFocus -join ' ')
     InitialPower = ($initialPower -join ' ')
 }
@@ -250,7 +250,7 @@ try {
         $marked = Select-String -LiteralPath $rawLog -SimpleMatch "PanguDoorRun: run=$run" -Quiet
     } while (!$marked -and [DateTime]::UtcNow -lt $deadline)
     if (!$marked) { throw "logcat did not record the run marker, see $rawLog" }
-    $launch = @(Invoke-Device shell am start -W -n $activity --es scene Scenes/origin.scene.json)
+    $launch = @(Invoke-Device shell am start -W -n $activity --es scene /Game/Scenes/origin.scene)
     $launch | Set-Content -LiteralPath (Join-Path $root 'launch.txt') -Encoding utf8
     if (!($launch -match '^Status: ok$')) { throw 'Activity launch failed' }
     $activityPid = [string](Invoke-Device shell pidof $package)

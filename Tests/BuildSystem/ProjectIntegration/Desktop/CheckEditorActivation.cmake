@@ -12,7 +12,7 @@ _pangu_run_project_command(PASS "FixtureGameB activated"
     ${entryEnvironment} "${hosts}" --project "${entryProjectFixtureGameB}/Project.toml")
 _pangu_reject_test_text("${commandStdout}" "game B start")
 _pangu_reject_test_text("${commandOutput}" "FixtureEditor")
-set(manifest "${binary}/Project.run.json")
+set(manifest "${binary}/ProjectRun.json")
 file(READ "${manifest}" json)
 set(selectedRoot "${entryProjectFixtureGameB}")
 set(otherRoot "${PANGU_TEST_ROOT}/Other/FixtureGameB")

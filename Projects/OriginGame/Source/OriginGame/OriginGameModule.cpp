@@ -120,7 +120,7 @@ public:
         {
             Selected = Scene::kIndexedMesh;
         }
-        else if (scene == "Scenes/origin.scene.json")
+        else if (scene == "/Game/Scenes/origin.scene")
         {
             Selected = Scene::kDocument;
             Label = "origin-scene";

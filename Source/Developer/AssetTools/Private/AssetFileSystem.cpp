@@ -34,10 +34,14 @@
 #include <winioctl.h>
 #include <winnt.h>
 #include <winternl.h>
+extern "C" NTSYSAPI NTSTATUS NTAPI NtSetInformationFile(HANDLE file, PIO_STATUS_BLOCK status, PVOID information,
+                                                        ULONG size, ULONG informationClass);
 #else
 #include <cerrno>
+#include <cstdio>
 #include <dirent.h>
 #include <fcntl.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -163,8 +167,9 @@ struct ReparseHeader
     return path;
 }
 
-[[nodiscard]] std::expected<AssetFile, std::error_code> OpenNamed(const AssetFile& parent, const fs::path& name,
-                                                                  ACCESS_MASK access)
+[[nodiscard]] std::expected<AssetFile, std::error_code>
+OpenNamed(const AssetFile& parent, const fs::path& name, ACCESS_MASK access, ULONG mode = FILE_OPEN,
+          ULONG share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
 {
     auto spelling = name.native();
     if (spelling.size() > USHRT_MAX / sizeof(wchar_t))
@@ -184,10 +189,9 @@ struct ReparseHeader
     attributes.Attributes = OBJ_CASE_INSENSITIVE;
     IO_STATUS_BLOCK statusBlock{};
     HANDLE handle = nullptr;
-    constexpr ULONG kShare = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
     constexpr ULONG kOptions = FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT;
     const auto status =
-        NtCreateFile(&handle, access, &attributes, &statusBlock, nullptr, 0, kShare, FILE_OPEN, kOptions, nullptr, 0);
+        NtCreateFile(&handle, access, &attributes, &statusBlock, nullptr, 0, share, mode, kOptions, nullptr, 0);
     if (status < 0)
     {
         return std::unexpected(
@@ -470,6 +474,144 @@ std::expected<Directory, std::error_code> OpenRoot(const fs::path& canonical)
         current = AssetFile(child);
     }
     return MakeDirectory({}, std::move(current));
+#endif
+}
+
+std::expected<AssetFile, std::error_code> OpenEditFile(const AssetDirectory& directory, const fs::path& name,
+                                                       EditAccess access)
+{
+    if (name != name.filename() || !HasPortableAssetPath(name) || name == ".")
+    {
+        return std::unexpected(std::make_error_code(std::errc::invalid_argument));
+    }
+    const bool create = access == EditAccess::kCreate || access == EditAccess::kStage;
+    const bool transfer = access == EditAccess::kTransfer || access == EditAccess::kStage;
+#ifdef _WIN32
+    const ULONG sharedRead = access == EditAccess::kRead ? FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE
+                                                         : FILE_SHARE_READ | FILE_SHARE_DELETE;
+    const ULONG share = transfer ? FILE_SHARE_READ : sharedRead;
+    auto file = OpenNamed(directory.File, name,
+                          create ? FILE_GENERIC_WRITE | FILE_READ_ATTRIBUTES | DELETE
+                                 : FILE_GENERIC_READ | (transfer ? DELETE : 0),
+                          create ? FILE_CREATE : FILE_OPEN, share);
+    if (!file)
+    {
+        return std::unexpected(file.error());
+    }
+    // FILE_CREATE 独占创建普通文件，创建后立即将清理责任交给调用方。
+    if (!create && OpenedKind(*file) != EntryKind::kFile)
+    {
+        return std::unexpected(std::make_error_code(std::errc::invalid_argument));
+    }
+    if (access == EditAccess::kTransfer)
+    {
+        FILE_STANDARD_INFO info{};
+        if (GetFileInformationByHandleEx(file->Native(), FileStandardInfo, &info, sizeof(info)) == 0 ||
+            info.NumberOfLinks != 1)
+        {
+            return std::unexpected(std::make_error_code(std::errc::invalid_argument));
+        }
+    }
+    return file;
+#else
+    const auto descriptor =
+        openat(directory.File.Native(), name.c_str(),
+               O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | (create ? O_WRONLY | O_CREAT | O_EXCL : O_RDONLY), 0666);
+    if (descriptor < 0)
+    {
+        return std::unexpected(LastNativeError());
+    }
+    AssetFile file(descriptor);
+    struct stat info{};
+    if (fstat(descriptor, &info) != 0 || !S_ISREG(info.st_mode) ||
+        (transfer && (info.st_nlink != 1 || flock(descriptor, LOCK_EX | LOCK_NB) != 0)))
+    {
+        return std::unexpected(std::make_error_code(std::errc::invalid_argument));
+    }
+    return file;
+#endif
+}
+
+bool WriteEditFile(const AssetFile& file, std::string_view bytes)
+{
+    while (!bytes.empty())
+    {
+#ifdef _WIN32
+        DWORD count{};
+        const auto amount = static_cast<DWORD>((std::min)(bytes.size(), static_cast<std::size_t>(MAXDWORD)));
+        if (WriteFile(file.Native(), bytes.data(), amount, &count, nullptr) == 0 || count == 0)
+#else
+        const auto count = write(file.Native(), bytes.data(), bytes.size());
+        if (count <= 0)
+#endif
+        {
+            return false;
+        }
+        bytes.remove_prefix(static_cast<std::size_t>(count));
+    }
+#ifdef _WIN32
+    return FlushFileBuffers(file.Native()) != 0;
+#else
+    return fsync(file.Native()) == 0;
+#endif
+}
+
+namespace
+{
+[[nodiscard]] bool IsMember(const AssetDirectory& parent, const fs::path& name, const AssetFile& file)
+{
+    const auto member = OpenEditFile(parent, name, EditAccess::kRead);
+    const auto id = file.Identity();
+    return member && id && member->Identity() == *id;
+}
+} // namespace
+
+bool TransferEditFile(const AssetDirectory& parent, const fs::path& name, const AssetFile& file,
+                      const AssetDirectory& target, const fs::path& destination)
+{
+    if (destination != destination.filename() || destination == "." || !HasPortableAssetPath(destination) ||
+        !IsMember(parent, name, file))
+    {
+        return false;
+    }
+#ifdef _WIN32
+    // Windows 以已有文件句柄和目标目录句柄定位。ReplaceIfExists 保持为零。
+    constexpr auto kOffset = offsetof(FILE_RENAME_INFO, FileName);
+    const auto& spelling = destination.native();
+    if (spelling.size() > USHRT_MAX / sizeof(wchar_t))
+    {
+        return false;
+    }
+    FILE_RENAME_INFO info{};
+    info.RootDirectory = target.File.Native();
+    info.FileNameLength = static_cast<DWORD>(spelling.size() * sizeof(wchar_t));
+    std::vector<std::byte> buffer(kOffset + info.FileNameLength + sizeof(wchar_t));
+    std::memcpy(buffer.data(), &info, kOffset);
+    std::memcpy(std::span(buffer).subspan(kOffset).data(), spelling.data(), info.FileNameLength);
+    IO_STATUS_BLOCK status{};
+    constexpr ULONG kFileRenameInformation = 10;
+    return NtSetInformationFile(file.Native(), &status, buffer.data(), static_cast<ULONG>(buffer.size()),
+                                kFileRenameInformation) >= 0;
+#elifdef __APPLE__
+    return renameatx_np(parent.File.Native(), name.c_str(), target.File.Native(), destination.c_str(), RENAME_EXCL) ==
+           0;
+#else
+    return renameat2(parent.File.Native(), name.c_str(), target.File.Native(), destination.c_str(), RENAME_NOREPLACE) ==
+           0;
+#endif
+}
+
+bool RemoveEditFile(const AssetDirectory& parent, const fs::path& name, const AssetFile& file)
+{
+    if (!IsMember(parent, name, file))
+    {
+        return false;
+    }
+#ifdef _WIN32
+    FILE_DISPOSITION_INFO disposition{.DeleteFile = TRUE};
+    return SetFileInformationByHandle(file.Native(), FileDispositionInfo, &disposition, sizeof(disposition)) != 0;
+#else
+    return unlinkat(parent.File.Native(), name.c_str(), 0) == 0;
 #endif
 }
 

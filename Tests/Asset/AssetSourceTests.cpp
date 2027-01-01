@@ -93,7 +93,7 @@ TEST(AssetSource, PackageIndex)
     auto source = MakeAssetSource(std::make_shared<deployment::DeploymentView>(std::move(*view)));
     ASSERT_TRUE(source);
     EXPECT_EQ(bundle.Pack->Reads.size(), 3U);
-    EXPECT_EQ(bundle.Pack->Reads["CompiledAssets/Domains/1/Input/index.json"], 0U);
+    EXPECT_EQ(bundle.Pack->Reads["CompiledAssets/Domains/1/Input/Index.json"], 0U);
     EXPECT_NE(kMainChunk, kIndexChunk);
     const auto* info = source->FindChunk(kIndexChunk);
     ASSERT_NE(info, nullptr);
@@ -103,8 +103,8 @@ TEST(AssetSource, PackageIndex)
     EXPECT_EQ(AssetSourceAccess::ReadStored(*source, kMainChunk, 4), AsBytes("main"));
     EXPECT_FALSE(AssetSourceAccess::ReadStored(*source, kMainChunk, 3));
     EXPECT_FALSE(AssetSourceAccess::ReadStored(*source, {.Owner = kMain, .Kind = ChunkKind::kInputIndex}, 5));
-    EXPECT_EQ(bundle.Pack->Reads["current.json"], 1U);
-    EXPECT_EQ(bundle.Pack->Reads["CompiledAssets/Domains/1/Input/index.json"], 1U);
+    EXPECT_EQ(bundle.Pack->Reads["Current.json"], 1U);
+    EXPECT_EQ(bundle.Pack->Reads["CompiledAssets/Domains/1/Input/Index.json"], 1U);
 }
 
 TEST(AssetSource, ProductsAndPolicies)

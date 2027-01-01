@@ -5,7 +5,7 @@ function(_pangu_plan_package_resources)
     if(EXISTS "${state}/RawRetireRollback" OR IS_SYMLINK "${state}/RawRetireRollback")
         message(FATAL_ERROR "Previous package resource backup requires recovery: ${state}/RawRetireRollback")
     endif()
-    if(NOT resources AND NOT mappingSources)
+    if(NOT resources)
         return()
     endif()
     _pangu_require_shader_directory("${packageOwner}" "${physicalOwner}" "${destination}")
@@ -83,13 +83,6 @@ function(_pangu_plan_package_resources)
         endif()
     endforeach()
 
-    set(exclusionArgs)
-    if(mappingSources)
-        list(TRANSFORM mappingSources PREPEND "Assets/" OUTPUT_VARIABLE excluded)
-        list(JOIN excluded "\n" lines)
-        file(WRITE "${state}/RawExcluded.txt" "${lines}\n")
-        set(exclusionArgs --excluded "${state}/RawExcluded.txt")
-    endif()
     foreach(kind IN ITEMS Copies Records)
         if(kind STREQUAL Copies)
             set(root "${destination}")
@@ -98,10 +91,10 @@ function(_pangu_plan_package_resources)
         endif()
         file(WRITE "${state}/RawKnown${kind}.txt" "${known${kind}}")
         string(RANDOM LENGTH 16 ALPHABET "0123456789abcdef" probeId)
-        execute_process(COMMAND "${packageResourceTool}" render-asset-preflight --root "${root}"
+        execute_process(COMMAND "${packageResourceTool}" raw-resource-preflight --root "${root}"
             --outputs "${state}/Resources.txt" --verified "${state}/RawKnown${kind}.txt"
             --raw-probe "${root}/.pangu-raw-spellings-${probeId}"
-            --retirements "${state}/RawRetire${kind}.txt" ${exclusionArgs} COMMAND_ERROR_IS_FATAL ANY)
+            --retirements "${state}/RawRetire${kind}.txt" COMMAND_ERROR_IS_FATAL ANY)
         file(STRINGS "${state}/RawRetire${kind}.txt" "retire${kind}" ENCODING UTF-8)
     endforeach()
 
@@ -131,9 +124,9 @@ function(_pangu_plan_package_resources)
     endif()
 endfunction()
 
-function(_pangu_manage_package_resources mode)
-    execute_process(COMMAND "${packageResourceTool}" render-asset-retire-set --root "${destination}"
+function(_pangu_retire_package_resources)
+    execute_process(COMMAND "${packageResourceTool}" raw-resource-retire-set --root "${destination}"
         --owned "${ownedDirectory}" --copies "${state}/RawRetireCopies.txt"
         --records "${state}/RawRetireRecords.txt" --backup "${state}/RawRetireRollback"
-        --mode "${mode}" COMMAND_ERROR_IS_FATAL ANY)
+        COMMAND_ERROR_IS_FATAL ANY)
 endfunction()

@@ -29,6 +29,8 @@ endfunction()
 function(check_shader_manifest manifest transformed retained)
     file(READ "${manifest}" run)
     string(JSON root GET "${run}" shaderRoot)
+    cmake_path(GET manifest PARENT_PATH package)
+    cmake_path(ABSOLUTE_PATH root BASE_DIRECTORY "${package}" NORMALIZE)
     string(JSON count LENGTH "${run}" shaders)
     set(expected
         "${backend}/Graph.vert"
@@ -102,7 +104,7 @@ foreach(name IN ITEMS X1Game X2Game)
     )
     file(WRITE "${project}/Shaders/FSL/Graph.frag.fsl" "${colorFragment}")
     build_project("${project}" "${name}")
-    set(manifest "${binary}/Project.run.json")
+    set(manifest "${binary}/ProjectRun.json")
     set("${name}Manifest" "${manifest}")
     check_shader_manifest("${manifest}" FALSE FALSE)
     file(READ "${manifest}" run)
@@ -164,20 +166,28 @@ _pangu_run_project_command(
 # 使用真实 OriginGame 验证合并后的着色器集合和旧场景的独立绘制路径。
 set(origin "${PANGU_TEST_ROOT}/OriginGame")
 set(originSource "${PANGU_ENGINE_SOURCE_DIR}/Projects/OriginGame")
-file(COPY "${originSource}/Project.toml" "${originSource}/Assets" "${originSource}/Shaders"
+file(COPY "${originSource}/Project.toml" "${originSource}/AssetStage.json" "${originSource}/Assets" "${originSource}/Shaders"
     "${originSource}/Source" DESTINATION "${origin}")
 build_project("${origin}" OriginGame)
 set(compileDatabase "${binary}/compile_commands.json")
 set(target OriginGameModule)
 set(callbackPath "OriginGame[/\\\\]OriginGameModule[.]cpp$")
 include("${CMAKE_CURRENT_LIST_DIR}/CheckGraphicsConsumer.cmake")
-set(originManifest "${binary}/Project.run.json")
+# 着色器集合变化时 Stage 可能选择新目录。每次从成功回执定位本轮启动文件。
+function(read_origin_stage)
+    file(READ "${binary}/Generated/AssetStage/Development/LatestReceipt.json" receipt)
+    string(JSON root GET "${receipt}" deploymentRoot)
+    set(originManifest "${root}/ProjectRun.json" PARENT_SCOPE)
+    set(originHost "${root}/PanguGame${suffix}" PARENT_SCOPE)
+    set(publishedShaders "${root}/CompiledShaders" PARENT_SCOPE)
+endfunction()
+read_origin_stage()
 file(READ "${originManifest}" run)
 string(JSON manifestProject GET "${run}" project)
 if(NOT manifestProject STREQUAL "OriginGame")
     message(FATAL_ERROR "Expected project OriginGame in ${originManifest}, found ${manifestProject}")
 endif()
-string(JSON originRoot GET "${run}" shaderRoot)
+set(originRoot "${binary}/CompiledShaders")
 check_shader_manifest("${originManifest}" TRUE TRUE)
 set(targets
     MeshTransform
@@ -197,7 +207,7 @@ foreach(target scene IN ZIP_LISTS targets scenes)
     set(cwd "${PANGU_TEST_ROOT}/OriginScenes/${scene}")
     file(MAKE_DIRECTORY "${cwd}")
     file(WRITE "${cwd}/observe-scenes" "")
-    _pangu_observe_project_scene("${host}" "${origin}" "${target}" "${scene}" "${cwd}" "" "${projectHome}")
+    _pangu_observe_project_scene("${originHost}" "" "${target}" "${scene}" "${cwd}" "" "${projectHome}")
 endforeach()
 
 # 逐步退回旧列表、最小列表和空列表，核对用户文件与其他项目输出。
@@ -205,6 +215,7 @@ set(extraShader "${backend}/MeshTransform.vert")
 set(fsl "${origin}/Shaders/FSL")
 file(REMOVE "${fsl}/retained-scene.list")
 _pangu_build_project_fixture(OriginGameForGame)
+read_origin_stage()
 check_shader_manifest("${originManifest}" TRUE FALSE)
 if(EXISTS "${originRoot}/${backend}/TVBClear.comp" OR EXISTS "${originRoot}/${backend}/compute.rootsig")
     message(FATAL_ERROR "Legacy OriginGame selection must retire retained-scene bytecode")
@@ -215,15 +226,17 @@ file(COPY_FILE "${originRoot}/${extraShader}" "${PANGU_TEST_ROOT}/saved-transfor
 file(COPY_FILE "${PANGU_ENGINE_SOURCE_DIR}/Shaders/FSL/Graph.frag.fsl" "${fsl}/Graph.frag.fsl")
 file(REMOVE "${fsl}/mesh-transform.list")
 _pangu_build_project_fixture(OriginGameForGame)
+read_origin_stage()
 check_shader_manifest("${originManifest}" FALSE FALSE)
 if(EXISTS "${originRoot}/${extraShader}" OR NOT EXISTS "${sentinel}")
     message(FATAL_ERROR "Shrinking OriginGame must retire its transform bytecode and retain user files")
 endif()
 # 相同路径的用户文件不属于当前清单，即使是有效字节码也不能用于项目绘制。
 file(COPY_FILE "${PANGU_TEST_ROOT}/saved-transform" "${originRoot}/${extraShader}")
+file(COPY_FILE "${PANGU_TEST_ROOT}/saved-transform" "${publishedShaders}/${extraShader}")
 execute_process(
     COMMAND
-        ${runEnvironment} "${host}" --project "${origin}/Project.toml" --scene mesh-transform
+        ${runEnvironment} "${originHost}" --scene mesh-transform
     WORKING_DIRECTORY "${PANGU_TEST_ROOT}"
     RESULT_VARIABLE rejected
     OUTPUT_VARIABLE output
@@ -236,6 +249,7 @@ endif()
 file(WRITE "${originRoot}/${backend}/Graph.frag" "user replacement")
 file(REMOVE "${fsl}/Graph.frag.fsl")
 _pangu_build_project_fixture(OriginGameForGame)
+read_origin_stage()
 file(READ "${originManifest}" run)
 string(JSON count LENGTH "${run}" shaders)
 if(

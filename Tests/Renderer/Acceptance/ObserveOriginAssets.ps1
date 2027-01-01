@@ -61,7 +61,7 @@ do {
     if ($app.HasExited) { throw "OriginGame process exited" }
     Start-Sleep -Milliseconds 25
 } while ([DateTime]::UtcNow -lt $until)
-if ($app.HasExited -or $app.MainWindowTitle -ne 'OriginGame' -or
+if ($app.HasExited -or $app.MainWindowTitle -ne 'Pangu Application' -or
     [RendererDesktop]::Owner($window) -ne $GameProcess) {
     throw "Unexpected OriginGame HWND $window title $($app.MainWindowTitle)"
 }

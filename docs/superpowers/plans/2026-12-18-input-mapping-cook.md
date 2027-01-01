@@ -199,7 +199,7 @@ function Invoke-InputCheck([string]$Filter, [string]$Target = 'PanguInputTests')
 
 **文件**　新增 `cmake/CookInputAsset.cmake`、`I/Private/Content/{InputIndex.h,InputIndex.cpp}`、`T/Deployment.cmake`、`T/Fixtures/Deployment/Project.toml`。修改 `B/Private/{Main.cpp,InputCook.h,InputCook.cpp,RenderAssetDeployment.cpp,RenderAssetPayload.cpp}`、`B/CMakeLists.txt`、`I/CMakeLists.txt`、`cmake/{PanguPlugins.cmake,PanguRenderAssets.cmake,StageRenderAssets.cmake.in,PanguRuntimeDeployment.cmake,PanguProject/CMakeLists.txt}`、`T/CMakeLists.txt`。
 
-**接口**　新增 CLI `PanguBuildTool input-index --project <Project.toml> --root <CompiledAssets> --output <index>`。输出 `Input/<id>.input.recipe` 与 `Input/index.json`。索引含 version=1、有序 initialMappings 和按 ID 排序的 entries（id、相对 path、digest）。共享 `std::uint64_t RecipeDigest(std::span<const std::byte> bytes) noexcept`，采用 FNV-1a 64 位并写为 16 位小写十六进制，仅作内容一致性检查。发布层沿用原有归属和 SHA256 校验。
+**接口**　新增 CLI `PanguBuildTool input-index --project <Project.toml> --root <CompiledAssets> --output <index>`。输出 `Input/<id>.input.recipe` 与 `Input/Index.json`。索引含 version=1、有序 initialMappings 和按 ID 排序的 entries（id、相对 path、digest）。共享 `std::uint64_t RecipeDigest(std::span<const std::byte> bytes) noexcept`，采用 FNV-1a 64 位并写为 16 位小写十六进制，仅作内容一致性检查。发布层沿用原有归属和 SHA256 校验。
 
 - [x] **红灯用例**　注册 full 集成测试 `Input.Deployment`。复用 `Tests/SceneGraph/SceneProjectFixture.cmake` 的独立 Project 构建入口，在测试目录生成项目副本，使用 Deployment/Project.toml 放两份映射和未登记的同后缀文件，初建、空构建、只修改第一份、保留 ID 改路径、移除登记、删最后一份分别执行部署。断言 `if(NOT beforeSecond STREQUAL afterSecond)` 时报告第二份被多余重建，另检查构建日志中 Cook 调用次数依次为 2、0、1。正式包禁止登记源，开发源、未登记文件和其他资产保留。
 - [x] **验证红灯**　`Invoke-InputCheck '^Input[.]Deployment$' PanguTestsFull` 应报告缺少已登记的部署成员。

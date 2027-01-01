@@ -35,11 +35,8 @@ function(fixture_hash root out)
 endfunction()
 fixture_hash("${original}" before)
 file(COPY "${original}/" DESTINATION "${source}")
-file(WRITE "${source}/Assets/Scenes/window.scene.json" [=[
-{"version":1,"kind":"scene","asset":"00000000000000000000000000000100","nodes":[{"id":"00000000000000000000000000000101","name":"Root","parent":null,"components":[]}],"placements":[],"overrides":[]}
-]=])
-file(COPY_FILE "${source}/Assets/Input/Gameplay.input.json" "${source}/Assets/Input/Inactive.input.json")
-file(READ "${source}/Project.toml" manifest)
+pangu_generate_fixture_assets("${source}")
+file(READ "${source}/AssetStage.json" policy)
 if(linux OR CMAKE_HOST_APPLE)
     set(origin "${engineSource}/Projects/OriginGame")
     file(COPY "${origin}/Assets/Meshes/wall.gltf" "${origin}/Assets/Meshes/wall-data.bin"
@@ -47,19 +44,19 @@ if(linux OR CMAKE_HOST_APPLE)
     file(COPY "${origin}/Assets/Textures/brick.png" "${origin}/Assets/Textures/tile.png"
         DESTINATION "${source}/Assets/Textures")
     file(COPY "${origin}/Shaders/FSL/retained-scene.list" DESTINATION "${source}/Shaders/FSL")
-    string(REPLACE "[assets]\n" "[assets]\nmeshes=['Meshes/wall.gltf']\nbaseColorTextures=['Textures/brick.png','Textures/tile.png']\n"
-        manifest "${manifest}")
-    file(WRITE "${source}/Project.toml" "${manifest}")
-    file(WRITE "${source}/Assets/Scenes/window.scene.json" [=[
+    set(docking "${engineSource}/Tests/SceneGraph/Fixtures/Docking/Assets")
+    file(COPY "${docking}/Meshes" "${docking}/Textures" "${docking}/Materials" DESTINATION "${source}/Assets")
+    string(JSON policy SET "${policy}" cook roots 2 "\"00000000000000000000000000006001\"")
+    file(WRITE "${source}/Assets/Scenes/window.scene" [=[
 {
-  "version":1,"kind":"scene","asset":"00000000000000000000000000000100",
+  "version":2,"kind":"scene","asset":"00000000000000000000000000000100",
   "nodes":[{"id":"00000000000000000000000000000101","name":"Panel","parent":null,"components":[
     {"id":"70672e7363656e650000000000000001","fields":[
       {"id":"00000000000000000000000000000001","value":{"type":"70672e7363656e650000000000000001","json":"[0.55,0,0,0,0,0.55,0,0,0,0,1,0,0,0,0.5,1]","reference":null}}
     ]},
     {"id":"70672e7363656e650000000000000002","fields":[
-      {"id":"00000000000000000000000000000001","value":{"type":"70672e7363656e650000000000000002","json":"\"Meshes/wall.gltf\"","reference":null}},
-      {"id":"00000000000000000000000000000002","value":{"type":"70672e7363656e650000000000000002","json":"\"Textures/brick.png\"","reference":null}}
+      {"id":"00000000000000000000000000000001","value":{"type":"70672e7363656e650000000000000002","json":"{\"asset\":\"00000000000000000000000000004000\",\"subId\":0}","reference":null}},
+      {"id":"00000000000000000000000000000002","value":{"type":"70672e7363656e650000000000000002","json":"{\"asset\":\"00000000000000000000000000006000\",\"subId\":0}","reference":null}}
     ]}
   ]}],"placements":[],"overrides":[]
 }
@@ -68,7 +65,7 @@ endif()
 pangu_test_pin_scene_project("${source}")
 foreach(mode IN ITEMS Modular Monolithic)
     set(graph "${testRoot}/${mode}")
-    file(WRITE "${source}/Project.toml" "${manifest}")
+    file(WRITE "${source}/AssetStage.json" "${policy}")
     pangu_test_configure_scene_project("${source}" "${graph}" "${testRoot}/Engine${mode}" Game "${mode}")
     set(suffix)
     if(CMAKE_HOST_WIN32)
@@ -81,29 +78,34 @@ foreach(mode IN ITEMS Modular Monolithic)
     endif()
     foreach(phase IN ITEMS Default Configured)
         if(phase STREQUAL Configured)
-            file(APPEND "${source}/Project.toml" "\n[window]\ntitle='Window Fixture'\nwidth=960\nheight=540\nresizable=true\n")
+            string(JSON configured SET "${policy}" window
+                [=[{"title":"Window Fixture","width":960,"height":540,"mode":"Windowed","resizable":true}]=])
+            file(WRITE "${source}/AssetStage.json" "${configured}")
         endif()
+        set(receipt "${graph}/Generated/AssetStage/Deploy/LatestReceipt.json")
+        file(REMOVE "${receipt}")
         execute_process(COMMAND "${CMAKE_COMMAND}" --build "${graph}" --parallel "${PANGU_TEST_BUILD_JOBS}"
             --target WindowProjectDeployGame COMMAND_ERROR_IS_FATAL ANY
             OUTPUT_FILE "${testRoot}/${mode}-${phase}.log" ERROR_FILE "${testRoot}/${mode}-${phase}.log")
+        pangu_verify_fixture_stage("${source}" "${receipt}")
         if(CMAKE_HOST_APPLE)
             set(evidence "${testRoot}/Observe/${mode}/${phase}")
             file(MAKE_DIRECTORY "${evidence}")
-            execute_process(COMMAND "${macObserver}" "${graph}/Deploy/${exe}" "${evidence}" "${phase}"
+            execute_process(COMMAND "${macObserver}" "${fixtureStage}/${exe}" "${evidence}" "${phase}"
                 RESULT_VARIABLE status TIMEOUT 240)
             if(NOT status STREQUAL "0")
                 list(APPEND failed "${mode}:${phase} (${status}), see ${evidence}")
             endif()
         elseif(linux)
             execute_process(COMMAND "${python}" -B "${CMAKE_CURRENT_LIST_DIR}/ObserveWaylandWindow.py"
-                "${graph}/Deploy/${exe}" "${testRoot}/Observe/${mode}/${phase}" "${phase}"
+                "${fixtureStage}/${exe}" "${testRoot}/Observe/${mode}/${phase}" "${phase}"
                 RESULT_VARIABLE status)
             if(NOT status STREQUAL "0")
                 list(APPEND failed "${mode}:${phase}")
             endif()
         else()
             execute_process(COMMAND powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass
-                -File "${CMAKE_CURRENT_LIST_DIR}/ObserveWindow.ps1" -Executable "${graph}/Deploy/${exe}"
+                -File "${CMAKE_CURRENT_LIST_DIR}/ObserveWindow.ps1" -Executable "${fixtureStage}/${exe}"
                 -Evidence "${testRoot}/Observe/${mode}/${phase}" -LinkMode "${mode}" -Phase "${phase}"
                 COMMAND_ERROR_IS_FATAL ANY)
         endif()

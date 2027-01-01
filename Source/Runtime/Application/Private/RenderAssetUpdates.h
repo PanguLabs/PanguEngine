@@ -12,6 +12,12 @@
 #include <memory>
 #include <span>
 #include <utility>
+#include <vector>
+
+namespace pg::asset
+{
+class AssetManager;
+}
 
 namespace pg::renderer
 {
@@ -46,6 +52,12 @@ public:
     }
     void Register(RenderAssetBinding& binding, renderer::RendererSession& session, renderer::SceneId scene);
     void Remove(const std::shared_ptr<VisibleScene>& visible);
+    void UseConservativeUpdates() noexcept { Conservative = true; }
+    [[nodiscard]] bool GroupsSoftMapping(const asset::ProductInfo& parent,
+                                         const asset::AssetDependency& edge) const noexcept override;
+    [[nodiscard]] Result<std::shared_ptr<const ShaderPipelineBinding>>
+    BindPipeline(asset::AssetManager& manager, std::span<const asset::ProductId> stages,
+                 std::uint64_t availableBindings);
     [[nodiscard]] Status Restore(asset::ProductId id, const MaterialAsset& material);
     [[nodiscard]] bool NeedsSoftTarget(const asset::ProductInfo& parent,
                                        const asset::AssetDependency& edge) const noexcept override;
@@ -58,6 +70,8 @@ private:
     using Scenes = std::map<renderer::SceneId, std::weak_ptr<VisibleScene>>;
     using Index = std::map<asset::ProductId, Scenes>;
     Index Active;
+    bool Conservative{};
+    std::vector<std::weak_ptr<ShaderPipelineBinding>> Pipelines;
     // 同一管理器只存在一份提案。准备成功后登记，提交或撤销均解除。
     std::map<std::pair<renderer::SceneId, asset::ProductId>, renderer::TextureId> Reserved;
     std::uint64_t VisibilityRevision{};

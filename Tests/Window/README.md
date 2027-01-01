@@ -27,10 +27,14 @@ ctest --preset windows-full -j 1 -R '^(Window[.]GameAcceptance|SceneGraph[.]Inte
 cmake --preset linux-tests -DPANGU_TARGET_KIND=Editor -DPANGU_LINK_MODE=Modular -DPANGU_BUILD_TRIANGLE_SHADER_CHECK=ON
 cmake --build --preset linux-full
 dbus-run-session -- ctest --preset linux-full -j 1 --no-tests=error --output-on-failure \
-    -R '^(PanguWindow(Native)?Tests[.]|PanguDesktopHostTests[.]|Window[.](Settings|IndependentProject|GameAcceptance)$)'
+    -R '^(PanguWindow(Native)?Tests[.]|PanguDesktopHostTests[.]|Window[.](Settings|HeadlessProject|IndependentProject|GameAcceptance)$)'
 ```
 
-原生 Window 用例检查窗口打开、关闭、断开和控制请求。合成用例覆盖焦点、模式回执、输入、缩放及设备状态。`Window.IndependentProject` 检查双模式包、版本锁、迁移、Cook 和无窗口依赖，随后启动部署包。`Window.GameAcceptance` 检查两种链接模式下的配置覆盖、窗口切换、场景呈现和退出。实窗失败时保留各包的日志。2026-12-22 的真机定向补验通过原生 GNOME 的窗口用例和嵌套 Sway 中的双模式实窗验收。GNOME 遮挡探针记录了挂起与恢复。[第三阶段定向补验](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#真机定向补验)
+原生 Window 用例检查窗口打开、关闭、断开和控制请求。合成用例覆盖焦点、模式回执、输入、缩放及设备状态。
+
+`Window.HeadlessProject` 独立检查 Game 和 Editor 的无窗口消费者、头文件与链接边界、动态加载、Cook、Input、ECS 和 Editor 专用 Overlay Shader。它不需要图形会话，可单独运行 `ctest --preset linux-full --parallel 1 --no-tests=error --output-on-failure -R '^Window[.]HeadlessProject$'`。`Window.IndependentProject` 检查双模式包、版本锁、搬移、增量 Cook、窗口启动及损坏输入拒收。两项均为 Full 专项，各用独立工作目录和 2400 秒时限，串行运行。
+
+`Window.GameAcceptance` 检查两种链接模式下的配置覆盖、窗口切换、场景呈现和退出。实窗失败时保留各包的日志。2026-12-22 的真机定向补验通过原生 GNOME 的窗口用例和嵌套 Sway 中的双模式实窗验收。GNOME 遮挡探针记录了挂起与恢复。[第三阶段定向补验](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#真机定向补验)
 
 续验在原生 GNOME xdg-shell v6 上对 `c0b8e39` 的正式 Modular Game 夹具发起系统最小化请求，观测到同一窗口隐藏和激活恢复。两次试验的隐藏期采样计数均未推进，一轮在恢复后处理挂起和恢复通知，另一轮全程未见通知。[真机补验续记](../../docs/superpowers/plans/2026-12-21-ubuntu-wayland-vulkan.md#真机补验续记)
 
@@ -76,7 +80,7 @@ foreach ($mode in 'Monolithic', 'Modular') {
 }
 ```
 
-脚本启动 `Scenes/origin.scene.json`，由操作者实体按住、拖动、增加手指、执行系统手势与切换前后台。普通包用前台实屏截图。观察包还核对 PixelCopy 来源和 SurfaceFlinger 两代窗口的时间戳。测试 Activity 仅在同一 Activity 和同代窗口内有界重取当前 Surface。原生 `ACTION_CANCEL`、步序和上下文只从观察包证据判断。`-Automatic` 可单独验证 ADB 前后台与两代画面，实体触摸覆盖须由交互轮次补齐。使用 `-AdbLifecycle` 时，操作者确认实体步骤完成后才由 ADB 切换前后台，确认恢复后才结束采集。
+脚本启动 `/Game/Scenes/origin.scene`，由操作者实体按住、拖动、增加手指、执行系统手势与切换前后台。普通包用前台实屏截图。观察包还核对 PixelCopy 来源和 SurfaceFlinger 两代窗口的时间戳。测试 Activity 仅在同一 Activity 和同代窗口内有界重取当前 Surface。原生 `ACTION_CANCEL`、步序和上下文只从观察包证据判断。`-Automatic` 可单独验证 ADB 前后台与两代画面，实体触摸覆盖须由交互轮次补齐。使用 `-AdbLifecycle` 时，操作者确认实体步骤完成后才由 ADB 切换前后台，确认恢复后才结束采集。
 
 将校验成功的每模式 TSV 交给 Ubuntu 的 `DoorParity.TouchMatchesKeyboard`，通过 `PANGU_DOOR_REPLAY` 指向 SMB 共享上的当轮路径。CTest 应实际打印文件与步数。严格覆盖未通过时，`--partial` 可将同轮已经逐步校验的样本导出到文件名以 `partial-door.tsv` 结尾的独立回放产物。记录严格失败原因与部分回放结果。图形回归沿用 [Android Vulkan 真机验收](../Renderer/PresentationCheck/AndroidStudio/README.md)。各项结果与待验范围见[第五阶段验收记录](../../docs/superpowers/plans/2026-12-24-android-window-input.md#第五阶段验收记录)。
 

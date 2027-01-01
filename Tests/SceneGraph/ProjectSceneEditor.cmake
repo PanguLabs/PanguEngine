@@ -55,8 +55,8 @@ set(cycleChild "00000000000000000000000000000910")
 set(cyclePlacement "00000000000000000000000000000920")
 set(cycleNode "00000000000000000000000000000101")
 set(childNode "00000000000000000000000000000911")
-set(cycleKey "Scenes/cycle.scene.json")
-set(childKey "Scenes/cycle-child.scene.json")
+set(cycleKey "Scenes/cycle.scene")
+set(childKey "Scenes/cycle-child.scene")
 string(JSON root SET "${dock}" asset "\"${cycleRoot}\"")
 string(JSON root REMOVE "${root}" nodes 0 components 2)
 set(branch [=[{"id":"@cyclePlacement@","asset":"@cycleChild@","kind":"scene","parent":"@cycleNode@"}]=])
@@ -69,19 +69,22 @@ string(JSON root SET "${root}" nodes 0 components 1 fields 1 value reference tar
 string(JSON spatial GET "${dock}" nodes 0 components 0)
 file(WRITE "${source}/Assets/${cycleKey}" "${root}")
 file(WRITE "${source}/Assets/${childKey}"
-    "{\"version\":1,\"kind\":\"scene\",\"asset\":\"${cycleChild}\",\"placements\":[],\"overrides\":[],"
+    "{\"version\":2,\"kind\":\"scene\",\"asset\":\"${cycleChild}\",\"placements\":[],\"overrides\":[],"
     "\"nodes\":[{\"id\":\"${childNode}\",\"name\":\"Child\",\"parent\":null,\"components\":[${spatial}]}]}")
-file(READ "${projectManifest}" currentManifest)
-string(REPLACE "scenes = [" "scenes = [{id='${cycleRoot}',path='${cycleKey}'}, {id='${cycleChild}',path='${childKey}'}, "
-    cycleManifest "${currentManifest}")
-file(WRITE "${projectManifest}" "${cycleManifest}")
-execute_process(COMMAND "${editorHost}" --project "${projectManifest}" --play-scene "${cycleKey}"
+string(JSON cyclePolicy SET "${policy}" cook roots "[\"${cycleRoot}\"]")
+file(WRITE "${source}/AssetStage.json" "${cyclePolicy}")
+execute_process(COMMAND "${editorHost}" --project "${projectManifest}" --play-scene "/Game/${cycleKey}"
     WORKING_DIRECTORY "${editor}" TIMEOUT 30 RESULT_VARIABLE cycleStatus
     OUTPUT_VARIABLE cycleOut ERROR_VARIABLE cycleError)
-execute_process(COMMAND "${editorGraph}/BuildTools/PanguBuildTool/PanguBuildTool.exe" scene-cook
-    --project "${projectManifest}" --scene "${cycleKey}" --output "${editor}/cycle.recipe"
-    --depfile "${editor}/cycle.recipe.d" RESULT_VARIABLE cookStatus ERROR_VARIABLE cookError)
-file(WRITE "${projectManifest}" "${currentManifest}")
+set(cycleWork "${testRoot}/Cycle")
+pangu_fixture_request("${source}" "${cycleWork}")
+string(RANDOM LENGTH 32 ALPHABET 0123456789abcdef batch)
+execute_process(COMMAND "${graph}/BuildTools/PanguBuildTool/PanguBuildTool.exe" stage-assets
+    --request "${cycleWork}/request.json" --batch "${batch}" RESULT_VARIABLE cookStatus ERROR_VARIABLE cookError)
+file(WRITE "${source}/AssetStage.json" "${policy}")
+file(REMOVE "${source}/Assets/${cycleKey}" "${source}/Assets/${childKey}")
+# Cook 另附 Catalog 虚拟路径，Editor 只打印实例身份。
+string(REGEX REPLACE " \\(/Game/[^)]+\\)" "" cookError "${cookError}")
 string(REGEX MATCH "StartupCycle[^\r\n]*[\r\n]+  instance=[^\r\n]*[\r\n]+  instance=[^\r\n]*" cookIssue "${cookError}")
 if(NOT cycleStatus STREQUAL "1" OR cookStatus STREQUAL "0" OR NOT cookIssue MATCHES "source=[0-9a-f]+" OR
         NOT cookIssue MATCHES "targetObject=" OR NOT cookIssue MATCHES "anchor")

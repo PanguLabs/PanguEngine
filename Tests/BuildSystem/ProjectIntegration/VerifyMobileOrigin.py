@@ -1,4 +1,4 @@
-"""从最终 APK / App 读取迁移后的逻辑成员，并与本轮 Stage 回执比对。"""
+"""从最终 APK / App 读取逻辑成员，并与本轮 Stage 回执比对。"""
 import hashlib
 import json
 from pathlib import Path
@@ -11,7 +11,8 @@ import zipfile
 
 HOST_TOOLS = re.compile(
     r"Pangu(BuildTool|AssetTools|DerivedDataCache|BuiltinCook|RenderAssetTool|AssetInspection|InputCookCore|SceneCookCore)"
-    r"|ForgeAssetPipelineCmd", re.IGNORECASE)
+    r"|Pangu(SceneEditor|Editor|MetaTool|ProjectBuildLauncher)|ForgeAssetPipeline|AssetPipelineCmd",
+    re.IGNORECASE)
 
 
 def require(condition, reason):
@@ -47,25 +48,25 @@ def checked_bytes(data, record):
     return data
 
 
-def read_manifest(receipt, batch, target, project):
+def read_manifest(receipt, batch, target, project, layout="bundle"):
     require(receipt["batch"] == batch, "stale receipt")
     require(receipt["targetId"] == target and receipt["projectId"] == project, "receipt identity")
     raw = Path(receipt["manifestPath"]).read_bytes()
     require(digest(raw) == receipt["manifestHash"], "manifest digest")
     manifest = json.loads(raw)
-    require(manifest["batch"] == batch and manifest["layout"] == "bundle" and
+    require(manifest["batch"] == batch and manifest["layout"] == layout and
             manifest["target"] == target and manifest["projectId"] == project, "manifest identity")
     unique(row["path"] for row in manifest["members"])
     return manifest
 
 
 def check_catalog(files, target, project):
-    entry = json.loads(files["current.json"])
+    entry = json.loads(files["Current.json"])
     require(entry["target"] == target, "wrong target")
     require(entry["projectId"] == project and entry["version"] == 1 and
             entry["root"] == "CompiledAssets", "entry identity")
     binding, = entry["catalogs"]
-    require(binding["path"] == "catalog.json" and binding["owner"] == "Project", "catalog path")
+    require(binding["path"] == "Catalog.json" and binding["owner"] == "Project", "catalog path")
     root = entry["root"] + "/"
     catalog = json.loads(checked_bytes(files[root + binding["path"]], binding))
     require(catalog["version"] == 1 and catalog["projectId"] == project and
@@ -74,7 +75,7 @@ def check_catalog(files, target, project):
     unique(row["name"] for row in records)
     members = {row["name"]: checked_bytes(files[root + row["name"]], row) for row in records}
     mapping = "00000000000000000000000000003000"
-    index = json.loads(members["Input/index.json"])
+    index = json.loads(members["Input/Index.json"])
     expected = [{"id": mapping, "priority": 0}]
     require(index["version"] == 1 and index["initialMappings"] == expected and
             entry["startup"]["initialMappings"] == expected, "mapping activation")
@@ -82,7 +83,7 @@ def check_catalog(files, target, project):
     require(action["id"] == mapping and action["path"] == f"Input/{mapping}.input.recipe", "input index")
     products = catalog["products"]
     unique(row["member"] for row in products)
-    require(set(members) == {"Input/index.json"} | {row["member"] for row in products}, "package index")
+    require(set(members) == {"Input/Index.json"} | {row["member"] for row in products}, "package index")
     require(len({row["asset"] for row in products}) == len(products), "duplicate product")
     meshes, textures = set(), set()
     for product in products:
@@ -124,15 +125,24 @@ def check_shaders(files, platform, tool):
     return f"FSL bytecode={len(shaders)}"
 
 
-def check_apk(latest, members, mode, tool):
+def read_apk(latest, members, inspect_path=None):
     apk = Path(latest["apk"])
     require(digest(apk.read_bytes()) == latest["apkSha256"], "APK digest")
     with zipfile.ZipFile(apk) as archive:
         paths = [entry.filename for entry in archive.infolist() if not entry.is_dir()]
         unique(paths)
+        if inspect_path:
+            for path in paths:
+                if not path.startswith(("assets/", "lib/")):
+                    inspect_path(path)
         names = {row["path"]: ("" if row["native"] else "assets/") + row["path"] for row in members}
-        require(set(names.values()) == {p for p in paths if p.startswith(("assets/", "lib/"))}, "APK member set")
-        files = {name: archive.read(path) for name, path in names.items()}
+        mismatch = set(names.values()) ^ {p for p in paths if p.startswith(("assets/", "lib/"))}
+        require(not mismatch, f"APK member set {sorted(mismatch)}")
+        return {name: archive.read(path) for name, path in names.items()}
+
+
+def check_apk(latest, members, mode, tool):
+    files = read_apk(latest, members)
     prefix = "lib/arm64-v8a/"
     host = prefix + "libPanguPackagedGame.so"
     for path in [name for name in files if name.startswith("lib/")]:
@@ -154,22 +164,52 @@ def check_apk(latest, members, mode, tool):
     return files
 
 
-def check_android_links(path, mode):
+def android_runtime_links(commands, producer, files):
+    libraries = {Path(name).name for name in files if name.startswith("lib/arm64-v8a/libPangu")}
+    libraries -= {"libPanguPackagedGame.so", "libPanguGame-OriginGame.so"}
+    for library in sorted(libraries):
+        target = "Bin/" + library
+        if library == "libPanguRenderer.so":
+            # 同一生产图还有不含 Swappy 的 Renderer，须按消费图实际复制的源文件选择。
+            copies = [row for row in commands
+                      if row["output"].replace("\\", "/") == "AndroidRuntime/" + library]
+            require(len(copies) == 1, "missing or ambiguous Android Renderer copy")
+            source = copies[0]["file"].replace("\\", "/")
+            require(source in copies[0]["command"].replace("\\", "/"), "Renderer copy input")
+            target = Path(source).relative_to(producer[0]["directory"]).as_posix()
+            require(re.fullmatch(r"Bin/Swappy/[a-f0-9]+/libPanguRenderer\.so", target), source)
+        yield producer, target, " -shared "
+
+
+def check_links(path, mode, platform, files, engine_links):
     require(path is not None, "missing Ninja link commands")
     commands = json.loads(Path(path).read_bytes())
     host = "Lib/libPanguPackagedGame.so"
     business = "Bin/libPanguGame-OriginGame.so" if mode == "Modular" else "Lib/libOriginGame.a"
-    for target, required in [(host, business), (business, "OriginGameModule.cpp.o")]:
-        matching = [row["command"].replace("\\", "/") for row in commands
-                    if row["output"].replace("\\", "/") == target]
+    if platform == "iOS":
+        host = "Generated/AssetStage/Native/Bin/OriginGame.app/OriginGame"
+        business = "libPanguGame-OriginGame.dylib" if mode == "Modular" else "libOriginGame.a"
+    targets = [(commands, host, business), (commands, business, "OriginGameModule.cpp.o")]
+    if platform == "Android":
+        producer = json.loads(Path(engine_links).read_bytes())
+        require(producer, "empty Android producer graph")
+        targets.extend(android_runtime_links(commands, producer, files))
+    expanded = []
+    for graph, target, required in targets:
+        # Ninja 同时列出归档本身和同名 phony 别名，只有实际命令能证明最终链接输入。
+        matching = [row["command"].replace("\\", "/") for row in graph
+                    if row["command"].strip() and ("/" + row["output"].replace("\\", "/")).endswith("/" + target)]
         require(len(matching) == 1, f"missing or ambiguous link command for {target}")
         command = matching[0]
-        require("@" not in command, f"unexpanded link response file for {target}")
+        require(not re.search(r'@(?!(?:rpath|loader_path|executable_path)\b)', command),
+                f"unexpanded link response file for {target}")
         require(target in command and required in command, f"unexpected link inputs for {target}")
         require(not HOST_TOOLS.search(command), f"host tool linked into {target}")
+        expanded.append(command)
+    return expanded
 
 
-def main(latest_path, project, platform, mode, previous_path, tool, links=None):
+def main(latest_path, project, platform, mode, previous_path, tool, links, inventory, engine_links=None):
     latest = json.loads(Path(latest_path).read_bytes())
     batch = latest["batch"]
     configuration = "debug" if platform == "Android" else "release"
@@ -180,7 +220,6 @@ def main(latest_path, project, platform, mode, previous_path, tool, links=None):
     rejected("stale receipt", lambda: read_manifest(previous, batch, target, project))
     members = manifest["members"]
     if platform == "Android":
-        check_android_links(links, mode)
         files = check_apk(latest, members, mode, tool)
         business = "lib/arm64-v8a/libPanguGame-OriginGame.so"
     else:
@@ -189,7 +228,8 @@ def main(latest_path, project, platform, mode, previous_path, tool, links=None):
         files = {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
         business = "Frameworks/libPanguGame-OriginGame.dylib"
     unique(files)
-    rejected("duplicate member", lambda: unique([*files, "current.json"]))
+    commands = check_links(links, mode, platform, files, engine_links)
+    rejected("duplicate member", lambda: unique([*files, "Current.json"]))
     require(set(files) == {row["path"] for row in members}, "physical manifest")
     for row in members:
         path = row["path"]
@@ -199,6 +239,10 @@ def main(latest_path, project, platform, mode, previous_path, tool, links=None):
     check_catalog(files, target, project)
     rejected("wrong target", lambda: check_catalog(files, target + "-wrong", project))
     shaders = check_shaders(files, platform, tool)
+    evidence = {"mode": platform, "projectId": project, "batch": batch, "target": target, "links": commands}
+    for field in (("apk", "apkSha256") if platform == "Android" else ("appRoot",)):
+        evidence[field] = latest[field]
+    Path(inventory).write_text(json.dumps(evidence), encoding="utf-8")
     print(f"verified {batch} {target} {len(files)} members, two KTX and two meshes, {shaders}, "
           "rejected duplicate, wrong target, corrupt texture and stale receipt")
 

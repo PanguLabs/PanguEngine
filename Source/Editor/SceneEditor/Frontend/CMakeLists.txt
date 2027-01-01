@@ -7,7 +7,8 @@ endif()
 add_library(
     PanguSceneEditorFrontend STATIC
     EditorRuntime.cpp SceneEditorModule.cpp EditorPanels.cpp EditorInput.cpp EditorOverlay.cpp EditorPlay.cpp
-    EditorScenePreview.cpp PlayInput.cpp EditorRouter.cpp EditorPlatform.cpp
+    AssetBrowser.cpp AssetInspector.cpp EditorScenePreview.cpp PlayInput.cpp PlaySnapshot.cpp
+    EditorRouter.cpp EditorPlatform.cpp PreviewWorker.cpp
 )
 if(WIN32)
     target_sources(PanguSceneEditorFrontend PRIVATE EditorPlatformWin32.cpp)
@@ -35,5 +36,5 @@ target_include_directories(
 target_link_libraries(
     PanguSceneEditorFrontend
     PUBLIC PanguSceneEditorCore Pangu::Renderer
-    PRIVATE PanguBuildOptions Pangu::Application Pangu::EngineHost ThirdParty::ImGui
+    PRIVATE PanguBuildOptions Pangu::Application Pangu::EngineHost ThirdParty::ImGui ThirdParty::NlohmannJson
 )

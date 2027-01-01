@@ -175,7 +175,7 @@ TEST_F(CatalogCodec, GoldenAndOrder)
     EXPECT_EQ(project->Products.front().Key, "/Game/scenes/origin.scene");
     EXPECT_EQ(project->Products.front().Tags, (std::vector<std::string>{"Public.Common", "Public.Show"}));
     EXPECT_EQ(project->Products.back().Encoding, "input-recipe");
-    EXPECT_TRUE(std::ranges::contains(project->Members, "Input/index.json", &CatalogMember::Name));
+    EXPECT_TRUE(std::ranges::contains(project->Members, "Input/Index.json", &CatalogMember::Name));
 
     request.Selection.Roots = {};
     request.Scan.Analysis.InitialMappings = {};
@@ -372,10 +372,10 @@ TEST_F(CatalogCodec, ReservedInputIndex)
     const auto original = Decode(kGolden);
     ASSERT_TRUE(original);
     constexpr std::array<std::string_view, 7> kReserved{
-        "Input/index.json",
+        "Input/Index.json",
         "input/INDEX.json",
         "Input/index.j\xc5\xbfon",
-        "Input/index.json/child.bin",
+        "Input/Index.json/child.bin",
         "input/INDEX.json/child.bin",
         "Input",
         "input",

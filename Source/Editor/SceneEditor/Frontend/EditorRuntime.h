@@ -20,6 +20,11 @@ class RendererSession;
 
 namespace pg::editor
 {
+class EditorAssetIndex;
+class EditorPanels;
+struct EditorProject;
+void RefreshEditorAssets(const EditorProject& project, EditorAssetIndex& assets, EditorPanels& panels);
+
 // 绘制数据借用自当前编辑器帧，只能在下一次推进前提交一次。
 struct EditorFrame
 {

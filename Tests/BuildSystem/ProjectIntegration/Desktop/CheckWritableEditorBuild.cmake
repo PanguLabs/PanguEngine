@@ -85,7 +85,7 @@ _pangu_run_project_command(
     "${external}/Project.toml"
 )
 _pangu_require_test_text("${commandOutput}" "Physics activated")
-file(READ "${external}/Build/Windows/Editor/Modular/Release/Project.run.json" runManifest)
+file(READ "${external}/Build/Windows/Editor/Modular/Release/ProjectRun.json" runManifest)
 _pangu_require_test_text("${runManifest}" "FixtureEnginePhysics")
 
 _pangu_run_project_command(PASS "no work to do" "${CMAKE_COMMAND}" --build "${projectBinary}" --target FixtureGameBForEditor)

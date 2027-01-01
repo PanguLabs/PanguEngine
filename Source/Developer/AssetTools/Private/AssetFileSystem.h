@@ -89,6 +89,23 @@ enum class ParentTraversal : std::uint8_t
 };
 
 [[nodiscard]] std::expected<Directory, std::error_code> OpenRoot(const std::filesystem::path& canonical);
+// 编辑器在已绑定目录下打开单个普通文件，禁止跟随链接。创建时仅接受不存在的名称。
+enum class EditAccess : std::uint8_t
+{
+    kRead,
+    kProtect,
+    kCreate,
+    kStage,
+    kTransfer,
+};
+[[nodiscard]] std::expected<AssetFile, std::error_code>
+OpenEditFile(const AssetDirectory& directory, const std::filesystem::path& name, EditAccess access);
+[[nodiscard]] bool WriteEditFile(const AssetFile& file, std::string_view bytes);
+[[nodiscard]] bool TransferEditFile(const AssetDirectory& parent, const std::filesystem::path& name,
+                                    const AssetFile& file, const AssetDirectory& target,
+                                    const std::filesystem::path& destination);
+[[nodiscard]] bool RemoveEditFile(const AssetDirectory& parent, const std::filesystem::path& name,
+                                  const AssetFile& file);
 [[nodiscard]] DirectoryEntries ListDirectory(const AssetDirectory& directory);
 [[nodiscard]] std::expected<ResolvedEntry, AssetIssue>
 ResolveEntry(const Directory& root, Directory parent, const std::filesystem::path& canonicalRoot,

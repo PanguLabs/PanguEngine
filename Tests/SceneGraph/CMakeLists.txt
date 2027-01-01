@@ -35,7 +35,8 @@ pangu_register_test(
 
 if(TARGET PanguSceneEditorCore)
     add_executable(PanguSceneEditorCoreTests
-        AssetIndexTests.cpp AssetRegistryParityTests.cpp EditingTests.cpp PlayTests.cpp SceneSwitchTests.cpp)
+        AssetDropTests.cpp AssetEditTests.cpp AssetIndexTests.cpp AssetRegistryParityTests.cpp AuthorDocumentTests.cpp
+        AuthorSceneTests.cpp EditingTests.cpp PlayTests.cpp SceneSwitchTests.cpp)
     target_include_directories(PanguSceneEditorCoreTests PRIVATE "${PROJECT_SOURCE_DIR}/Tests/Support")
     target_link_libraries(PanguSceneEditorCoreTests PRIVATE PanguBuildOptions PanguSceneEditorCore ThirdParty::GoogleTestMain)
     set_target_properties(PanguSceneEditorCoreTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/Bin")
@@ -46,6 +47,7 @@ if(TARGET PanguSceneEditorCore)
     target_link_libraries(PanguSceneCookWorkspaceTest PRIVATE PanguBuildOptions PanguSceneEditorCore ThirdParty::GoogleTestMain)
     set_target_properties(PanguSceneCookWorkspaceTest PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/Bin")
     pangu_stage_host_runtime(TARGET PanguSceneCookWorkspaceTest)
+    add_dependencies(PanguSceneCookWorkspaceTest PanguAssetForgeTools)
     get_property(sceneCookTool GLOBAL PROPERTY PANGU_BUILD_TOOL_EXECUTABLE)
     pangu_register_test(
         NAME SceneCook.WorkspaceParity
@@ -54,6 +56,7 @@ if(TARGET PanguSceneEditorCore)
             "-DPANGU_TOOL_EXE=${sceneCookTool}"
             "-DPANGU_TEST_ROOT=${PANGU_TEST_ARTIFACT_ROOT}/SceneCook.WorkspaceParity"
             "-DPANGU_ENGINE_ROOT=${PROJECT_SOURCE_DIR}"
+            "-DfixtureForge=${PANGU_TEST_ARTIFACT_ROOT}/PanguBuiltinForge"
             "-DPANGU_WORKSPACE_COMPARE=$<TARGET_FILE:PanguSceneCookWorkspaceTest>"
             -P "${PROJECT_SOURCE_DIR}/Tests/BuildTools/PanguBuildTool/SceneCookTests.cmake"
         AREA ecs
@@ -100,13 +103,17 @@ if(TARGET PanguSceneEditorCore)
 endif()
 
 if(TARGET PanguSceneEditorFrontend)
-    add_executable(PanguSceneEditorFrontendTests EditorHostTests.cpp PlayInputTests.cpp EditorRoutingTests.cpp EditorTextTests.cpp)
+    pangu_attach_preview_tools(PanguSceneEditorFrontend)
+    add_executable(PanguSceneEditorFrontendTests
+        AssetBrowserTests.cpp EditorHostTests.cpp PlayInputTests.cpp EditorRoutingTests.cpp EditorTextTests.cpp
+        PlaySnapshotTests.cpp PreviewQueueTests.cpp)
     target_include_directories(
         PanguSceneEditorFrontendTests
         PRIVATE
             "${PROJECT_SOURCE_DIR}/Source/Runtime/ProjectHost"
             "${PROJECT_SOURCE_DIR}/Source/Runtime/Renderer/Private"
             "${PROJECT_SOURCE_DIR}/Tests/Renderer"
+            "${PROJECT_SOURCE_DIR}/Tests/Support"
             "${PROJECT_SOURCE_DIR}/Source/Runtime/Application/Private/Desktop"
     )
     if(WIN32)
@@ -132,20 +139,17 @@ if(TARGET PanguSceneEditorFrontend)
         set(doorSource "${doorProject}/Source/OriginGame")
         set(doorRecipes "${CMAKE_CURRENT_BINARY_DIR}/DoorParityRecipes")
         get_property(doorCookTool GLOBAL PROPERTY PANGU_BUILD_TOOL_EXECUTABLE)
-        set(doorScene "${doorRecipes}/Scenes/origin.scene.recipe")
+        set(doorScene "${doorRecipes}/Scenes/00000000000000000000000000001000.scene.recipe")
         set(doorInput "${doorRecipes}/Input/00000000000000000000000000003000.input.recipe")
-        set(doorIndex "${doorRecipes}/Input/index.json")
+        set(doorIndex "${doorRecipes}/Input/Index.json")
+        file(GLOB_RECURSE doorAssets CONFIGURE_DEPENDS "${doorProject}/Assets/*")
         add_custom_command(
             OUTPUT "${doorScene}" "${doorInput}" "${doorIndex}"
-            COMMAND "${doorCookTool}" scene-cook --project "${doorProject}/Project.toml"
-                --scene Scenes/origin.scene.json --output "${doorScene}" --depfile "${doorScene}.d"
-            COMMAND "${doorCookTool}" input-cook --project "${doorProject}/Project.toml"
-                --id 00000000000000000000000000003000 --output "${doorInput}" --depfile "${doorInput}.d"
-            COMMAND "${doorCookTool}" input-index --project "${doorProject}/Project.toml"
-                --root "${doorRecipes}" --output "${doorIndex}"
-            DEPENDS "${doorCookTool}" "${doorProject}/Project.toml"
-                "${doorProject}/Assets/Scenes/origin.scene.json" "${doorProject}/Assets/Scenes/origin.schema.json"
-                "${doorProject}/Assets/Prefabs/panel.prefab.json" "${doorProject}/Assets/Input/Gameplay.input.json"
+            COMMAND "${CMAKE_COMMAND}" "-Dtool=${doorCookTool}" "-Dproject=${doorProject}" "-Doutput=${doorRecipes}"
+                "-DPANGU_ENGINE_ROOT=${PROJECT_SOURCE_DIR}" "-DfixtureForge=${PANGU_TEST_ARTIFACT_ROOT}/PanguBuiltinForge"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/OriginDoorStage.cmake"
+            DEPENDS PanguAssetForgeTools "${doorCookTool}" "${doorProject}/Project.toml" "${doorProject}/AssetStage.json"
+                ${doorAssets} "${CMAKE_CURRENT_SOURCE_DIR}/OriginDoorStage.cmake" "${CMAKE_CURRENT_SOURCE_DIR}/SceneProjectFixture.cmake"
             VERBATIM
         )
         target_sources(PanguSceneEditorFrontendTests PRIVATE
@@ -157,18 +161,46 @@ if(TARGET PanguSceneEditorFrontend)
     endif()
     target_link_libraries(
         PanguSceneEditorFrontendTests
-        PRIVATE PanguBuildOptions PanguSceneEditorFrontend Pangu::Application Pangu::Window ThirdParty::ImGui ThirdParty::GoogleTestMain
+        PRIVATE PanguBuildOptions PanguSceneEditorFrontend Pangu::Application Pangu::Window
+            ThirdParty::ImGui ThirdParty::GoogleTestMain ThirdParty::NlohmannJson
     )
     set_target_properties(PanguSceneEditorFrontendTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/Bin")
     _pangu_set_platform_graphics_runtime_files(PanguSceneEditorFrontendTests)
     pangu_stage_host_runtime(TARGET PanguSceneEditorFrontendTests)
     pangu_register_gtest(TARGET PanguSceneEditorFrontendTests AREA ecs BOUNDARY integration TIER precommit)
+    # 仅异步预览用例需要线程和子进程，保留其余面板用例原有资源边界。
+    block()
+        set(preview_AREA ecs)
+        set(preview_BOUNDARY integration)
+        set(preview_TIER precommit)
+        set(preview_REQUIRES threads)
+        _pangu_test_metadata(preview)
+        set(threadLabels "${testLabels}")
+        list(APPEND preview_REQUIRES subprocess)
+        _pangu_test_metadata(preview)
+        set(previewLabels "${CMAKE_CURRENT_BINARY_DIR}/PreviewLabels.cmake")
+        file(CONFIGURE OUTPUT "${previewLabels}" CONTENT [=[
+            set_tests_properties(PanguSceneEditorFrontendTests.PreviewQueue.NewestOnly
+                PanguSceneEditorFrontendTests.PreviewQueue.NewSession
+                PanguSceneEditorFrontendTests.PreviewQueue.CloseAndReopen PROPERTIES LABELS "@threadLabels@")
+            set_tests_properties(PanguSceneEditorFrontendTests.PreviewQueue.MissingToolRecovery
+                PanguSceneEditorFrontendTests.PreviewQueue.ColdMeshReceipt
+                PanguSceneEditorFrontendTests.PreviewQueue.PolicyRefresh
+                PanguSceneEditorFrontendTests.PreviewQueue.DeliveryInputs
+                PROPERTIES LABELS "@testLabels@")
+        ]=] @ONLY)
+        set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${previewLabels}")
+    endblock()
 
     if(LINUX AND PANGU_TARGET_KIND STREQUAL "Editor" AND PANGU_LINK_MODE STREQUAL "Modular" AND TARGET PanguProjectHost)
         set(runtimeRoot "${PROJECT_SOURCE_DIR}/Source/Runtime")
+        # 恢复宿主只替换 Editor 帧循环，沿用正式桌面宿主的 Stage 查询、输入加载与资产会话。
+        set(hostRoot "${runtimeRoot}/ProjectHost")
         add_executable(PanguEditorRecoveryTests EXCLUDE_FROM_ALL WaylandRecoveryHost.cpp
-            "${runtimeRoot}/ProjectHost/Main.cpp" "${runtimeRoot}/ProjectHost/ProjectLaunch.cpp")
+            "${hostRoot}/Main.cpp" "${hostRoot}/ProjectLaunch.cpp"
+            "${hostRoot}/EditorStage.cpp" "${hostRoot}/GameInputAssets.cpp")
         _pangu_attach_desktop_settings(PanguEditorRecoveryTests)
+        _pangu_attach_stage_startup(PanguEditorRecoveryTests)
         target_compile_definitions(PanguEditorRecoveryTests PRIVATE
             PG_PROJECT_HOST_KIND="Editor" PG_PROJECT_PLATFORM="Linux"
             PG_PROJECT_LAYOUT="Editor/Modular/${CMAKE_BUILD_TYPE}"

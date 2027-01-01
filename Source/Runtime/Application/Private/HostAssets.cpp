@@ -39,8 +39,10 @@
 #include <cstdint>
 #include <expected>
 #include <format>
+#include <initializer_list>
 #include <map>
 #include <memory>
+#include <span>
 #include <string>
 #include <thread>
 #include <utility>
@@ -197,6 +199,12 @@ HostAssets::HostAssets(std::unique_ptr<State> state)
 }
 HostAssets::~HostAssets() = default;
 asset::AssetManager& HostAssets::Manager() noexcept { return *Data->Manager; }
+void HostAssets::UseConservativeRenderUpdates() noexcept { Data->Slot->Access->Updates->UseConservativeUpdates(); }
+Result<std::shared_ptr<const ShaderPipelineBinding>>
+HostAssets::BindShaderPipeline(std::span<const asset::ProductId> stages, std::uint64_t availableBindings)
+{
+    return Data->Slot->Access->Updates->BindPipeline(Manager(), stages, availableBindings);
+}
 Status HostAssets::AcquireRenderDefaults(const detail::DefaultSelection& selection, std::string& diagnostic)
 {
     if (!Data->Slot->Access->Bindings.empty())
@@ -230,11 +238,11 @@ Status detail::RenderAssetBinding::RetryVisible(HostAssetAccess& access, const a
     {
         asset::ClientId Client;
         asset::LoadReport Original;
-        std::vector<Candidate*> Waiters;
+        std::vector<RequestState*> Waiters;
         std::shared_ptr<asset::AssetLoadHandle> Request;
     };
     std::map<std::pair<std::uint64_t, asset::ProductId>, Group> groups;
-    std::vector<Candidate*> queued;
+    std::vector<RequestState*> queued;
     bool matched = required == nullptr;
     for (auto* binding : access.Bindings)
     {
@@ -243,41 +251,45 @@ Status detail::RenderAssetBinding::RetryVisible(HostAssetAccess& access, const a
             continue;
         }
         const auto& client = *binding->Client;
-        for (auto& [entity, candidate] : binding->Pending)
+        for (auto& [entity, pending] : binding->Pending)
         {
-            // 另一场景可能已推进整组完成。本次只查看失败项，不领取无关的成功结果。
-            auto cached = candidate.Failure;
-            if (candidate.Request && !candidate.Request->IsComplete())
+            for (auto* state : {&pending.Resources, &pending.Geometry})
             {
-                if (binding->StillVisible(entity, candidate.Held))
+                auto& candidate = *state;
+                // 另一场景可能已推进整组完成。本次只查看失败项，不领取无关的成功结果。
+                auto cached = candidate.Failure;
+                if (candidate.Request && !candidate.Request->IsComplete())
                 {
-                    queued.push_back(&candidate);
-                }
-                continue;
-            }
-            if (candidate.Request)
-            {
-                for (std::size_t i = 0; i < candidate.Count; ++i)
-                {
-                    auto item = candidate.Request->InspectItem(i);
-                    if (item && item->Failure)
+                    if (binding->StillVisible(entity, pending.Held))
                     {
-                        cached = std::move(*item);
-                        break;
+                        queued.push_back(&candidate);
+                    }
+                    continue;
+                }
+                if (candidate.Request)
+                {
+                    for (std::size_t i = 0; i < candidate.Count; ++i)
+                    {
+                        auto item = candidate.Request->InspectItem(i);
+                        if (item && item->Failure)
+                        {
+                            cached = std::move(*item);
+                            break;
+                        }
                     }
                 }
+                if (!cached || cached->Id != failure.Id || cached->Attempt != failure.Attempt ||
+                    cached->Generation != failure.Generation || cached->Batch != failure.Batch ||
+                    cached->Domain != failure.Domain || !binding->StillVisible(entity, pending.Held))
+                {
+                    continue;
+                }
+                matched = matched || required == binding;
+                auto& group = groups[{client.Value, cached->Requested.Id}];
+                group.Client = client;
+                group.Original = std::move(*cached);
+                group.Waiters.push_back(&candidate);
             }
-            if (!cached || cached->Id != failure.Id || cached->Attempt != failure.Attempt ||
-                cached->Generation != failure.Generation || cached->Batch != failure.Batch ||
-                cached->Domain != failure.Domain || !binding->StillVisible(entity, candidate.Held))
-            {
-                continue;
-            }
-            matched = matched || required == binding;
-            auto& group = groups[{client.Value, cached->Requested.Id}];
-            group.Client = client;
-            group.Original = std::move(*cached);
-            group.Waiters.push_back(&candidate);
         }
     }
     if (!matched || groups.empty())
@@ -412,6 +424,7 @@ Result<std::unique_ptr<HostAssets>> OpenHostAssets(engine::EngineHost& host, ass
                 AssetTypeRegistration::For<MeshAsset>(),
                 AssetTypeRegistration::For<MaterialAsset>(),
                 AssetTypeRegistration::For<TextureAsset>(),
+                AssetTypeRegistration::For<ShaderInterface>(),
                 AssetTypeRegistration::For<input::MappingProduct>(),
             },
     });

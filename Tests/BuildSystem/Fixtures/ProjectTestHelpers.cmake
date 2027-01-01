@@ -229,7 +229,7 @@ function(_pangu_check_project_consumer host mode dependent unused)
                 )
             endif()
             string(
-                REGEX MATCHALL "PanguModuleQueryV1"
+                REGEX MATCHALL "[ \t]_?PanguModuleQuery(\r?\n|$)"
                 nativeQueries
                 "${commandOutput}"
             )

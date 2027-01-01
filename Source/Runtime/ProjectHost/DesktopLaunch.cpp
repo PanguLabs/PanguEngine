@@ -1,11 +1,7 @@
 #include "DesktopLaunch.h"
-#include "MappingIdentity.h"
 #include "ProjectArguments.h"
 #include "ProjectSelection.h"
 #include <Error.h>
-#include <InputManifest.h>
-#include <InputMapping.h>
-#include <PortableAssetPath.h>
 #include <Result.h>
 #include <WindowTypes.h>
 
@@ -16,7 +12,6 @@
 #include <limits>
 #include <nlohmann/json.hpp>
 #include <optional>
-#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -85,40 +80,6 @@ std::string_view StringField(const Json& object, std::string_view key)
     return it == object.end() || !it->is_string() ? std::string_view{} : it->get_ref<const std::string&>();
 }
 
-Status ReadMappings(const Json& assets, const Json& input, input::InputManifest& result, std::string& error)
-{
-    if (!assets.is_object() || !assets.contains("inputMappings") || !assets.at("inputMappings").is_array() ||
-        !input.is_object() || !input.contains("initialMappings") || !input.at("initialMappings").is_array())
-    {
-        return Fail(error, "Invalid desktop input mapping arrays");
-    }
-    std::set<input::MappingId> available;
-    std::set<std::string> paths;
-    for (const auto& entry : assets.at("inputMappings"))
-    {
-        const auto id = input::content::ParseMappingId(StringField(entry, "id"));
-        const std::string path{StringField(entry, "path")};
-        const auto normalized = asset::NormalizeAssetPath(path, ".input.json");
-        if (!id || entry.size() != 2 || !normalized ||
-            normalized->generic_u8string() != std::u8string(path.begin(), path.end()) ||
-            !available.insert(*id).second || !paths.insert(asset::detail::FoldName(path)).second)
-        {
-            return Fail(error, "Invalid assets.inputMappings registration: " + path);
-        }
-        result.Mappings.push_back({.Id = *id, .Path = path});
-    }
-    for (const auto& entry : input.at("initialMappings"))
-    {
-        const auto id = input::content::ParseMappingId(StringField(entry, "id"));
-        const auto priority = Integer(entry, "priority");
-        if (!id || !priority || entry.size() != 2 || available.erase(*id) != 1)
-        {
-            return Fail(error, "Invalid input.initialMappings registration");
-        }
-        result.InitialMappings.push_back({.Id = *id, .Priority = *priority});
-    }
-    return {};
-}
 } // namespace
 
 Result<GameArguments> ParseGameArguments(std::span<const GameArgument> args, std::string& error)
@@ -228,20 +189,7 @@ Status ReadDesktopSettings(std::string_view json, ProjectSelection& out, std::st
             .Resizable = it->at("resizable").get<bool>(),
         };
     }
-    input::InputManifest mappings;
-    if (doc.contains("assets") || doc.contains("input"))
-    {
-        if (!doc.contains("assets") || !doc.contains("input"))
-        {
-            return Fail(error, "Incomplete desktop input settings");
-        }
-        if (auto status = ReadMappings(doc.at("assets"), doc.at("input"), mappings, error); !status)
-        {
-            return status;
-        }
-    }
     out.Window = std::move(settings);
-    out.Input = std::move(mappings);
     return {};
 }
 } // namespace pg::project

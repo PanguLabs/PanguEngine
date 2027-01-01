@@ -60,7 +60,7 @@ set(revisionRun ${revisionEnvironment} "${revisionHost}" --project "${revisionPr
 
 function(_pangu_desktop_revision_hashes output)
     set(hashes)
-    foreach(artifact IN ITEMS "${revisionHost}" "${revisionConsumer}/Project.run.json")
+    foreach(artifact IN ITEMS "${revisionHost}" "${revisionConsumer}/ProjectRun.json")
         file(SHA256 "${artifact}" hash)
         list(APPEND hashes "${hash}")
     endforeach()

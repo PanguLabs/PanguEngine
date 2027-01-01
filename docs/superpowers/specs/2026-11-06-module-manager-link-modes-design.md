@@ -83,7 +83,7 @@ Android Monolithic 的最终宿主 `.so` 是静态 Module 的聚合承载者，�
 ## 4. Module 定义、导出与构建接线
 
 - STATIC/SHARED 继续共用原生 C++23 `ModuleDefinition` 和注册回调，保留版本化 `extern "C"` 名称定位方式，不改为 C POD 交换或 C Bootstrap。
-- 本设计建议使用既有提案名 `PanguModuleQueryV1`；调用约定和平台可见性以实际导出、宿主调用及目标链接验收为准，不能只凭转换函数指针通过编译就宣称兼容。
+- 本设计建议使用既有提案名 `PanguModuleQuery`；调用约定和平台可见性以实际导出、宿主调用及目标链接验收为准，不能只凭转换函数指针通过编译就宣称兼容。
 - 移除 `ModuleDefinition::LinkedStaticModules` 及同库多逻辑 Module 的查询/接纳协议。Monolithic 的 Catalog 是宿主装配源，不是额外库；Modular 的每个 Query 只返回本 Module 的定义。
 - 公共非模板函数、类型的必要成员、运行控制入口及跨 DLL 类型契约采用逐 Module 的导出/导入策略。允许用途明确的导出宏或生成 export header，它们不是反射标记宏；不依赖 Windows 自动导出全部符号，不依赖 ELF 偶然可见性。
 - 定义、Query 包装、Catalog 和导出定义归属原有 Module/Host Target，不增加第二份 Module 库，不引入全局构造注册。

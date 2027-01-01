@@ -21,7 +21,7 @@ GeneratedFile EmitQuery(const GenerationRequest& request)
     }
     const auto exportPrefix = request.Module.ExportMacro.empty() ? "" : request.Module.ExportMacro + " ";
     content += "#include <ModuleDescriptor.h>\n\nextern \"C\" " + exportPrefix +
-               "const pg::module::ModuleDefinition* PanguModuleQueryV1() noexcept\n{\n"
+               "const pg::module::ModuleDefinition* PanguModuleQuery() noexcept\n{\n"
                "    // Definition 由业务 Module 持有，包装只借用其地址。\n    return " +
                GlobalName(request.Module.QuerySymbol) + "();\n}\n";
     return {.RelativePath = "Private/ModuleQuery.gen.cpp", .Content = std::move(content)};

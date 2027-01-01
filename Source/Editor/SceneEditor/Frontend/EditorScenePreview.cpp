@@ -94,8 +94,10 @@ pg::Status EditorScenePreview::Bind(const engine::EngineHost& host, renderer::Re
     return {};
 }
 
-pg::Status EditorScenePreview::Sync(renderer::RendererSession& renderer, const module::ScopeAccess<ecs::World>& world)
+pg::Status EditorScenePreview::Sync(renderer::RendererSession& renderer, const module::ScopeAccess<ecs::World>& world,
+                                    bool preview)
 {
+    const bool previous = Ready;
     Ready = false;
     ResourceFailure.reset();
     if (!Bound)
@@ -114,9 +116,10 @@ pg::Status EditorScenePreview::Sync(renderer::RendererSession& renderer, const m
         {
             return std::unexpected(borrowed.error());
         }
-        return (*bridge)->SyncWithDiagnostics(**borrowed, renderer, ResourceFailure);
+        auto result = (*bridge)->SyncWithDiagnostics(**borrowed, renderer, ResourceFailure, preview);
+        Ready = result.has_value() || (preview && previous && !renderer.DeviceLostError());
+        return result;
     }();
-    Ready = synced.has_value();
     Failure = synced ? std::nullopt : std::optional{synced.error()};
     return synced;
 }
@@ -143,6 +146,8 @@ pg::Status EditorScenePreview::DetachBridge(renderer::RendererSession& renderer)
 
 void EditorScenePreview::ClearScene()
 {
+    Ready = false;
+    Bound = false;
     Scene.reset();
     Failure.reset();
     ResourceFailure.reset();
@@ -203,8 +208,12 @@ std::string EditorScenePreview::Diagnostic() const
     if (ResourceFailure)
     {
         const auto& failure = *ResourceFailure;
-        return std::format("Preview needs compiled {} {}\nRenderer error {:x}/{}",
-                           failure.Kind == app::SceneResourceKind::kMesh ? "mesh" : "texture", failure.Key,
+        const auto* kind = failure.Kind == app::SceneResourceKind::kMesh ? "mesh" : "texture";
+        if (failure.Kind == app::SceneResourceKind::kMaterial)
+        {
+            kind = "material";
+        }
+        return std::format("Preview needs compiled {} {}\nRenderer error {:x}/{}", kind, failure.Key,
                            failure.Cause.Domain().Value(), failure.Cause.Code());
     }
     return Failure ? std::format("Preview synchronization failed ({:x}/{})", Failure->Domain().Value(), Failure->Code())

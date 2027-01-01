@@ -1,14 +1,11 @@
-#include "AssetMigration.h"
 #include "BuildLayout.h"
 #include "BuiltinCookCommand.h"
-#include "InputCook.h"
-#include "MappingIdentity.h"
 #include "PathEncoding.h"
 #include "PluginDiscovery.h"
 #include "PluginJson.h"
+#include "PreviewStage.h"
 #include "ProjectManifest.h"
-#include "RenderAssetDeployment.h"
-#include "SceneCook.h"
+#include "RawResources.h"
 #include "StageCommand.h"
 #include <PanguPlatform.h>
 
@@ -32,6 +29,8 @@ int RunProjects(const std::vector<std::filesystem::path>& arguments)
     std::optional<std::filesystem::path> engineRoot;
     std::optional<std::filesystem::path> projectSelection;
     bool assetStage = false;
+    std::filesystem::path policy;
+    std::string target;
     for (std::size_t index = 2; index < arguments.size(); index += 2)
     {
         const auto key = PathToUtf8(arguments.at(index));
@@ -48,6 +47,14 @@ int RunProjects(const std::vector<std::filesystem::path>& arguments)
         {
             projectSelection.emplace(arguments.at(index + 1));
         }
+        else if (key == "--asset-policy" && policy.empty())
+        {
+            policy = arguments.at(index + 1);
+        }
+        else if (key == "--target" && target.empty())
+        {
+            target = PathToUtf8(arguments.at(index + 1));
+        }
         else if (key == "--asset-mode" && !assetStage && arguments.at(index + 1) == "stage")
         {
             assetStage = true;
@@ -58,13 +65,14 @@ int RunProjects(const std::vector<std::filesystem::path>& arguments)
             return 2;
         }
     }
-    if (!engineRoot || (assetStage && !projectSelection))
+    if (!engineRoot || ((assetStage || !policy.empty()) && !projectSelection))
     {
-        std::cerr
-            << "Usage: PanguBuildTool projects --engine-root <dir> [--project <dir-or-toml> [--asset-mode stage]]\n";
+        std::cerr << "Usage: PanguBuildTool projects --engine-root <dir> [--target <platform>] "
+                     "[--project <dir-or-toml> [--asset-mode stage] [--asset-policy <file>]]\n";
         return 2;
     }
-    const auto result = pg::build::project::DiscoverProjectsJson(*engineRoot, projectSelection, assetStage);
+    const auto result =
+        pg::build::project::DiscoverProjectsJson(*engineRoot, projectSelection, assetStage, policy, target);
     if (!result)
     {
         std::cerr << result.error() << '\n';
@@ -250,7 +258,7 @@ int main(int argc, char** argv)
             }
             return pg::build::RunRecoverIosReceipt(arguments.at(2));
         }
-        if (command == "stage-assets" || command == "verify-stage" || command == "migrate-assets")
+        if (command == "stage-assets" || command == "verify-stage" || command == "preview-assets")
         {
             std::vector<std::string> encoded;
             for (const auto& value : std::span(arguments).subspan(2))
@@ -258,150 +266,26 @@ int main(int argc, char** argv)
                 encoded.push_back(PathToUtf8(value));
             }
             const std::vector<std::string_view> args(encoded.begin(), encoded.end());
-            if (command == "migrate-assets")
+            if (command == "preview-assets")
             {
-                return pg::build::RunAssetMigration(args);
+                return pg::build::RunPreviewStage(args);
             }
             return command == "stage-assets" ? pg::build::RunAssetStage(args) : pg::build::RunVerifyStage(args);
         }
     }
-    if (argc >= 2 && PathToUtf8(arguments.at(1)) == "input-index")
+    if (argc >= 2 && PathToUtf8(arguments.at(1)) == "raw-resource-retire-set")
     {
-        const auto options = ReadLayoutOptions(arguments, {"--project", "--root", "--output"});
+        const auto options = ReadLayoutOptions(arguments, {"--root", "--owned", "--copies", "--records", "--backup"});
         if (!options)
         {
             return 2;
         }
-        if (const auto result =
-                pg::build::BuildInputIndex(options->at("--project"), options->at("--root"), options->at("--output"));
-            !result)
-        {
-            std::cerr << result.error() << '\n';
-            return 1;
-        }
-        return 0;
-    }
-    if (argc >= 2 && PathToUtf8(arguments.at(1)) == "input-cook")
-    {
-        const auto options =
-            ReadLayoutOptions(arguments, {"--project", "--id", "--output", "--depfile"}, {"--registration"});
-        if (!options)
-        {
-            return 2;
-        }
-        const auto id = pg::input::content::ParseMappingId(PathToUtf8(options->at("--id")));
-        if (!id)
-        {
-            std::cerr << "--id must be a nonzero 32-digit hex mapping ID\n";
-            return 2;
-        }
-        const auto result = pg::build::CookInput({
-            .Project = options->at("--project"),
-            .Id = *id,
-            .Output = options->at("--output"),
-            .Depfile = options->at("--depfile"),
-            .RegistrationDependency =
-                options->contains("--registration") ? options->at("--registration") : std::filesystem::path{},
-        });
-        if (!result)
-        {
-            std::cerr << result.error() << '\n';
-            return 1;
-        }
-        return 0;
-    }
-    if (argc >= 2 && PathToUtf8(arguments.at(1)) == "scene-cook")
-    {
-        const auto options = ReadLayoutOptions(arguments, {"--project", "--scene", "--output", "--depfile"},
-                                               {"--dep-target", "--published-recipe"});
-        if (!options)
-        {
-            return 2;
-        }
-        const auto result = pg::build::CookScene({
-            .Project = options->at("--project"),
-            .Scene = PathToUtf8(options->at("--scene"), true),
-            .Output = options->at("--output"),
-            .Depfile = options->at("--depfile"),
-            .DependencyTarget =
-                options->contains("--dep-target") ? options->at("--dep-target") : std::filesystem::path{},
-            .PublishedRecipe =
-                options->contains("--published-recipe") ? options->at("--published-recipe") : std::filesystem::path{},
-        });
-        if (!result)
-        {
-            std::cerr << result.error() << '\n';
-            return 1;
-        }
-        return 0;
-    }
-    if (argc >= 2 && PathToUtf8(arguments.at(1)) == "render-asset-publish-scene")
-    {
-        const auto options = ReadLayoutOptions(arguments, {"--root", "--state", "--key", "--id"});
-        if (!options)
-        {
-            return 2;
-        }
-        const auto result = pg::build::PublishSceneAssetCache({
-            .Root = options->at("--root"),
-            .State = options->at("--state"),
-            .Member = options->at("--key"),
-            .Id = PathToUtf8(options->at("--id")),
-        });
-        if (!result)
-        {
-            std::cerr << result.error() << '\n';
-            return 1;
-        }
-        return 0;
-    }
-    if (argc >= 2 && PathToUtf8(arguments.at(1)) == "render-asset-destination")
-    {
-        const auto options = ReadLayoutOptions(arguments, {"--root", "--key", "--outputs", "--candidate", "--kind"});
-        if (!options)
-        {
-            return 2;
-        }
-        const auto kind = PathToUtf8(options->at("--kind"));
-        const auto checked = pg::build::CheckRenderAssetDestination(
-            options->at("--root"), options->at("--key"), options->at("--outputs"), options->at("--candidate"), kind);
-        if (!checked)
-        {
-            std::cerr << checked.error() << '\n';
-            return 1;
-        }
-        return 0;
-    }
-    if (argc >= 2 && PathToUtf8(arguments.at(1)) == "render-asset-retire")
-    {
-        const auto options = ReadLayoutOptions(arguments, {"--root", "--key"});
-        if (!options)
-        {
-            return 2;
-        }
-        const auto retired = pg::build::RetireRenderAsset(options->at("--root"), options->at("--key"));
-        if (!retired)
-        {
-            std::cerr << retired.error() << '\n';
-            return 1;
-        }
-        return 0;
-    }
-    if (argc >= 2 && PathToUtf8(arguments.at(1)) == "render-asset-retire-set")
-    {
-        const auto options =
-            ReadLayoutOptions(arguments, {"--root", "--owned", "--copies", "--records", "--backup", "--mode"});
-        if (!options)
-        {
-            return 2;
-        }
-        const auto retired = pg::build::RetireRenderAssetSet({
+        const auto retired = pg::build::RetireRawResources({
             .Root = options->at("--root"),
             .Owned = options->at("--owned"),
             .Copies = options->at("--copies"),
             .Records = options->at("--records"),
             .Backup = options->at("--backup"),
-            .Mode = PathToUtf8(options->at("--mode")),
         });
         if (!retired)
         {
@@ -410,19 +294,17 @@ int main(int argc, char** argv)
         }
         return 0;
     }
-    if (argc >= 2 && PathToUtf8(arguments.at(1)) == "render-asset-preflight")
+    if (argc >= 2 && PathToUtf8(arguments.at(1)) == "raw-resource-preflight")
     {
-        const auto options = ReadLayoutOptions(arguments, {"--root", "--outputs", "--verified"},
-                                               {"--retirements", "--raw-probe", "--excluded"});
+        const auto options =
+            ReadLayoutOptions(arguments, {"--root", "--outputs", "--verified", "--retirements", "--raw-probe"});
         if (!options)
         {
             return 2;
         }
-        const auto result = pg::build::PreflightRenderAssetDeployment(
-            options->at("--root"), options->at("--outputs"), options->at("--verified"),
-            options->contains("--retirements") ? options->at("--retirements") : std::filesystem::path{},
-            options->contains("--raw-probe") ? options->at("--raw-probe") : std::filesystem::path{},
-            options->contains("--excluded") ? options->at("--excluded") : std::filesystem::path{});
+        const auto result =
+            pg::build::PreflightRawResources(options->at("--root"), options->at("--outputs"), options->at("--verified"),
+                                             options->at("--retirements"), options->at("--raw-probe"));
         if (!result)
         {
             std::cerr << result.error() << '\n';

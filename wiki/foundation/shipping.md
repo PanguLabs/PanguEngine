@@ -12,9 +12,9 @@ Build 和 Cook 分别生成代码与内容，Stage 交付本次物理清单，Pa
 
 ## Game 资产暂存
 
-桌面和 iOS 的 Project 消费图通过 `PANGU_ASSET_STAGE_REQUEST` 显式启用，Android Gradle 使用 `-PpanguAssetStageRequest=<request>`。桌面消费者按本次成功回执找到实际 `deploymentRoot`，Game 启动从该根的 `current.json` 绑定 `Versions/<batch>/CompiledAssets`。发布器复核完整版本后原子切换入口。持有旧版本视图的读者继续读取已绑定的目录。
+内容项目默认使用项目根的 `AssetStage.json`。桌面 Game 和 iOS 可用 `PANGU_ASSET_STAGE_REQUEST` 显式指定策略，Android Gradle 使用 `-PpanguAssetStageRequest=<request>`。桌面消费者按本次成功回执找到实际 `deploymentRoot`，Game 启动从该根的 `Current.json` 绑定 `Versions/<batch>/CompiledAssets`。发布器复核完整版本后原子切换入口。持有旧版本视图的读者继续读取已绑定的目录。
 
-Android APK 与 iOS App 的资源根使用 `current.json` 和 `CompiledAssets`。PanguBuildTool 按本轮成功回执物化并校验非原生成员。平台打包器负责原生部分，Shader、GPUCfg 与 PathStatement 使用各平台的既有部署路径。`deployment.json`、`inputs.json`、Asset Database 和 DDC 保留在工具侧。[阶段 3 验收与交接](../../docs/superpowers/plans/2026-12-27-asset-stage-three.md#验收记录与交接)
+Android APK 与 iOS App 的资源根使用 `Current.json` 和 `CompiledAssets`。PanguBuildTool 按本轮成功回执物化并校验非原生成员。平台打包器负责原生部分，Shader、GPUCfg 与 PathStatement 使用各平台的既有部署路径。`deployment.json`、`inputs.json`、Asset Database 和 DDC 保留在工具侧。[阶段 3 验收与交接](../../docs/superpowers/plans/2026-12-27-asset-stage-three.md#验收记录与交接)
 
 ### 按需默认资源
 

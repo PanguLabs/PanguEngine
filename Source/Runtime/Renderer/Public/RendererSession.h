@@ -80,9 +80,11 @@ public:
     [[nodiscard]] Status SetPaused(bool paused) noexcept;
     [[nodiscard]] Result<FrameResult> PresentScene(SceneId scene, const RenderView& view,
                                                    LinearColor clearColor) noexcept;
+    // right 有值时按左右各半并排绘制两个正交场景，资源仍按各自 SceneId 绑定。
     // 仅在 kPresentRequested 后确认整批图集请求。部分同步的场景以 clearColor 为背景绘制 UI。
     [[nodiscard]] Result<FrameResult> PresentOverlay(std::optional<SceneId> scene, const RenderView& view,
-                                                     LinearColor clearColor, const OverlayDraw& overlay) noexcept;
+                                                     LinearColor clearColor, const OverlayDraw& overlay,
+                                                     std::optional<SceneId> right = {}) noexcept;
     // 会话线程查询。设备重开后为新值，调用者需要重新创建图集。
     [[nodiscard]] std::uint64_t OverlayDeviceGeneration() const noexcept;
     [[nodiscard]] Result<FrameResult> Present(LinearColor color) noexcept;

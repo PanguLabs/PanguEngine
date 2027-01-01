@@ -2,9 +2,9 @@
 #include <ModuleDescriptor.h>
 #include <PanguCatalog@name@Export.h>
 
-extern "C" PG_CATALOG_@upperName@_API const pg::module::ModuleDefinition* PanguModuleQueryV1() noexcept;
+extern "C" PG_CATALOG_@upperName@_API const pg::module::ModuleDefinition* PanguModuleQuery() noexcept;
 
 int main()
 {
-    return PanguModuleQueryV1() == pg::module::fixture::Query@name@() ? 0 : 1;
+    return PanguModuleQuery() == pg::module::fixture::Query@name@() ? 0 : 1;
 }

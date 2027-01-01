@@ -1,10 +1,9 @@
-#include "GameInputAssets.h"
-#include "GameSceneRecipe.h"
 #include "GraphicsApplication.h"
 #include "IOSFrameLoop.h"
 #include "MobileGameConfig.h"
 #include "MobileInputSession.h"
 #include "ProjectHost.h"
+#include <EcsError.h>
 #include <EcsModule.h>
 
 #ifdef PG_PROJECT_STAGE_STARTUP
@@ -15,10 +14,12 @@
 #include <ApplicationModule.h>
 #include <GameEntry.h>
 #include <IOSWindow.h>
+#include <InputAssets.h>
 #include <InputModule.h>
 #include <RendererAccess.h>
 #include <RendererModule.h>
 #include <RendererSession.h>
+#include <SceneContentTypes.h>
 #include <WindowModule.h>
 #include <array>
 #include <cstdint>
@@ -60,12 +61,12 @@ using window::ios::Phase;
             ++index;
             if (!selection.empty() || index == args.count || args[index].length == 0)
             {
-                return project::SceneRecipeError();
+                return std::unexpected(ecs::MakeEcsError(ecs::EcsError::kInvalidSceneRecipe));
             }
             const char* const text = args[index].UTF8String;
             if (text == nullptr)
             {
-                return project::SceneRecipeError();
+                return std::unexpected(ecs::MakeEcsError(ecs::EcsError::kInvalidSceneRecipe));
             }
             selection = text;
         }
@@ -99,12 +100,12 @@ public:
         {
             return std::unexpected(selected.error());
         }
-        NSString* const resourceRoot = NSBundle.mainBundle.resourcePath;
 #ifdef PG_PROJECT_STAGE_STARTUP
+        NSString* const resourceRoot = NSBundle.mainBundle.resourcePath;
         const char* const path = resourceRoot.fileSystemRepresentation;
         if (path == nullptr)
         {
-            return project::SceneRecipeError();
+            return std::unexpected(ecs::MakeEcsError(ecs::EcsError::kInvalidSceneRecipe));
         }
         const project::DeploymentRequest request{
             .Identity =
@@ -123,31 +124,6 @@ public:
             std::println(stderr, "Game Stage {}: {}", app::detail::kGameName, diagnostic);
             return std::unexpected(startup.error());
         }
-#else
-        NSString* const directory = [resourceRoot stringByAppendingPathComponent:@"CompiledAssets"];
-        const char* const path = directory.UTF8String;
-        if (path == nullptr)
-        {
-            return project::SceneRecipeError();
-        }
-        std::string assetRoot{path};
-        std::string diagnostic;
-        const auto legacyMappings = project::ReadBundleInput(app::detail::GameInputSettings(), assetRoot, diagnostic);
-        if (!legacyMappings)
-        {
-            std::println(stderr, "Game input {}: {}", app::detail::kGameName, diagnostic);
-            return std::unexpected(legacyMappings.error());
-        }
-        const auto& mappings = *legacyMappings;
-        auto assets = app::detail::GameAssets();
-        const auto legacyRecipe = project::ReadGameSceneRecipe(
-            assets, *selected, [&](const std::string& member)
-            { return project::ReadGameSceneFile(std::filesystem::path{assetRoot} / member); });
-        if (!legacyRecipe)
-        {
-            return std::unexpected(legacyRecipe.error());
-        }
-        const auto& recipe = *legacyRecipe;
 #endif
         std::vector<module::ModuleLoadCandidate> modules;
 #ifdef PG_PROJECT_STATIC_CATALOG
@@ -181,8 +157,9 @@ public:
         Stage.emplace(std::move(*loaded));
         const auto& mappings = Stage->Loaded.Mappings;
         const auto& recipe = Stage->Loaded.Recipe;
-        auto assetRoot = std::move(Stage->AssetRoot);
-        auto assets = std::move(Stage->AssetFiles);
+#else
+        const std::optional<scene::SceneRecipe> recipe;
+        const input::MappingBundle mappings;
 #endif
         if (const auto status = Inputs.Start(Host, mappings); !status)
         {
@@ -218,9 +195,9 @@ public:
                                         .Quad = Entry->GetQuad(),
                                         .ProjectName = std::string{app::detail::kGameName},
                                         .ShaderFiles = app::detail::GameShaders(),
-                                        .AssetRoot = std::move(assetRoot),
-                                        .AssetFiles = std::move(assets),
 #ifdef PG_PROJECT_STAGE_STARTUP
+                                        .AssetRoot = std::move(Stage->AssetRoot),
+                                        .AssetFiles = std::move(Stage->AssetFiles),
                                         .RequireSceneShaders = Stage->RequiresSceneShaders(),
 #endif
                                     });

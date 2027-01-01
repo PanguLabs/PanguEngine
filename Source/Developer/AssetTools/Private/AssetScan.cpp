@@ -25,6 +25,30 @@
 
 namespace pg::asset_tools
 {
+std::optional<FileRole> ClassifyAssetFile(std::string_view foldedKey)
+{
+    if (foldedKey.ends_with(".meta"))
+    {
+        return FileRole::kSidecar;
+    }
+    if (foldedKey.ends_with(".gltf") || foldedKey.ends_with(".png"))
+    {
+        return FileRole::kExternalSource;
+    }
+    constexpr std::array<std::string_view, 5> kNativeSuffixes{
+        ".scene", ".prefab", ".input", ".material", ".importpreset",
+    };
+    if (std::ranges::any_of(kNativeSuffixes, [foldedKey](auto suffix) { return foldedKey.ends_with(suffix); }))
+    {
+        return FileRole::kNativeSource;
+    }
+    if (foldedKey.ends_with(".schema"))
+    {
+        return FileRole::kAuxiliary;
+    }
+    return std::nullopt;
+}
+
 namespace
 {
 namespace fs = std::filesystem;
@@ -96,30 +120,6 @@ ReadContent(const detail::AssetFile& file, std::string* bytes,
     };
 }
 
-[[nodiscard]] std::optional<FileRole> RoleOf(std::string_view key)
-{
-    if (key.ends_with(".meta"))
-    {
-        return FileRole::kSidecar;
-    }
-    if (key.ends_with(".gltf") || key.ends_with(".png"))
-    {
-        return FileRole::kExternalSource;
-    }
-    constexpr std::array<std::string_view, 5> kNativeSuffixes{
-        ".scene", ".prefab", ".input", ".material", ".importpreset",
-    };
-    if (std::ranges::any_of(kNativeSuffixes, [key](auto suffix) { return key.ends_with(suffix); }))
-    {
-        return FileRole::kNativeSource;
-    }
-    if (key.ends_with(".schema.json"))
-    {
-        return FileRole::kAuxiliary;
-    }
-    return std::nullopt;
-}
-
 struct DiscoveredEntry
 {
     FileRecord Record;
@@ -176,10 +176,10 @@ void DiscoverEntry(Discovery& discovery, const AssetMount& mount, const MountedR
     {
         const auto display = TryAssetPathUtf8(disk.Name);
 #ifdef _WIN32
-        const bool unsupported = display && !RoleOf(asset::detail::FoldName(*display));
+        const bool unsupported = display && !ClassifyAssetFile(asset::detail::FoldName(*display));
 #else
         // POSIX 原生文件名可能不是 UTF-8，ASCII 后缀仍可直接比较。
-        const bool unsupported = !RoleOf(asset::detail::FoldName(disk.Name.native()));
+        const bool unsupported = !ClassifyAssetFile(asset::detail::FoldName(disk.Name.native()));
 #endif
         if (ordinary && unsupported)
         {
@@ -191,7 +191,7 @@ void DiscoverEntry(Discovery& discovery, const AssetMount& mount, const MountedR
     }
     const auto key = LogicalKey(mount.VirtualPrefix, relative);
     const auto location = AssetPathUtf8(relative);
-    const auto role = RoleOf(key);
+    const auto role = ClassifyAssetFile(key);
     auto& entry = discovery.Entries.emplace_back(DiscoveredEntry{
         .Record =
             {

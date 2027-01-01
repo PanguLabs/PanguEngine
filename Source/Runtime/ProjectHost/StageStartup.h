@@ -12,6 +12,7 @@
 #include <SceneContentTypes.h>
 #include <WindowTypes.h>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -45,7 +46,11 @@ struct StageSession
     // 宿主帧间显式刷新。View 表示最近有组提交的提案目录，部分拒绝时不能用于设备恢复。
     [[nodiscard]] bool RequiresSceneShaders() const noexcept;
     [[nodiscard]] Status Refresh(deployment::DeploymentView view, asset::UpdateReason reason);
+    // 作者文档独立于已发布的 Scene 和 Mapping 实例。提交前最后一次复核当前交付权。
+    [[nodiscard]] Status Refresh(deployment::DeploymentView view, asset::UpdateReason reason,
+                                 asset::UpdateReport& report, const std::function<bool()>& current);
     std::thread::id Owner = std::this_thread::get_id();
+    bool Authoring{};
     std::string SelectedScene;
     std::shared_ptr<const deployment::DeploymentView> View;
     std::unique_ptr<app::HostAssets> Assets;
@@ -64,6 +69,9 @@ struct StageSession
 [[nodiscard]] Result<StageSession> StartStageSession(engine::EngineHost& host, deployment::DeploymentView view,
                                                      std::string_view scene, const std::filesystem::path& root,
                                                      std::string& diagnostic);
+// 装配默认资源，不加载启动场景或创建输入实例。
+[[nodiscard]] Result<StageSession> OpenStageAssets(engine::EngineHost& host, deployment::DeploymentView view,
+                                                   std::string& diagnostic);
 
 struct StageStartup
 {

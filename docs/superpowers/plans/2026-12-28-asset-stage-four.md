@@ -154,7 +154,7 @@ EXPECT_EQ(readsAtOpen, 0U);
 EXPECT_FALSE(assetLinksInputOrRenderer);
 ```
 - [x] **4.2** A 导出 `Pangu::Asset`、`PG_ASSET_API`、`QueryAssetModule`。明确分配独立 ModuleId。公共头不包含 H 的头或开发侧 AssetIdentity.h。用真实无窗口链接命令及头依赖核对禁用边。测试夹具中才接入 H 的适配器与目录源码。
-- [x] **4.3** 投影保留完整 ProductId、稳定 Kind、编码和版本、可选键、Owner、Provider、每条字段策略与外部声明。Catalog v1 的 `location` 是 `Local` 或 `External`，`scope` 为 `Runtime`。不得把 `location` 当字段指针，保留条目序号、重复次数，读取领域 Recipe 后再关联具体位置。用目录序号和 `BlockMemberPath` 预计算相对定位，复用绑定后的 `Source::Read`，不再拼物理根或重开 current.json。每个来源拥有后端及其代码保护。只在 H 内保留窗口和映射设置。构造时拒绝错误 ID、未知块和缺席的必需提供方。已声明但未安装的 Soft External 保留未安装状态，不制造产品。
+- [x] **4.3** 投影保留完整 ProductId、稳定 Kind、编码和版本、可选键、Owner、Provider、每条字段策略与外部声明。Catalog v1 的 `location` 是 `Local` 或 `External`，`scope` 为 `Runtime`。不得把 `location` 当字段指针，保留条目序号、重复次数，读取领域 Recipe 后再关联具体位置。用目录序号和 `BlockMemberPath` 预计算相对定位，复用绑定后的 `Source::Read`，不再拼物理根或重开 Current.json。每个来源拥有后端及其代码保护。只在 H 内保留窗口和映射设置。构造时拒绝错误 ID、未知块和缺席的必需提供方。已声明但未安装的 Soft External 保留未安装状态，不制造产品。
 - [x] **4.4** I、R 绿。同步兼容入口 `ReadBlock` 保留原验证；新 IO 读取未验证块只能交给下一任务的校验步骤。测试同时检查单域、多域、相同 AssetId 的 0、1、3 三项、缺 2 和大小写别名。
 - [x] **4.5** 提交 `feat: 接入独立资产模块和固定块来源`。
 

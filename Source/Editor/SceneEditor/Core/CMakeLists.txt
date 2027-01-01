@@ -11,15 +11,22 @@ add_subdirectory(
 )
 add_library(
     PanguSceneEditorCore STATIC
+    AssetDrop.cpp
+    AssetEdits.cpp
+    AssetFileTransaction.cpp
     EditorAssetIndex.cpp
     AssetRegistryView.cpp
+    AuthorReferences.cpp
+    AuthorScene.cpp
+    PreviewBuildQueue.cpp
     SceneDocumentSession.cpp
     ScenePlaySession.cpp
     SceneSourceFile.cpp
     SceneWorkspace.cpp
 )
 target_include_directories(PanguSceneEditorCore PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}"
-    "$<TARGET_PROPERTY:PanguAssetTools,INTERFACE_INCLUDE_DIRECTORIES>")
+    "$<TARGET_PROPERTY:PanguAssetTools,INTERFACE_INCLUDE_DIRECTORIES>"
+    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../../Developer/AssetTools/Private")
 target_link_libraries(PanguSceneEditorCore
-    PUBLIC Pangu::ECS
+    PUBLIC Pangu::ECS Pangu::Task
     PRIVATE PanguAssetTools PanguBuildOptions ThirdParty::NlohmannJson)

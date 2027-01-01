@@ -233,13 +233,14 @@ private:
         // 恢复后由观察器请求新材质，使组合器保留的旧缓冲无法通过截图检查。
         std::error_code error;
         RestoredFrame = RestoredFrame || std::filesystem::exists("restored-frame", error);
-        const auto* texture = Next == 2 || RestoredFrame ? "Textures/tile.png" : "Textures/brick.png";
+        const auto material = Next == 2 || RestoredFrame ? std::byte{1} : std::byte{0};
         (*world)->Native().each(
             [&](scene::SceneRenderable& visual)
             {
-                if (visual.Material.Value != texture)
+                // 两个候选材质均已显式发布，身份仅末字节不同。
+                if (visual.Material.Product)
                 {
-                    visual.Material.Value = texture;
+                    visual.Material.Product->Asset.back() = material;
                 }
             });
         return SceneFrame.Draw(graphics, **bridge, **world, Scene, false)

@@ -28,7 +28,7 @@ set(origin "${engineSource}/Projects/OriginGame")
 set(source "${testRoot}/OriginGame")
 set(graph "${source}/Build/${platform}/Tests/Project")
 file(COPY "${origin}/Assets" "${origin}/Shaders" "${origin}/Source" "${origin}/Tests"
-    "${origin}/CMakeLists.txt" "${origin}/Project.toml" DESTINATION "${source}")
+    "${origin}/CMakeLists.txt" "${origin}/Project.toml" "${origin}/AssetStage.json" DESTINATION "${source}")
 execute_process(COMMAND git -C "${engineSource}" rev-parse HEAD OUTPUT_FILE "${source}/Engine.commit"
     COMMAND_ERROR_IS_FATAL ANY)
 

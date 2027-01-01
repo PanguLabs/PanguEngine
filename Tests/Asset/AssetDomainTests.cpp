@@ -47,6 +47,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -175,7 +176,7 @@ protected:
             std::ifstream stream{std::filesystem::path{PG_INPUT_PARITY_ROOT} / name, std::ios::binary};
             return std::string{std::istreambuf_iterator<char>{stream}, {}};
         };
-        Members.emplace("Input/index.json", read("Input/index.json"));
+        Members.emplace("Input/Index.json", read("Input/Index.json"));
         for (const auto* id : {"01000000000000000000000000000000", "02000000000000000000000000000000"})
         {
             const auto member = std::string{"Input/"} + id + ".input.recipe";
@@ -215,12 +216,12 @@ protected:
             members.push_back(Member(name, bytes));
             Files.Pack->Files["CompiledAssets/" + name] = AsBytes(bytes);
         }
-        Files.AddCatalog("Project", "catalog.json", Products, members);
+        Files.AddCatalog("Project", "Catalog.json", Products, members);
         auto view = Files.Open();
         ASSERT_TRUE(view) << view.error().Field;
         auto source = deployment::MakeAssetSource(std::make_shared<deployment::DeploymentView>(std::move(*view)));
         ASSERT_TRUE(source);
-        if (Members.contains("Input/index.json"))
+        if (Members.contains("Input/Index.json"))
         {
             ASSERT_NO_FATAL_FAILURE(Bind(*source));
         }
@@ -283,8 +284,37 @@ TEST_F(AssetDomain, HeadlessScene)
 
 TEST_F(AssetDomain, SceneKeepsOnlyStableMaterialIdentity)
 {
+    struct SceneObserver final : UpdateParticipant
+    {
+        unsigned Checks{};
+        Status Prepare(UpdateReason /*reason*/, const PreparedPayload& /*candidate*/) noexcept override
+        {
+            ADD_FAILURE() << "仅持有材质身份的场景不应被重新装配";
+            return {};
+        }
+        void Commit() noexcept override { ADD_FAILURE(); }
+        void Abort() noexcept override { ADD_FAILURE(); }
+        Status Notify() noexcept override
+        {
+            ADD_FAILURE();
+            return {};
+        }
+        Status Revalidate(std::span<const ProductChange> changes) noexcept override
+        {
+            ++Checks;
+            EXPECT_EQ(changes.size(), 2U);
+            if (changes.size() == 2U)
+            {
+                EXPECT_EQ(changes.front().Id, Id(6));
+                EXPECT_EQ(changes.back().Id, Id(5));
+            }
+            return {};
+        }
+    };
     ASSERT_NO_FATAL_FAILURE(Scene(false, true));
     ASSERT_NO_FATAL_FAILURE(Start());
+    const auto observer = std::make_shared<SceneObserver>();
+    ASSERT_TRUE(Manager->AddUpdateParticipant(Id(3), observer));
     auto scene = AssetRef<ecs::SceneAsset>(Id(3)).LoadSynchronous(*Manager);
     ASSERT_TRUE(scene);
     auto borrowed = scene->Borrow();
@@ -299,7 +329,7 @@ TEST_F(AssetDomain, SceneKeepsOnlyStableMaterialIdentity)
         members.push_back(Member(name, bytes));
         updated.Pack->Files["CompiledAssets/" + name] = AsBytes(bytes);
     }
-    updated.AddCatalog("Project", "catalog.json", Products, members);
+    updated.AddCatalog("Project", "Catalog.json", Products, members);
     auto view = updated.Open();
     ASSERT_TRUE(view);
     auto source = deployment::MakeAssetSource(std::make_shared<deployment::DeploymentView>(std::move(*view)));
@@ -307,6 +337,7 @@ TEST_F(AssetDomain, SceneKeepsOnlyStableMaterialIdentity)
     auto update = Manager->PrepareUpdate(*source, UpdateReason::kRefresh);
     ASSERT_TRUE(update);
     ASSERT_TRUE(Manager->CommitUpdate(*update));
+    EXPECT_EQ(observer->Checks, 1U);
     EXPECT_EQ(scene->Revision(), 1U);
     EXPECT_EQ((*borrowed)->Resources.back().Id, Id(5));
     const auto material = AssetRef<app::MaterialAsset>(Id(5)).Get(*Manager);
@@ -510,7 +541,7 @@ TEST_F(AssetDomain, UnactivatedMappingDigest)
     ASSERT_TRUE(mapping);
     EXPECT_EQ((*mapping)->Mapping.Id, input::MappingId{{1}});
     EXPECT_FALSE(AssetRef<input::MappingProduct>(Id(2)).LoadSynchronous(*Manager));
-    EXPECT_EQ(Reads("Input/index.json"), 1U);
+    EXPECT_EQ(Reads("Input/Index.json"), 1U);
     EXPECT_EQ(Reads("Input/02000000000000000000000000000000.input.recipe"), 1U);
 }
 

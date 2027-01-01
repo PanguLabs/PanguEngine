@@ -49,8 +49,8 @@ inline constexpr std::size_t kMaxCatalogDependencies = 1048576;
 inline constexpr std::size_t kMaxDeploymentStringBytes = 4096;
 inline constexpr std::size_t kMaxDeploymentDepth = 16;
 inline constexpr std::uint32_t kCatalogVersion = 1;
-inline constexpr std::string_view kCatalogName = "catalog.json";
-inline constexpr std::string_view kInputIndexName = "Input/index.json";
+inline constexpr std::string_view kCatalogName = "Catalog.json";
+inline constexpr std::string_view kInputIndexName = "Input/Index.json";
 
 struct Identity
 {

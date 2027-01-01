@@ -24,7 +24,7 @@ namespace pg::asset_tools::test
 {
 namespace
 {
-constexpr std::string_view kSceneV2 = R"({"version":2,"kind":"scene","asset":"00000000000000000000000000001000",
+constexpr std::string_view kSceneDocument = R"({"version":2,"kind":"scene","asset":"00000000000000000000000000001000",
     "nodes":[{"id":"00000000000000000000000000000001","name":"Wall","parent":null,"components":[
     {"id":"70672e7363656e650000000000000002","fields":[
     {"id":"00000000000000000000000000000001","value":{"type":"70672e7363656e650000000000000002",
@@ -41,7 +41,8 @@ constexpr std::string_view kSceneV2 = R"({"version":2,"kind":"scene","asset":"00
     "original":{"type":"70672e7363656e650000000000000002",
     "json":"{\"asset\":\"00000000000000000000000000004000\",\"subId\":3}","reference":null}}]})";
 
-constexpr std::string_view kPrefabV2 = R"({"version":2,"kind":"prefab","asset":"00000000000000000000000000002000",
+constexpr std::string_view kPrefabDocument =
+    R"({"version":2,"kind":"prefab","asset":"00000000000000000000000000002000",
     "nodes":[],"placements":[],"overrides":[]})";
 constexpr std::string_view kMaterial = R"({"version":1,"asset":"00000000000000000000000000006000",
     "baseColorTexture":"00000000000000000000000000005000"})";
@@ -62,9 +63,9 @@ constexpr std::string_view kSparseMeta = R"({"version":1,"asset":"00000000000000
 
 TEST_F(AssetAnalysis, NativeVersions)
 {
-    Write("World.scene", kSceneV2);
-    Write("Room.prefab", kPrefabV2);
-    Write("Controls.input", kInputV2);
+    Write("World.scene", kSceneDocument);
+    Write("Room.prefab", kPrefabDocument);
+    Write("Controls.input", kInputDocument);
     Write("Brick.material", kMaterial);
     Write("Textures.importpreset", kPreset);
 
@@ -148,13 +149,13 @@ TEST_F(AssetAnalysis, NativeVersions)
     EXPECT_TRUE(preset.Products.empty());
 
     Write("World.scene",
-          ReplaceFixtureValue(kSceneV2,
+          ReplaceFixtureValue(kSceneDocument,
                               R"({\"asset\":\"00000000000000000000000000004000\",\"subId\":3,\"load\":\"Soft\"})",
                               R"(\"Models/wall.gltf\")"));
     EXPECT_TRUE(HasIssueAt(Analyze("/Game/world.scene", context), "/nodes/0/components/0/fields/0/value/json"));
-    Write("World.scene", ReplaceFixtureValue(kSceneV2, R"("version":2)", R"("version":9)"));
+    Write("World.scene", ReplaceFixtureValue(kSceneDocument, R"("version":2)", R"("version":9)"));
     EXPECT_TRUE(HasIssueAt(Analyze("/Game/world.scene", context), "/version"));
-    Write("Controls.input", ReplaceFixtureValue(kInputV2, R"("consume":false)", R"("consume":"false")"));
+    Write("Controls.input", ReplaceFixtureValue(kInputDocument, R"("consume":false)", R"("consume":"false")"));
     EXPECT_TRUE(HasIssueAt(Analyze("/Game/controls.input", context), "bindings[0].consume"));
 }
 

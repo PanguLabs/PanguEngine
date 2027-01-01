@@ -23,7 +23,7 @@
 
 namespace pg::asset_tools::test
 {
-inline constexpr std::string_view kInputV2 = R"({"version":2,"asset":"00000000000000000000000000003000",
+inline constexpr std::string_view kInputDocument = R"({"version":2,"asset":"00000000000000000000000000003000",
     "block":true,"bindings":[{"action":"Gameplay.Jump","type":"Digital","behavior":"State",
     "device":"Keyboard","control":"Keyboard.W","consume":false}]})";
 
@@ -66,7 +66,7 @@ inline void WriteOriginFixture(const fs::path& root)
 {
     ASSERT_NO_FATAL_FAILURE(WriteAssetFixture(root / "Scenes/origin.scene", kOriginScene));
     ASSERT_NO_FATAL_FAILURE(WriteAssetFixture(root / "Prefabs/panel.prefab", kOriginPanel));
-    ASSERT_NO_FATAL_FAILURE(WriteAssetFixture(root / "Input/Gameplay.input", kInputV2));
+    ASSERT_NO_FATAL_FAILURE(WriteAssetFixture(root / "Input/Gameplay.input", kInputDocument));
     ASSERT_NO_FATAL_FAILURE(
         WriteAssetFixture(root / "Meshes/wall.gltf",
                           R"({"asset":{"version":"2.0"},"buffers":[{"uri":"wall-data.bin","byteLength":4}]})"));

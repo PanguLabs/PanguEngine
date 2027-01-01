@@ -65,7 +65,7 @@ constexpr std::string_view kName = "published.cbor";
 
 [[nodiscard]] std::optional<std::uint64_t> EntryDigest(const fs::path& root)
 {
-    const auto path = root / "current.json";
+    const auto path = root / "Current.json";
     std::error_code error;
     if (!fs::is_regular_file(fs::symlink_status(path, error)) || fs::hard_link_count(path, error) != 1)
     {

@@ -145,6 +145,8 @@ struct SceneDocument
     std::vector<DocumentNode> Nodes;
     std::vector<DocumentPlacement> Placements;
     std::vector<OverrideRecord> Overrides;
+    // v2 原生文档区分省略标签与显式空数组，Recipe 不携带作者标签。
+    std::optional<std::vector<std::string>> Tags = std::nullopt;
 
     bool operator==(const SceneDocument&) const = default;
 };

@@ -345,8 +345,8 @@ bool Observe(NSString* executable, NSString* directory, NSString* title, CGSize 
     environment[@"HOME"] = home;
     environment[@"CFFIXED_USER_HOME"] = home;
     environment[@"PANGU_TRACE_WINDOW_EVENTS"] = @"1";
-    NSArray* const arguments = override ? @[ @"--scene", @"Scenes/window.scene.json", @"--width", @"880" ]
-                                        : @[ @"--scene", @"Scenes/window.scene.json" ];
+    NSArray* const arguments = override ? @[ @"--scene", @"/Game/Scenes/window.scene", @"--width", @"880" ]
+                                        : @[ @"--scene", @"/Game/Scenes/window.scene" ];
     if (!FreshDirectory(directory) || !FreshDirectory(home) || !Signal(directory, @"observe-window") ||
         !Signal(directory, @"observe-window-scene") || !child.Start(executable, arguments, directory, environment))
     {

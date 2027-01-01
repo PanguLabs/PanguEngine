@@ -57,8 +57,8 @@ int PrintOriginColors(CGImageRef image, SCWindow* window, NSArray<NSString*>* po
 {
     const auto width = CGImageGetWidth(image);
     const auto height = CGImageGetHeight(image);
-    // OriginGame 为 640 × 480 客户区，窗口捕获还包含标题栏。
-    const auto client = width * 3 / 4;
+    // OriginGame 为 720 × 480 客户区，窗口捕获还包含标题栏。
+    const auto client = width * 2 / 3;
     if (height < client || !Visible(window.owningApplication.processID, window.windowID, window.frame))
     {
         return EXIT_FAILURE;
@@ -90,7 +90,7 @@ void SampleWindow(pid_t pid, SCShareableContent* content, NSError* error, NSArra
     for (SCWindow* window in content.windows)
     {
         if (window.owningApplication.processID != pid || window.windowLayer != 0 ||
-            [window.title isEqualToString:(points != nil ? @"OriginGame" : @"Pangu Application")] == NO)
+            [window.title isEqualToString:@"Pangu Application"] == NO)
         {
             continue;
         }

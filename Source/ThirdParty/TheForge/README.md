@@ -196,7 +196,7 @@ ags、nvapi、winpixeventruntime、VulkanSDK 与各内存分配器随附的许�
    D3D12 Work Graphs 后备 IID，由 Windows SDK 的 `dxguid.lib` 提供定义。配置时链接探针
    核对工具链实际选中的库是否提供这三个符号，已验证 Windows SDK `10.0.26100.0`。
 3. `Patch/0003-vulkan-present-result.patch` 用于 Vulkan 呈现结果处理。
-4. `Patch/0004-asset-pipeline-deterministic-geometry.patch` 仅用于宿主资产工具。v1.63 写出静态网格时将进程地址带入文件，导致同一输入重复转换的字节不一致。写出期间置空 `pDrawArgs`、`pIndices` 和 `pAttributes`，随后恢复；这些地址由 ResourceLoader 加载时重建。`Renderer.ConvertAssets` 比较直接转换与发布字节，并检查指针占位和真实几何数据。不承诺其他布局或跨宿主字节一致。
+4. `Patch/0004-asset-pipeline-deterministic-geometry.patch` 仅用于宿主资产工具。v1.63 写出静态网格时将进程地址带入文件，导致同一输入重复转换的字节不一致。写出期间置空 `pDrawArgs`、`pIndices` 和 `pAttributes`，随后恢复；这些地址由 ResourceLoader 加载时重建。通过 `BuildTools.PanguBuiltinForge.Cook` 核对转换产物。不承诺其他布局或跨宿主字节一致。
 
 宿主资产工具使用固定版本 cgltf 验证输入，再交给应用上述补丁的 `ForgeAssetPipelineCmd`。D3D12 场景着色器在自身的 SRT 声明中指定寄存器，直接使用固定版本 FSL 生成器。
 Renderer 在同一文件流上完成校验和读取，并等图形队列完成上传后发布场景资源。Vulkan 复用同一静态归档中的 `addTexture`，由 Renderer 在图形队列记录首次图像布局转换。TVB 2.0 批次缓冲通过 Forge 接口分配，Vulkan 映射显式要求主机一致性内存。各后端内部的分配失败语义由 v1.63 实现决定。

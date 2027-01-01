@@ -41,15 +41,15 @@ Windows、WSL Linux、macOS 验收两种链接模式下的实际运行，其中 
 
 ## 场景内容与 Cook
 
-Project 在 `Project.toml` 的 `[assets]` 中通过 `scenes` 和 `prefabs` 声明资产。每项包含持久 `id` 和相对于 `Assets/` 的 `path`。可选的 `sceneSchema` 指向项目自定义组件的字段描述文件。Cook 和 Editor 以相同规则规范化三个清单字段，接受 `./` 和反斜杠，解析后的物理路径仍须位于项目的 `Assets/` 内。构建一个场景时，宿主 `PanguBuildTool scene-cook` 按该根实际读取的依赖构建 Recipe。编辑器通过 `Pangu::ECS` 调用同一份文档解码与 Prefab 合成代码，宿主在独立目标 `PanguSceneCookCore` 中编译这组源码。[Docking 清单示例](../../Tests/SceneGraph/Fixtures/Docking/Project.toml)
+场景和 Prefab 在 `.scene` 与 `.prefab` 文档中保存身份。`AssetStage.json` 选择挂载目录、Cook 根和可选的 `sceneSchema`。编辑器和宿主工具共享文档解码与 Prefab 合成实现。宿主在 `PanguSceneCookCore` 中编译这组源码。[OriginGame 策略](../../Projects/OriginGame/AssetStage.json)
 
-发布后的映射保留场景逻辑键。例如，`Scenes/dock.scene.json` 对应部署包中的 `Scenes/dock.scene.recipe`。运行时对映射声明的 Recipe 调用 `DecodeRecipe`，声明成员缺失或损坏时启动失败。其他 `--scene` 值原样交给 Game 入口。源 Prefab 的失效覆盖可保留在编辑文档里，受其影响的场景在修复前无法生成新的 Cook 产物。[Cook 和增量部署验收](../../Tests/BuildTools/PanguBuildTool/SceneCookTests.cmake)
+Game 按 `/Game/Scenes/origin.scene` 等逻辑键选择 Catalog 产品。Stage 会话校验来源、身份和数据块，缺失或损坏的成员导致启动失败。手写绘制的选择值交给 Game 入口。[场景构建验收](../../Tests/BuildTools/PanguBuildTool/SceneCookTests.cmake)
 
-部署既有包时，原始 `Assets/`、`Config/` 成员按目标卷的实际目录项判断拼写冲突。大小写敏感卷可以同时保留两种不同的原始目录名。在同一物理目录项上迁移拼写时，发布器检查原归属记录与内容，保留可恢复的旧成员直至编译资源发布成功。冲突的用户文件会阻止本次迁移。编译资源仍使用清单的跨平台逻辑键规则。[包资源迁移验收](../../Tests/BuildTools/PanguBuildTool/PackageResourceTests.cmake)
+没有资产策略的项目仍可发布普通资源。发布器根据目标卷判断实际拼写冲突，只清退归属明确且内容未被用户修改的文件。
 
 桌面 Modular Editor 接受 `--project <Project.toml> --play-scene <场景逻辑键>`。编辑事务提交或撤销后，预览按放置和节点身份更新。发起试玩时，从当时已提交的内存文档合成独立 World。正常 Game 使用 `--scene <场景逻辑键>` 选择部署成员，两条路径共用 `LoadSceneRecipe`。已发布实例的映射由本次加载持有，其他加载同一资产所得的实例各自独立。[试玩验收](../../Tests/SceneGraph/PlayTests.cpp) · [部署包验收](../../Tests/SceneGraph/ProjectScene.cmake)
 
-Windows Modular Editor 也可用 `--project <Project.toml> --edit-scene [<场景逻辑键>]` 打开交互窗口。资源浏览器可发现项目 `Assets/` 内未登记的场景。作者文档的打开、刷新和保存使用源文件与已有编译资源映射。缺少编译资源时，窗口给出诊断，作者仍可编辑场景并保存。补齐资源由项目显式构建完成。[实窗验收](../../Tests/SceneGraph/README.md)
+Windows Modular Editor 也可用 `--project <Project.toml> --edit-scene [<场景逻辑键>]` 打开交互窗口。资源浏览器可发现已挂载目录中的场景。作者文档的打开、刷新和保存使用作者文档与工作区索引。缺少编译资源时，窗口给出诊断，作者仍可编辑场景并保存。[实窗验收](../../Tests/SceneGraph/README.md)
 
 桌面编辑宿主共用 [Core](../../Source/Editor/SceneEditor/Core/) 静态库 `PanguSceneEditorCore`，由它管理作者文档、编辑事务、预览和试玩 World。Windows、Ubuntu Wayland 和 macOS 共用 [Frontend](../../Source/Editor/SceneEditor/Frontend/) 静态库 `PanguSceneEditorFrontend`。Frontend 依赖 Core，负责窗口、输入、停靠面板和渲染同步。无窗口测试可单独链接 Core。
 

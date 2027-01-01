@@ -75,13 +75,8 @@ target_sources(
     PanguBuildTool
     PRIVATE
         Private/BuildLayout.cpp
-        Private/CookFiles.cpp
-        Private/InputCook.cpp
         Private/ProjectManifest.cpp
-        Private/WindowSettings.cpp
-        Private/RenderAssetDeployment.cpp
-        Private/RenderAssetPayload.cpp
-        Private/SceneCook.cpp
+        Private/RawResources.cpp
 )
 target_link_libraries(
     PanguBuildTool
@@ -106,9 +101,6 @@ add_library(
 target_include_directories(PanguSceneCookCore PRIVATE "${sceneSource}/Public" "${sceneSource}/Private/Content")
 target_compile_options(PanguSceneCookCore PRIVATE -fno-exceptions)
 target_link_libraries(PanguSceneCookCore PRIVATE ThirdParty::NlohmannJson)
-target_include_directories(PanguBuildTool PRIVATE "${sceneSource}/Public" "${sceneSource}/Private/Content")
-target_link_libraries(PanguBuildTool PRIVATE PanguSceneCookCore)
-target_include_directories(PanguBuildTool PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Source/Runtime/Window/Public")
 set(inputSource "${CMAKE_CURRENT_SOURCE_DIR}/../../Source/Runtime/Input")
 add_library(PanguInputCookCore STATIC
     "${inputSource}/Private/Content/MappingCodec.cpp"
@@ -120,7 +112,6 @@ target_include_directories(PanguInputCookCore PUBLIC "${inputSource}/Public" "${
     PRIVATE "${inputSource}/../Foundation/Public")
 target_compile_options(PanguInputCookCore PRIVATE -fno-exceptions)
 target_link_libraries(PanguInputCookCore PRIVATE ThirdParty::NlohmannJson)
-target_link_libraries(PanguBuildTool PRIVATE PanguInputCookCore)
 add_subdirectory(
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Source/Developer/DerivedDataCache"
     "${CMAKE_CURRENT_BINARY_DIR}/Developer/DerivedDataCache"
@@ -131,9 +122,7 @@ add_subdirectory(
 )
 set(projectHostSource "${CMAKE_CURRENT_SOURCE_DIR}/../../Source/Runtime/ProjectHost")
 add_library(PanguBuiltinCook STATIC
-    Private/AssetMigration.cpp
-    Private/MigrationDocuments.cpp
-    Private/MigrationJournal.cpp
+    Private/WindowSettings.cpp
     Private/BuiltinBuilder.cpp
     Private/BuiltinCook.cpp
     Private/BuiltinCookCommand.cpp
@@ -152,6 +141,7 @@ add_library(PanguBuiltinCook STATIC
     Private/DesktopPublish.cpp
     Private/NativeFramework.cpp
     Private/StageCommand.cpp
+    Private/PreviewStage.cpp
     Private/StageDirectory.cpp
     Private/StageRequest.cpp
     "${projectHostSource}/Deployment/Catalog.cpp"
@@ -168,6 +158,14 @@ target_include_directories(PanguBuiltinCook PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}
 target_link_libraries(PanguBuiltinCook PUBLIC PanguAssetTools PanguDerivedDataCache
     PRIVATE PanguSceneCookCore PanguInputCookCore ThirdParty::NlohmannJson ThirdParty::TomlPlusPlus)
 target_compile_options(PanguBuiltinCook PRIVATE -fno-exceptions)
+# 预览写入边界由宿主工具固定，不从项目的作者策略取得。
+if(WIN32)
+    get_filename_component(previewHostRoot "${CMAKE_CURRENT_SOURCE_DIR}/../../Build/Windows" ABSOLUTE)
+elseif(APPLE)
+    set(previewHostRoot "$ENV{HOME}/PanguEngineBuild/macOS")
+else()
+    set(previewHostRoot "$ENV{HOME}/PanguEngineBuild/Linux")
+endif()
 if(APPLE)
     find_library(panguCookCoreFoundation CoreFoundation REQUIRED)
     target_link_libraries(PanguBuiltinCook PRIVATE "${panguCookCoreFoundation}")
@@ -195,8 +193,12 @@ if(BUILD_TESTING)
     include("${PANGU_ENGINE_ROOT}/cmake/PanguTestDependencies.cmake")
     include("${PANGU_ENGINE_ROOT}/cmake/PanguTesting.cmake")
     pangu_test_context(OWNER engine ENABLED "${BUILD_TESTING}")
+    # 工具测试图有独立的短根。完整用例名再嵌套批次路径会超出 Win32 文件名限制。
+    set(previewHostRoot "${PANGU_TEST_ARTIFACT_ROOT}/Preview")
+    file(MAKE_DIRECTORY "${previewHostRoot}")
     add_subdirectory(
         "${PANGU_ENGINE_ROOT}/Tests/BuildTools/PanguBuildTool"
         "${CMAKE_CURRENT_BINARY_DIR}/Tests/BuildTools/PanguBuildTool"
     )
 endif()
+set_source_files_properties(Private/PreviewStage.cpp PROPERTIES COMPILE_DEFINITIONS "PANGU_PREVIEW_HOST_ROOT=\"${previewHostRoot}\"")

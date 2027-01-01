@@ -203,7 +203,7 @@ TEST_F(AssetGraphs, CycleMatrix)
         { return issue.Category == AssetIssueCategory::kPrefabRecursion && issue.Reason == prefabCycle; }));
 
     Write("Panel.prefab", Document("prefab", "2000", {}, ReplaceFixtureValue(kSpawn, "@id", "1010")));
-    Write("Controls.input", kInputV2);
+    Write("Controls.input", kInputDocument);
     AssetRegistry registry;
     const auto recursive = ScanGame(registry, WorkspaceRoot());
     ASSERT_TRUE(recursive.Snapshot);
@@ -220,7 +220,7 @@ TEST_F(AssetGraphs, CycleMatrix)
 TEST_F(AssetGraphs, EffectiveEdges)
 {
     WriteProducts(WorkspaceRoot());
-    Write("Controls.input", kInputV2);
+    Write("Controls.input", kInputDocument);
     const auto soft = Node("2001", "Soft");
     const auto editor = Node("2003", "Hard", "EditorOnly");
     Write("World.scene", Document("scene", "1000", soft + "," + Node("2002", "Hard") + "," + editor, {}));
@@ -324,7 +324,7 @@ TEST_F(AssetGraphs, EffectiveEdges)
 TEST_F(AssetGraphs, OriginReferences)
 {
     WriteProducts(WorkspaceRoot());
-    Write("Controls.input", kInputV2);
+    Write("Controls.input", kInputDocument);
     // 两处放置显式等待同一网格，验证 Hard 依赖去重。
     const auto panel = ReplaceFixtureValue(Node("2001", "Hard"), R"(4000\"})", R"(4000\",\"load\":\"Hard\"})");
     Write("Panel.prefab", Document("prefab", "2000", panel, {}));
@@ -414,7 +414,7 @@ TEST_F(AssetGraphs, OriginReferences)
 TEST_F(AssetGraphs, ReferencersCrossScenePlacements)
 {
     WriteProducts(WorkspaceRoot());
-    Write("Controls.input", kInputV2);
+    Write("Controls.input", kInputDocument);
     constexpr ProductId kChild{.Asset = {.Low = 0x2000}};
     auto placement = ReplaceFixtureValue(kSpawn, "@id", "1010");
     placement = ReplaceFixtureValue(placement, R"("kind":"prefab")", R"("kind":"scene")");
@@ -449,7 +449,7 @@ TEST_F(AssetGraphs, ReferencersCrossScenePlacements)
 TEST_F(AssetGraphs, InvalidCompositionRetainsProductDeclaration)
 {
     WriteProducts(WorkspaceRoot());
-    Write("Controls.input", kInputV2);
+    Write("Controls.input", kInputDocument);
     Write("Panel.prefab", Document("prefab", "2000", Node("2001", "Hard"), {}));
     const auto placement = ReplaceFixtureValue(kSpawn, "@id", "1020");
     const auto invalid =

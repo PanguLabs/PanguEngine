@@ -1,17 +1,24 @@
 #include "../Input/InputFixture.h"
+#include "AssetBrowser.h"
+#include "AssetRegistryFixture.h"
+#include "AssetWorkspace.h"
 #include "DesktopEvents.h"
 #include "EditorInput.h"
+#include "EditorPanels.h"
 #include "EditorPlatform.h"
 #include "EditorRouter.h"
 #include "PlayInputFixture.h"
 #include "WindowController.h"
+#include <AuthorProject.h>
 #include <EditorAssetIndex.h>
 #include <InputContext.h>
 #include <InputEvent.h>
 #include <ModuleError.h>
+#include <ModuleIdentity.h>
 #include <PanguPlatform.h>
 #include <Result.h>
 #include <SceneBuiltinSchema.h>
+#include <SceneContentTypes.h>
 #include <SceneDocumentSession.h>
 #include <SceneWorkspace.h>
 #include <Window.h>
@@ -20,6 +27,7 @@
 #include <expected>
 #include <gtest/gtest.h>
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <memory>
 #include <utility>
 namespace pg::input::test::play_fixture
@@ -67,6 +75,7 @@ TEST_F(EditorRouting, FocusClickAndDrag)
     editor::EditorRouter router(Desktop, platform, Play);
     ASSERT_TRUE(Session.OpenPreview(Host, Workspace, kRoot, Report));
     ASSERT_TRUE(router.StartPlay(Session, Report, Now));
+    ASSERT_TRUE(Play.ConfirmStartup(Session, true, {}));
     EXPECT_EQ(router.Focus(), InputFocus::kGame);
     const auto press = Sample(KeyEvent{.Physical = PhysicalKey::kE, .Logical = {}, .Down = true});
     ASSERT_TRUE(router.Dispatch(press, UiHit::kScene));
@@ -156,6 +165,7 @@ TEST_F(EditorRouting, NativeCommitAfterFocusClickDoesNotReachPlay)
     editor::EditorRouter router(Desktop, platform, Play);
     ASSERT_TRUE(Session.OpenPreview(Host, Workspace, kRoot, Report));
     ASSERT_TRUE(router.StartPlay(Session, Report, Now));
+    ASSERT_TRUE(Play.ConfirmStartup(Session, true, {}));
     ASSERT_TRUE(router.Dispatch(Sample(MouseButtonEvent{.Down = true}), UiHit::kEditor));
     ASSERT_TRUE(router.Dispatch(Sample(MouseButtonEvent{}), UiHit::kEditor));
     ASSERT_EQ(router.Focus(), InputFocus::kEditor);
@@ -175,9 +185,9 @@ TEST_F(EditorRouting, CloseCancel)
     editor::EditorRouter router(Desktop, platform, Play);
 
     editor::EditorAssetIndex assets;
-    ASSERT_TRUE(assets.RefreshProject(Project.Directory, {}));
+    ASSERT_TRUE(assets.RefreshAuthor(*Index.Author()));
     editor::SceneDocumentSession documents(Host, assets, Project.Directory, BuiltinSceneSchema(), {});
-    ASSERT_EQ(documents.OpenScene("test.scene.json", editor::DirtyChoice::kAsk).State,
+    ASSERT_EQ(documents.OpenScene("/Game/test.scene", editor::DirtyChoice::kAsk).State,
               editor::EditorOpenState::kOpened);
     ASSERT_TRUE(documents.Workspace()->Apply(
         {.Document = kRoot,
@@ -186,6 +196,7 @@ TEST_F(EditorRouting, CloseCancel)
                              .Node = {.Id = {.Low = 3}, .Name = "Unsaved", .Parent = {}, .Components = {}}}}}}));
     auto& session = *documents.Play();
     ASSERT_TRUE(router.StartPlay(session, Report, Now));
+    ASSERT_TRUE(Play.ConfirmStartup(session, true, {}));
 
     const auto id = Play.Context();
     {
@@ -216,6 +227,7 @@ TEST_F(EditorRouting, FailedFocusStillSubmitsOnce)
     editor::EditorRouter router(Desktop, platform, Play);
     ASSERT_TRUE(Session.OpenPreview(Host, Workspace, kRoot, Report));
     ASSERT_TRUE(router.StartPlay(Session, Report, Now));
+    ASSERT_TRUE(Play.ConfirmStartup(Session, true, {}));
 
     const auto position = Sample(MousePositionEvent{});
     ASSERT_TRUE(router.Dispatch(position, UiHit::kScene));
@@ -284,13 +296,14 @@ TEST_F(EditorRouting, PlayClearsEditorModifiers)
     RenderInputFrame(platform);
     ASSERT_TRUE(PhysicalControlDown());
 
-    Write("door.input.json", "E", "game.unknown");
+    Write("door.input", "E", "game.unknown");
     EXPECT_FALSE(router.StartPlay(Session, Report, Now));
     EXPECT_EQ(router.Focus(), InputFocus::kEditor);
     RenderInputFrame(platform);
     EXPECT_TRUE(PhysicalControlDown());
-    Write("door.input.json", "E");
+    Write("door.input", "E");
     ASSERT_TRUE(router.StartPlay(Session, Report, Now));
+    ASSERT_TRUE(Play.ConfirmStartup(Session, true, {}));
     EXPECT_EQ(router.Focus(), InputFocus::kGame);
     ASSERT_TRUE(router.Dispatch(Sample(KeyEvent{.Physical = PhysicalKey::kLeftControl, .Logical = {}}), UiHit::kScene));
     ASSERT_TRUE(router.Dispatch(Sample(KeyEvent{.Physical = PhysicalKey::kEscape, .Logical = {}, .Down = true}),
@@ -300,6 +313,103 @@ TEST_F(EditorRouting, PlayClearsEditorModifiers)
     EXPECT_FALSE(ImGui::IsKeyDown(PG_PLATFORM_MACOS ? ImGuiKey_LeftSuper : ImGuiKey_LeftCtrl));
     EXPECT_FALSE(PhysicalControlDown());
 }
+TEST_F(EditorRouting, AssetDragFocus)
+{
+    const auto root = Project.Directory / "Drop";
+    ASSERT_NO_FATAL_FAILURE(asset_tools::test::WriteOriginFixture(root / "Assets"));
+    ASSERT_NO_FATAL_FAILURE(asset_tools::test::WriteAssetFixture(root / "Project.toml",
+                                                                 "[project]\nid='00000000000000000000000000000001'\n"));
+    ASSERT_NO_FATAL_FAILURE(asset_tools::test::WriteAssetFixture(root / "AssetStage.json", R"({
+        "version":1,
+        "mounts":[{"virtualPrefix":"/Game","physicalRoot":"Assets","owner":"game","readOnly":false}],
+        "owners":[{"id":"game","domain":"Project"}],
+        "initialMappings":[],"cook":{"roots":[]}
+    })"));
+    const auto project = asset_tools::ReadAuthorProject(root / "Project.toml", root / "AssetStage.json", "Windows");
+    ASSERT_TRUE(project);
+    editor::EditorAssetIndex index;
+    ASSERT_TRUE(index.RefreshAuthor(*project));
+    editor::SceneDocumentSession documents(Host, index, root, scene::BuiltinSceneSchema(), module::ModuleId{});
+    ASSERT_EQ(documents.OpenScene("/Game/scenes/origin.scene", editor::DirtyChoice::kAsk).State,
+              editor::EditorOpenState::kOpened);
+    const scene::ObjectKey panel{.Placements = {{.Low = 0x1020}}, .Node = {.Low = 0x2001}};
+    documents.Select(panel);
+    window::Window native;
+    editor::EditorPlatform platform;
+    ASSERT_TRUE(platform.Open(native, {}));
+    editor::EditorRouter router(Desktop, platform, Play);
+    editor::EditorPanels panels;
+    const auto frame = [&]
+    {
+        platform.NewFrame({.Content = {.Width = 1120, .Height = 720}, .Framebuffer = {.Width = 1120, .Height = 720}},
+                          0.016F);
+        panels.Draw(index, &documents);
+        ImGui::Render();
+    };
+    frame();
+    frame();
+    auto* browser = ImGui::FindWindowByName("Assets");
+    auto* inspector = ImGui::FindWindowByName("Inspector");
+    ASSERT_NE(browser, nullptr);
+    ASSERT_NE(inspector, nullptr);
+    const auto start = browser->DC.CursorStartPos;
+    auto& io = ImGui::GetIO();
+    io.AddMousePosEvent(start.x + 10.F, start.y + (ImGui::GetFrameHeight() * 0.5F));
+    io.AddMouseButtonEvent(0, true);
+    frame();
+    io.AddMouseButtonEvent(0, false);
+    frame();
+    io.AddInputCharactersUTF8("brick.material");
+    frame();
+    frame();
+    const auto* table = ImGui::TableFindByID(browser->GetID("Author assets"));
+    ASSERT_NE(table, nullptr);
+    const auto sourceX = table->OuterRect.Min.x + 10.F;
+    const auto sourceY = table->OuterRect.Max.y - (ImGui::GetTextLineHeight() * 0.5F);
+    const auto target = inspector->DC.CursorStartPos;
+    const auto drop = [&](bool material, bool refresh)
+    {
+        ASSERT_TRUE(
+            router.Dispatch(Sample(MousePositionEvent{.Position = {.X = sourceX, .Y = sourceY}}), UiHit::kEditor));
+        frame();
+        ASSERT_TRUE(router.Dispatch(Sample(MouseButtonEvent{.Down = true}), UiHit::kEditor));
+        frame();
+        const auto token = panels.Browser().DragToken();
+        ASSERT_NE(token, 0U);
+        const float offset = material ? ImGui::GetFrameHeightWithSpacing() : 0.F;
+        const auto targetY =
+            target.y + ImGui::GetTextLineHeightWithSpacing() + offset + (ImGui::GetFrameHeight() * 0.5F);
+        ASSERT_TRUE(router.Dispatch(Sample(MousePositionEvent{.Position = {.X = target.x + 12.F, .Y = targetY}}),
+                                    UiHit::kEditor));
+        frame();
+        const auto* payload = ImGui::GetDragDropPayload();
+        ASSERT_NE(payload, nullptr);
+        EXPECT_TRUE(payload->IsDataType(editor::kAssetPayload));
+        EXPECT_EQ(payload->DataSize, sizeof(token));
+        if (refresh)
+        {
+            ASSERT_TRUE(index.RefreshAuthor(*project));
+        }
+        frame();
+        ASSERT_NE(ImGui::GetCurrentContext()->DragDropAcceptIdCurr, 0U);
+        ASSERT_TRUE(router.Dispatch(Sample(MouseButtonEvent{}), UiHit::kEditor));
+        frame();
+        EXPECT_FALSE(panels.Browser().TakeDrag(token));
+        EXPECT_EQ(documents.Selection(), panel);
+        EXPECT_EQ(router.Focus(), InputFocus::kEditor);
+    };
+    ASSERT_NO_FATAL_FAILURE(drop(false, false));
+    EXPECT_FALSE(documents.Workspace()->CanUndo());
+    EXPECT_EQ(ImGui::GetCurrentContext()->NavWindow, browser);
+    ASSERT_NO_FATAL_FAILURE(drop(true, true));
+    EXPECT_FALSE(documents.Workspace()->CanUndo());
+    EXPECT_EQ(ImGui::GetCurrentContext()->NavWindow, browser);
+    ASSERT_NO_FATAL_FAILURE(drop(true, false));
+    EXPECT_TRUE(documents.Workspace()->CanUndo());
+    EXPECT_EQ(ImGui::GetCurrentContext()->NavWindow, inspector);
+    EXPECT_TRUE(documents.Close());
+}
+
 TEST_F(EditorRouting, DisconnectCancelsDrag)
 {
     window::Window native;

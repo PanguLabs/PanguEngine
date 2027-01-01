@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "projectId": "93574e41524749048f8f701102608701",
+  "strategy": "shipping",
+  "mounts": [
+    {
+      "virtualPrefix": "/Game",
+      "physicalRoot": "Assets",
+      "owner": "game"
+    }
+  ],
+  "owners": [
+    {
+      "domain": "Project",
+      "id": "game",
+      "declarationKey": "/Project.toml"
+    }
+  ],
+  "initialMappings": [],
+  "cook": {
+    "roots": [
+      "00000000000000000000000000000100"
+    ]
+  },
+  "cache": {
+    "mode": "readWrite"
+  },
+  "exportedTags": [],
+  "raw": [],
+  "window": {
+    "title": "Pangu Application",
+    "width": 720,
+    "height": 480,
+    "mode": "Windowed",
+    "resizable": true
+  }
+}

@@ -146,13 +146,13 @@ def exercise(cmake, engine, project, other, work, engine_source, source):
         finish(build("build-OriginGame", b_root, "OriginGameDeployGame"))
         race("deployment", "deploy", "X1GameDeployGame", [("OriginGame", b_root), ("Engine", engine)])
         engine_files = [engine / "Bin" / f for f in ("PanguGame.exe", "PanguFoundation.dll", "PanguRenderer.dll")]
-        b_files = [b_root / ".ninja_log", b_root / "Project.run.json", *(
+        b_files = [b_root / ".ninja_log", b_root / "ProjectRun.json", *(
             path for path in (b_root / "Deploy").rglob("*") if path.is_file()
         )]
         protected = snapshot(engine_files + b_files)
         log = engine / ".ninja_log"
         before = log.read_bytes()
-        outputs = [project / name for name in ("Project.run.json", "Bin/PanguGame-X1Game.dll", "Dialogue.bin", "Deploy/PanguGame.exe")]
+        outputs = [project / name for name in ("ProjectRun.json", "Bin/PanguGame-X1Game.dll", "Dialogue.bin", "Deploy/PanguGame.exe")]
         assert all(path.is_file() for path in outputs)
         extension = work / "X1Game/cmake/PanguProject/Project.cmake"
         extension.touch()
@@ -189,7 +189,7 @@ def exercise(cmake, engine, project, other, work, engine_source, source):
             subprocess.run(["powershell.exe", "-NoProfile", "-Command",
                             "New-Item -ItemType Junction -Path $env:PANGU_LINK -Target $env:PANGU_DEST -ErrorAction Stop"],
                            env=junction_env, timeout=15, check=True)
-            b_manifest = snapshot([neighbor / "Project.run.json"])
+            b_manifest = snapshot([neighbor / "ProjectRun.json"])
             finish(build("redirected-clean", project, "clean"), 1)
             assert b"owner mismatch" in (work / "redirected-clean.log").read_bytes() and snapshot(b_manifest) == b_manifest
             launcher = project / "BuildTools/PanguBuildTool/Launcher/PanguProjectBuildLauncher.exe"

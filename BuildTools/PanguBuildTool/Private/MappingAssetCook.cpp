@@ -34,7 +34,7 @@ using namespace asset_tools;
 using Json = nlohmann::json;
 namespace content = input::content;
 
-constexpr std::string_view kIndexMember = "Input/index.json";
+constexpr std::string_view kIndexMember = "Input/Index.json";
 constexpr std::string_view kIndexKey = "input-index";
 
 [[nodiscard]] std::optional<input::MappingId> MappingIdentity(ProductId id)
@@ -147,7 +147,7 @@ Result<Bytes> EncodeMapping(const BuildTask& task)
     {
         return detail::RecipeError(task.SourceKey, "无效的输入映射文档");
     }
-    const auto mapping = content::ReadSourceMappingV2(*id, document);
+    const auto mapping = content::ReadSourceMapping(*id, document);
     if (!mapping)
     {
         return detail::RecipeError(task.SourceKey, mapping.error().Reason, mapping.error().FieldPath);

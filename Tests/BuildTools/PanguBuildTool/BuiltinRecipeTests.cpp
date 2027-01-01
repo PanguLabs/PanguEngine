@@ -263,9 +263,9 @@ TEST_F(BuiltinRecipes, BoundedCborEnvelope)
 TEST_F(BuiltinRecipes, MappingIndex)
 {
     constexpr input::MappingId kId{.Bytes = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x30, 0}};
-    const auto inactiveSource = ReplaceFixtureValue(kInputV2, "3000", "3001");
+    const auto inactiveSource = ReplaceFixtureValue(kInputDocument, "3000", "3001");
     const auto first = WorkspaceRoot() / "Input/Gameplay.input";
-    WriteAssetFixture(first, kInputV2);
+    WriteAssetFixture(first, kInputDocument);
     WriteAssetFixture(WorkspaceRoot() / "Input/Inactive.input", inactiveSource);
     constexpr std::array kRoots{ProductId{.Asset = {.Low = 0x3000}}, ProductId{.Asset = {.Low = 0x3001}}};
     const auto makeMappings = [&] -> Result<std::vector<BoundProduct>>
@@ -306,7 +306,7 @@ TEST_F(BuiltinRecipes, MappingIndex)
     ASSERT_EQ(mappings->size(), 2U);
     const auto decoded = content::DecodeRecipe(kId, mappings->at(0).Bytes);
     ASSERT_TRUE(decoded);
-    const auto authored = content::ReadSourceMappingV2(kId, Json::parse(kInputV2));
+    const auto authored = content::ReadSourceMapping(kId, Json::parse(kInputDocument));
     ASSERT_TRUE(authored);
     ASSERT_EQ(decoded->Bindings.size(), authored->Bindings.size());
     for (const auto& [actual, expected] : std::views::zip(decoded->Bindings, authored->Bindings))
@@ -318,7 +318,7 @@ TEST_F(BuiltinRecipes, MappingIndex)
     const auto indexTask = MakeIndexTask(*mappings, initial);
     ASSERT_TRUE(indexTask) << indexTask.error().Reason;
     EXPECT_FALSE(indexTask->Outputs.at(0).Id.Asset.IsValid());
-    EXPECT_EQ(indexTask->Outputs.at(0).Member, "Input/index.json");
+    EXPECT_EQ(indexTask->Outputs.at(0).Member, "Input/Index.json");
     const auto bytes = EncodeMappingIndex(*indexTask);
     ASSERT_TRUE(bytes) << bytes.error().Reason;
     EXPECT_TRUE(ValidateRecipe(*indexTask, *bytes));
@@ -342,7 +342,7 @@ TEST_F(BuiltinRecipes, MappingIndex)
 
     const auto before = Tasks(kRoots);
     ASSERT_TRUE(before);
-    WriteAssetFixture(first, ReplaceFixtureValue(kInputV2, "Keyboard.W", "Keyboard.A"));
+    WriteAssetFixture(first, ReplaceFixtureValue(kInputDocument, "Keyboard.W", "Keyboard.A"));
     const auto after = Tasks(kRoots);
     ASSERT_TRUE(after);
     ASSERT_EQ(before->size(), after->size());

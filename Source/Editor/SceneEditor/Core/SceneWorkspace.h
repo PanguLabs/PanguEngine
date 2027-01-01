@@ -1,5 +1,9 @@
 #pragma once
 
+#include "AssetEdits.h"
+#include "AuthorReferences.h"
+#include "SceneSourceFile.h"
+#include <AssetScan.h>
 #include <SceneContentTypes.h>
 #include <cstddef>
 #include <cstdint>
@@ -8,6 +12,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <string>
 #include <variant>
 #include <vector>
 
@@ -34,6 +39,12 @@ enum class EditErrorReason : std::uint8_t
     kNothingToUndo,
     kVersionChanged,
     kNothingToRedo,
+    kDragExpired,
+    kAssetChanged,
+    kAssetKindMismatch,
+    kAssetDomain,
+    kAssetField,
+    kReadOnly,
 };
 
 struct OverrideCollision
@@ -131,8 +142,14 @@ public:
     SceneWorkspace(SceneWorkspace&&) = delete;
     SceneWorkspace& operator=(SceneWorkspace&&) = delete;
 
+    // 直接调用者负责授权实体路径。会话从宿主白名单和 Registry 记录独立绑定每个来源。
     [[nodiscard]] Status Register(scene::AssetId id, const std::filesystem::path& path,
                                   std::optional<scene::DocumentKind> kind = std::nullopt);
+    [[nodiscard]] std::uint64_t Revision() const noexcept { return EditRevision; }
+    // 由宿主绑定已确认的实体 Project/Assets。仅显式授权后允许移出到另一个未挂载目录。
+    [[nodiscard]] pg::Status BindAssetEditHost(const std::filesystem::path& projectRoot,
+                                               const std::filesystem::path& moveOutRoot = {},
+                                               std::vector<AssetPathUse> paths = {});
     [[nodiscard]] Status Open(scene::AssetId id, const std::filesystem::path& path);
     [[nodiscard]] Status Close(scene::AssetId id);
     [[nodiscard]] Status Save(scene::AssetId id);
@@ -143,10 +160,21 @@ public:
     [[nodiscard]] bool CanRedo() const noexcept { return AppliedChanges < History.size(); }
     [[nodiscard]] bool IsDirty(scene::AssetId id) const;
     [[nodiscard]] std::expected<scene::SceneDocument, scene::ContentIssue> Read(scene::AssetId asset) override;
+    // 借用的索引须晚于工作区销毁，刷新后使用同一索引的新快照。
+    void BindAuthorIndex(const EditorAssetIndex& index) noexcept { AuthorIndex = &index; }
     [[nodiscard]] scene::Composition Preview(scene::AssetId root);
 
 private:
+    friend scene::Composition ComposeAuthorScene(SceneWorkspace& workspace, scene::AssetId root,
+                                                 const EditorAssetIndex& index);
     friend class ScenePlaySession;
+    friend class SceneDocumentSession;
+    friend struct detail::AssetEditAccess;
+    friend struct detail::AssetEditData;
+    friend pg::Result<std::vector<AuthorUse>> FindAuthorUses(const EditorAssetIndex& index,
+                                                             const SceneWorkspace& workspace, scene::AssetId id);
+    class StagedSource;
+    [[nodiscard]] scene::Composition ComposeFields(scene::AssetId root);
     using Snapshot = std::shared_ptr<const scene::SceneDocument>;
 
     struct Entry
@@ -155,6 +183,11 @@ private:
         std::optional<scene::DocumentKind> Kind;
         Snapshot Current;
         Snapshot Saved;
+        bool Writable{true};
+        std::optional<detail::SceneVersion> Version = std::nullopt;
+        std::optional<asset_tools::FileRecord> Origin = std::nullopt;
+        std::uint64_t OriginEpoch{};
+        [[nodiscard]] bool IsDirty() const { return Current != Saved && *Current != *Saved; }
     };
 
     struct DocumentChange
@@ -170,9 +203,21 @@ private:
     void RefreshPreviews();
 
     scene::FieldSchema Schema;
+    const EditorAssetIndex* AuthorIndex{};
+    scene::AssetId AuthorProjectId{};
+    struct EditHost
+    {
+        std::filesystem::path Root;
+        detail::SceneFileIdentity Identity;
+        std::filesystem::path Out;
+        detail::SceneFileIdentity OutIdentity{};
+        std::vector<AssetPathUse> Paths;
+    };
+    std::shared_ptr<const EditHost> Host;
     std::map<scene::AssetId, Entry> Documents;
     std::vector<std::vector<DocumentChange>> History;
     std::size_t AppliedChanges{};
+    std::uint64_t EditRevision{};
     std::vector<ScenePlaySession*> Previews;
 };
 } // namespace pg::editor

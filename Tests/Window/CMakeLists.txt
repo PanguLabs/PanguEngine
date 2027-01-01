@@ -20,9 +20,8 @@ if(WIN32)
     pangu_stage_host_runtime(TARGET PanguWindowNativeTests)
     pangu_register_gtest(TARGET PanguWindowNativeTests AREA window BOUNDARY system TIER full REQUIRES window)
     include("${PROJECT_SOURCE_DIR}/cmake/PanguProjectRun.cmake")
-    set(fixture "${CMAKE_CURRENT_BINARY_DIR}/Launch")
-    file(MAKE_DIRECTORY "${fixture}/Source/Game" "${fixture}/Assets/输入")
-    file(CONFIGURE OUTPUT "${fixture}/Assets/输入/主 映射.INPUT.JSON" CONTENT "{}" @ONLY)
+    set(fixture "${CMAKE_CURRENT_BINARY_DIR}/WindowOnlyLaunch")
+    file(MAKE_DIRECTORY "${fixture}/Source/Game")
     file(CONFIGURE OUTPUT "${fixture}/Project.toml" CONTENT [=[
 [project]
 name='LaunchFixture'
@@ -34,13 +33,6 @@ width=1280
 height=600
 mode='Borderless'
 resizable=false
-[assets]
-inputMappings=[
-    {id='00000000000000000000000000000002',path='second.input.json'},
-    {id='00000000000000000000000000000001',path='输入/主 映射.input.json'}
-]
-[input]
-initialMappings=[{id='00000000000000000000000000000001',priority=-7},{id='00000000000000000000000000000002',priority=3}]
 ]=] @ONLY)
     file(SHA256 "${fixture}/Project.toml" manifestHash)
     execute_process(COMMAND "${windowTool}" projects --engine-root "${fixture}" --project "${fixture}/Project.toml"
@@ -61,7 +53,7 @@ namespace pg::project::game { inline constexpr module::ModuleId kModuleId{.Bytes
     file(CONFIGURE OUTPUT "${fixture}/identity" CONTENT "PanguModuleIdV0101000000000000000000000000000000" @ONLY)
     file(CONFIGURE OUTPUT "${fixture}/recipe.json" CONTENT [=[{"modules":[{"object":"@fixture@/identity"}]}]=] @ONLY)
     execute_process(COMMAND "${CMAKE_COMMAND}" "-DdesktopRecipe=${fixture}/desktop.json" "-Drecipe=${fixture}/recipe.json"
-        "-Doutput=${fixture}/Project.run.json" -P "${PROJECT_SOURCE_DIR}/cmake/WriteProjectRun.cmake" COMMAND_ERROR_IS_FATAL ANY)
+        "-Doutput=${fixture}/ProjectRun.json" -P "${PROJECT_SOURCE_DIR}/cmake/WriteProjectRun.cmake" COMMAND_ERROR_IS_FATAL ANY)
     file(SHA256 "${fixture}/Project.toml" after)
     if(NOT after STREQUAL manifestHash)
         message(FATAL_ERROR "Desktop settings generation changed Project.toml")
@@ -73,7 +65,7 @@ namespace pg::project::game { inline constexpr module::ModuleId kModuleId{.Bytes
     target_link_libraries(PanguDesktopHostTests PRIVATE Pangu::EngineHost Pangu::Window)
     pangu_attach_desktop_adapter(PanguDesktopHostTests GAME)
     target_include_directories(PanguDesktopHostTests PRIVATE "${fixture}" "${PROJECT_SOURCE_DIR}/Source/Runtime/ProjectHost")
-    target_compile_definitions(PanguDesktopHostTests PRIVATE PG_WINDOW_RUN_JSON="${fixture}/Project.run.json")
+    target_compile_definitions(PanguDesktopHostTests PRIVATE PG_WINDOW_RUN_JSON="${fixture}/ProjectRun.json")
     _pangu_attach_desktop_settings(PanguDesktopHostTests)
     target_link_libraries(PanguDesktopHostTests PRIVATE PanguBuildOptions Pangu::Application Pangu::Foundation ThirdParty::NlohmannJson ThirdParty::GoogleTestMain)
     pangu_stage_host_runtime(TARGET PanguDesktopHostTests)
@@ -117,10 +109,7 @@ elseif(APPLE AND NOT IOS)
     set(projectGameModule macHostFixture)
     set(shaderInitializers "{}")
     set(desktopSettingsJson [=[
-{"window":{"title":"Mac Host","width":1280,"height":600,"mode":"Borderless","resizable":false},
- "assets":{"inputMappings":[{"id":"01000000000000000000000000000000","path":"game.input.json"},
-                            {"id":"02000000000000000000000000000000","path":"overlay.input.json"}]},
- "input":{"initialMappings":[{"id":"01000000000000000000000000000000","priority":0}]}}
+{"window":{"title":"Mac Host","width":1280,"height":600,"mode":"Borderless","resizable":false}}
 ]=])
     file(CONFIGURE OUTPUT "${fixture}/macHostFixtureModule.h" CONTENT [=[
 #pragma once
@@ -166,22 +155,17 @@ endif()
 if(TARGET PanguDesktopHostTests)
     set(mobileProject "${PROJECT_SOURCE_DIR}/Projects/OriginGame")
     if(EXISTS "${mobileProject}/Project.toml")
-        include("${PROJECT_SOURCE_DIR}/cmake/PanguProjectRun.cmake")
         set(mobileRecipes "${CMAKE_CURRENT_BINARY_DIR}/MobileRecipes")
         set(mobileRecipe "${mobileRecipes}/Input/00000000000000000000000000003000.input.recipe")
-        set(mobileIndex "${mobileRecipes}/Input/index.json")
+        set(mobileIndex "${mobileRecipes}/Input/Index.json")
+        set(mobileStage "${CMAKE_CURRENT_SOURCE_DIR}/StageMobile.cmake")
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${mobileProject}/Project.toml")
-        execute_process(COMMAND "${windowTool}" projects --engine-root "${mobileProject}" --project "${mobileProject}/Project.toml"
-            OUTPUT_VARIABLE projects COMMAND_ERROR_IS_FATAL ANY ENCODING UTF-8)
-        string(JSON description GET "${projects}" 0)
-        pangu_project_desktop_settings(mobileSettings "${description}")
-        file(CONFIGURE OUTPUT "${mobileRecipes}/OriginGame.json" CONTENT "@mobileSettings@" @ONLY)
         add_custom_command(OUTPUT "${mobileRecipe}" "${mobileIndex}"
-            COMMAND "${windowTool}" input-cook --project "${mobileProject}/Project.toml"
-                --id 00000000000000000000000000003000 --output "${mobileRecipe}" --depfile "${mobileRecipe}.d"
-            COMMAND "${windowTool}" input-index --project "${mobileProject}/Project.toml"
-                --root "${mobileRecipes}" --output "${mobileIndex}"
-            DEPENDS "${windowTool}" "${mobileProject}/Project.toml" "${mobileProject}/Assets/Input/Gameplay.input.json"
+            COMMAND "${CMAKE_COMMAND}" "-Dtool=${windowTool}" "-Droot=${mobileRecipes}"
+                "-Dorigin=${mobileProject}" -P "${mobileStage}"
+            DEPENDS "${windowTool}" "${mobileStage}" "${CMAKE_CURRENT_SOURCE_DIR}/../SceneGraph/SceneProjectFixture.cmake"
+                "${mobileProject}/AssetStage.json" "${mobileProject}/Assets/Input/Gameplay.input"
+                "${PROJECT_SOURCE_DIR}/Tests/Input/Fixtures/InputProject/AssetStage.json"
             VERBATIM)
         add_custom_target(PanguMobileInputRecipes DEPENDS "${mobileRecipe}" "${mobileIndex}")
         add_dependencies(PanguDesktopHostTests PanguMobileInputRecipes)
@@ -311,17 +295,29 @@ elseif(LINUX OR (APPLE AND NOT IOS))
             "-DheadlessCoreTextLoadFixture=$<TARGET_FILE:HeadlessCoreTextLoadFixture>"
             "-DheadlessCoreTextTransitiveFixture=$<TARGET_FILE:HeadlessCoreTextTransitiveFixture>")
     endif()
+    set(windowProjectArgs
+        "-DcontrolGraph=${CMAKE_BINARY_DIR}" ${windowProjectPlatformArgs}
+        "-DheadlessLinkFixture=$<TARGET_FILE:HeadlessLinkFixture>"
+        "-DheadlessLoadFixture=$<TARGET_FILE:HeadlessLoadFixture>"
+        "-DcookTool=${windowTool}"
+        "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}" "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
+        "-DCMAKE_TOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE}"
+        "-DPANGU_ENGINE_ALLOW_LOCAL_OVERRIDE=${PANGU_ENGINE_ALLOW_LOCAL_OVERRIDE}"
+        "-DPANGU_TEST_BUILD_JOBS=${PANGU_TEST_BUILD_JOBS}")
+    if(LINUX)
+        # 独立冷构建 Game、Editor 无窗口消费者，不占用实窗验收的工作目录与超时预算。
+        pangu_register_test(NAME Window.HeadlessProject
+            COMMAND "${CMAKE_COMMAND}" "-DengineSource=${PROJECT_SOURCE_DIR}"
+                "-DtestRoot=${PANGU_TEST_ARTIFACT_ROOT}/Window.HeadlessProject"
+                ${windowProjectArgs} -DheadlessProject=ON -P "${CMAKE_CURRENT_SOURCE_DIR}/IndependentProject.cmake"
+            AREA window BOUNDARY system TIER full BUILD_TARGETS ${windowProjectTargets}
+            REQUIRES subprocess nested-build PROCESSORS "${PANGU_TEST_BUILD_JOBS}" TIMEOUT 2400)
+        set_property(TEST Window.HeadlessProject PROPERTY RUN_SERIAL TRUE)
+    endif()
     pangu_register_test(NAME Window.IndependentProject
         COMMAND "${CMAKE_COMMAND}" "-DengineSource=${PROJECT_SOURCE_DIR}"
             "-DtestRoot=${PANGU_TEST_ARTIFACT_ROOT}/Window.IndependentProject"
-            "-DcontrolGraph=${CMAKE_BINARY_DIR}" ${windowProjectPlatformArgs}
-            "-DheadlessLinkFixture=$<TARGET_FILE:HeadlessLinkFixture>"
-            "-DheadlessLoadFixture=$<TARGET_FILE:HeadlessLoadFixture>"
-            "-DcookTool=${windowTool}"
-            "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}" "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
-            "-DCMAKE_TOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE}"
-            "-DPANGU_ENGINE_ALLOW_LOCAL_OVERRIDE=${PANGU_ENGINE_ALLOW_LOCAL_OVERRIDE}"
-            "-DPANGU_TEST_BUILD_JOBS=${PANGU_TEST_BUILD_JOBS}" -P "${CMAKE_CURRENT_SOURCE_DIR}/IndependentProject.cmake"
+            ${windowProjectArgs} -P "${CMAKE_CURRENT_SOURCE_DIR}/IndependentProject.cmake"
         AREA window BOUNDARY system TIER full BUILD_TARGETS ${windowProjectTargets}
         REQUIRES subprocess nested-build ${windowProjectRequirements} PROCESSORS "${PANGU_TEST_BUILD_JOBS}" TIMEOUT 2400)
     set_property(TEST Window.IndependentProject PROPERTY RUN_SERIAL TRUE)

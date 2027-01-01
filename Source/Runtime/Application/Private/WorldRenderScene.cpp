@@ -1,6 +1,7 @@
 #include "SceneResourceBinding.h"
 #include <WorldRenderScene.h>
 
+#include <AssetIdentityTypes.h>
 #include <AssetLoadHandle.h>
 #include <AssetRecipeEnvelope.h>
 #include <Error.h>
@@ -171,14 +172,15 @@ Status WorldRenderScene::RetryAsset(const asset::LoadReport& failure) noexcept
 }
 
 Status WorldRenderScene::SyncWithDiagnostics(ecs::World& world, renderer::RendererSession& session,
-                                             std::optional<SceneResourceFailure>& resourceFailure) noexcept
+                                             std::optional<SceneResourceFailure>& resourceFailure,
+                                             bool preview) noexcept
 {
     resourceFailure.reset();
-    return SyncImpl(world, session, &resourceFailure);
+    return SyncImpl(world, session, &resourceFailure, preview);
 }
 
 Status WorldRenderScene::SyncImpl(ecs::World& world, renderer::RendererSession& session,
-                                  std::optional<SceneResourceFailure>* resourceFailure) noexcept
+                                  std::optional<SceneResourceFailure>* resourceFailure, bool preview) noexcept
 {
     const auto boundWorld = WorldAccess.TryBorrow();
     const auto boundSession = SessionAccess.TryBorrow();
@@ -235,6 +237,7 @@ Status WorldRenderScene::SyncImpl(ecs::World& world, renderer::RendererSession& 
         it = Instances.erase(it);
     }
     std::optional<SceneResourceFailure> fallback;
+    std::set<asset::ProductId> substitutions;
     for (const auto& [entity, source] : desired)
     {
         bool typed = false;
@@ -247,7 +250,7 @@ Status WorldRenderScene::SyncImpl(ecs::World& world, renderer::RendererSession& 
         {
             const auto& renderable = *std::get<const scene::SceneRenderable*>(source);
             typed = renderable.Mesh.Product.has_value();
-            Resources->Assets().Select(entity);
+            Resources->Assets().Select(entity, preview);
             auto* diagnostic = resourceFailure != nullptr && !*resourceFailure ? resourceFailure : nullptr;
             const auto resolved =
                 world.Scenes()
@@ -257,6 +260,10 @@ Status WorldRenderScene::SyncImpl(ecs::World& world, renderer::RendererSession& 
             // 已替代的诊断不能占用后续阻断失败的重试凭证。
             if (diagnostic != nullptr && *diagnostic && (resolved || (*diagnostic)->Cause != resolved.error()))
             {
+                if (resolved && !preview && (*diagnostic)->Report)
+                {
+                    substitutions.insert((*diagnostic)->Report->Id);
+                }
                 if (resolved && !fallback)
                 {
                     fallback = std::move(*diagnostic);
@@ -339,7 +346,16 @@ Status WorldRenderScene::SyncImpl(ecs::World& world, renderer::RendererSession& 
     }
     if (outcome && resourceFailure != nullptr && fallback)
     {
+        fallback->Substitutions.assign(substitutions.begin(), substitutions.end());
         *resourceFailure = std::move(fallback);
+    }
+    if (!outcome && preview && !Instances.empty())
+    {
+        // 预览可继续提交已成功绑定的实例。错误仍交给调用方，Busy 会在下一帧继续推进。
+        if (auto drawable = session.SetSceneSyncComplete(Scene, true); !drawable)
+        {
+            return drawable;
+        }
     }
     return outcome ? session.SetSceneSyncComplete(Scene, true) : outcome;
 }

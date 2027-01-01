@@ -19,6 +19,12 @@ endfunction()
 
 function(_pangu_prepare_stage_project project)
     _pangu_prepare_integration_project("${project}" "${stageProjectName}" Stage 0x91 "0, 1, 0, 1")
+    if(ARGV1 STREQUAL Empty)
+        file(WRITE "${project}/Assets/Readme.txt" "plain resource")
+        configure_file("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../../Templates/PanguProject/CMakeLists.txt"
+            "${project}/CMakeLists.txt" COPYONLY)
+        return()
+    endif()
     file(READ "${project}/Project.toml" manifest)
     string(REPLACE "[project]\n" "[project]\nid = '${stageProjectId}'\n" manifest "${manifest}")
     file(WRITE "${project}/Project.toml" "${manifest}")
@@ -39,14 +45,13 @@ function(_pangu_prepare_stage_project project)
         "{\"version\":2,\"asset\":\"${stageOverlayId}\",\"block\":false,\"bindings\":[{\"action\":\"Stage.Overlay\",\"type\":\"Digital\",\"behavior\":\"State\",\"device\":\"Keyboard\",\"control\":\"Keyboard.E\",\"consume\":false}]}")
     configure_file("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../../Templates/PanguProject/CMakeLists.txt"
         "${project}/CMakeLists.txt" COPYONLY)
-    if(NOT ARGV1 STREQUAL Legacy)
-        if(CMAKE_HOST_APPLE)
-            file(WRITE "${project}/Support/Framework.cpp"
-                "extern \"C\" int StageFrameworkValue() noexcept { return 31; }\n")
-        endif()
-        configure_file("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/StageGame.cpp.in"
-            "${project}/Source/${stageProjectName}/${stageProjectName}Module.cpp" @ONLY)
-        file(WRITE "${project}/cmake/PanguProject/Project.cmake" [=[
+    if(CMAKE_HOST_APPLE)
+        file(WRITE "${project}/Support/Framework.cpp"
+            "extern \"C\" int StageFrameworkValue() noexcept { return 31; }\n")
+    endif()
+    configure_file("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/StageGame.cpp.in"
+        "${project}/Source/${stageProjectName}/${stageProjectName}Module.cpp" @ONLY)
+    file(WRITE "${project}/cmake/PanguProject/Project.cmake" [=[
 file(APPEND "${CMAKE_BINARY_DIR}/FixtureConfigure.txt" "configured\n")
 if(WIN32)
     target_link_libraries(FixtureStage_FixtureStage PRIVATE user32)
@@ -70,7 +75,6 @@ elseif(projectAssetStage AND (LINUX OR (APPLE AND NOT IOS)))
     endif()
 endif()
 ]=])
-    endif()
 endfunction()
 
 function(_pangu_write_stage_policy request project)
@@ -89,4 +93,22 @@ function(_pangu_write_stage_policy request project)
                  {\"key\":\"/Game/Retired.txt\",\"ruleLocation\":\"/raw/1\"}],
         \"window\":{\"title\":\"${stageWindowTitle}\",\"width\":640,\"height\":480,\"mode\":\"Windowed\",\"resizable\":true}
     }\n")
+endfunction()
+
+function(_pangu_stage_products output root)
+    file(READ "${root}/Current.json" entry)
+    string(JSON compiled GET "${entry}" root)
+    string(JSON count LENGTH "${entry}" catalogs)
+    math(EXPR last "${count} - 1")
+    set(products "[]")
+    foreach(index RANGE ${last})
+        string(JSON path GET "${entry}" catalogs ${index} path)
+        file(READ "${root}/${compiled}/${path}" catalog)
+        string(JSON rows GET "${catalog}" products)
+        string(JSON products SET "${products}" ${index} "${rows}")
+    endforeach()
+    if(NOT products MATCHES "${stageSceneId}" OR NOT products MATCHES "${stageGameplayId}")
+        message(FATAL_ERROR "Missing Stage scene or input products: ${products}")
+    endif()
+    set("${output}" "${products}" PARENT_SCOPE)
 endfunction()

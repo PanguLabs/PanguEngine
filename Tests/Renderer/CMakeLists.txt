@@ -271,40 +271,6 @@ if(APPLE AND NOT IOS)
 endif()
 
 if(WIN32 OR LINUX OR (APPLE AND NOT IOS))
-    pangu_register_test(
-        NAME Renderer.SceneAssetDeployment
-        COMMAND "${CMAKE_COMMAND}"
-            "-DengineSource=${PROJECT_SOURCE_DIR}"
-            "-DtestRoot=${PANGU_TEST_ARTIFACT_ROOT}/Renderer.SceneAssetDeployment"
-            "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}" "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
-            "-DCMAKE_TOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE}"
-            "-DPANGU_TEST_BUILD_JOBS=${PANGU_TEST_BUILD_JOBS}"
-            "-DPANGU_ENGINE_ALLOW_LOCAL_OVERRIDE=${PANGU_ENGINE_ALLOW_LOCAL_OVERRIDE}"
-            -P "${CMAKE_CURRENT_SOURCE_DIR}/Acceptance/SceneAssetDeployment.cmake"
-        BOUNDARY integration
-        AREA renderer
-        TIER full
-        TYPES contract regression
-        REQUIRES subprocess nested-build
-        PROCESSORS "${PANGU_TEST_BUILD_JOBS}"
-        TIMEOUT 1800
-    )
-    pangu_register_test(
-        NAME Renderer.ConvertAssets
-        COMMAND
-            "${CMAKE_COMMAND}"
-            "-DengineSource=${PROJECT_SOURCE_DIR}"
-            "-DtestRoot=${PANGU_TEST_ARTIFACT_ROOT}/Renderer.ConvertAssets"
-            -P
-            "${CMAKE_CURRENT_SOURCE_DIR}/Acceptance/ConvertAssets.cmake"
-        BOUNDARY integration
-        AREA renderer
-        TIER full
-        TYPES contract regression
-        REQUIRES subprocess nested-build
-        PROCESSORS "${PANGU_TEST_BUILD_JOBS}"
-        TIMEOUT 1800
-    )
     set(observerArgs)
     if(APPLE AND NOT IOS)
         add_executable(PanguMacWindowSampler Acceptance/SampleMacWindow.mm)

@@ -17,7 +17,7 @@ using namespace pg::input;
 using namespace pg::input::content;
 constexpr MappingId kId{{1}};
 constexpr std::string_view kSource = R"({
- "version":1,"block":true,"bindings":[
+ "version":2,"asset":"01000000000000000000000000000000","block":true,"bindings":[
  {"action":"Custom.Move","type":"Axis2D","behavior":"State","device":"Keyboard","control":"Keyboard.W",
  "consume":true,"convert":"DigitalToAxis","outputComponent":"Y","scale":-1},
  {"action":"Custom.Fire","type":"Digital","behavior":"State","device":"Gamepad","control":"Gamepad.LeftStick",

@@ -362,7 +362,7 @@ TEST_F(CatalogSet, CrossRootInputs)
     ASSERT_NO_FATAL_FAILURE(workspace.Prepare());
     for (const auto id : {kEngineActive, kEngineInactive})
     {
-        auto input = Json::parse(asset_tools::test::kInputV2, nullptr, false);
+        auto input = Json::parse(asset_tools::test::kInputDocument, nullptr, false);
         const auto hex = FormatAssetId(id.Asset);
         input.at("asset") = hex;
         WriteAssetFixture(workspace.Work() / "Engine/Assets/Input" / (hex + ".input"), input.dump());

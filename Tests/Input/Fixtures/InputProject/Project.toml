@@ -1,14 +1,6 @@
 [project]
+id = "93574e41524749048f8f701102608702"
 name = "InputProject"
 
 [modules]
 game = "X2Game"
-
-[assets]
-inputMappings = [
-    {id="02000000000000000000000000000000", path="overlay.input.json"},
-    {id="01000000000000000000000000000000", path="game.input.json"},
-]
-
-[input]
-initialMappings = [{id="01000000000000000000000000000000", priority=0}]

@@ -1,5 +1,6 @@
+#include "Fixtures/Docking/DockingComparison.h"
+#include <EditorAssetIndex.h>
 #include <SceneBuiltinSchema.h>
-#include <SceneContent.h>
 #include <SceneContentTypes.h>
 #include <SceneWorkspace.h>
 #include <filesystem>
@@ -18,40 +19,29 @@ namespace
 using namespace scene;
 
 constexpr AssetId kDock{.Low = 0x100};
-constexpr AssetId kShip{.Low = 0x200};
-constexpr AssetId kEngine{.Low = 0x300};
 constexpr NodeId kDockNode{.Low = 0x101};
 constexpr NodeId kEngineNode{.Low = 0x301};
 constexpr PlacementId kPort{.Low = 0x110};
 constexpr PlacementId kNested{.Low = 0x210};
 
-void RegisterDocking(SceneWorkspace& workspace, const std::filesystem::path& engine)
-{
-    ASSERT_TRUE(workspace.Register(kDock, "Assets/Scenes/dock.scene.json"));
-    ASSERT_TRUE(workspace.Register(kShip, "Assets/Prefabs/ship.prefab.json"));
-    ASSERT_TRUE(workspace.Register(kEngine, engine));
-}
-
 TEST(SceneCookWorkspace, MatchesCookedInputsAndDiagnostics)
 {
+    EditorAssetIndex index;
     SceneWorkspace workspace(BuiltinSceneSchema());
-    ASSERT_NO_FATAL_FAILURE(RegisterDocking(workspace, "Assets/Prefabs/engine.prefab.json"));
+    ASSERT_NO_FATAL_FAILURE(scene::test::RegisterDocking(workspace, index));
     const auto preview = workspace.Preview(kDock);
     ASSERT_TRUE(preview.Issues.empty());
 
-    std::ifstream output("CookedRecipe.json", std::ios::binary);
+    std::ifstream output("Docking.recipe", std::ios::binary);
     ASSERT_TRUE(output);
     const std::string bytes(std::istreambuf_iterator<char>{output}, std::istreambuf_iterator<char>{});
-    const auto recipe = DecodeRecipe(bytes);
-    ASSERT_TRUE(recipe);
-    EXPECT_EQ(*recipe, preview.Recipe);
-    const auto encoded = EncodeRecipe(preview.Recipe);
-    ASSERT_TRUE(encoded);
-    EXPECT_EQ(*encoded, bytes);
+    SceneRecipe recipe;
+    ASSERT_NO_FATAL_FAILURE(scene::test::ReadDockingRecipe(bytes, recipe));
+    EXPECT_EQ(recipe, preview.Recipe);
 
     // 编辑器和 CLI 读取同一次节点 ID 替换，保留两条独立诊断及各自的字段位置。
     SceneWorkspace conflict(BuiltinSceneSchema());
-    ASSERT_NO_FATAL_FAILURE(RegisterDocking(conflict, "Assets/Prefabs/engine-conflict.prefab.json"));
+    ASSERT_NO_FATAL_FAILURE(scene::test::RegisterDocking(conflict, index, "engine-conflict.prefab"));
     const auto invalid = conflict.Preview(kDock);
     std::ifstream diagnostics("CookDiagnostic.txt", std::ios::binary);
     ASSERT_TRUE(diagnostics);

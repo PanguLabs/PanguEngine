@@ -42,7 +42,7 @@ def check_rejections():
 def check_deployments():
     products = {}
     for name in ("A", "B", "Bad", "Repack"):
-        entry = json.loads((Path(name) / "current.json").read_bytes())
+        entry = json.loads((Path(name) / "Current.json").read_bytes())
         root = Path(name) / entry["root"]
         catalog = json.loads((root / entry["catalogs"][0]["path"]).read_bytes())
         products[name] = {p["key"]: (p["asset"], hashlib.sha256((root / p["member"]).read_bytes()).digest())

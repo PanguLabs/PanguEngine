@@ -4,6 +4,7 @@
 #include <RenderScene.h>
 #include <Result.h>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace pg::renderer::detail
@@ -53,5 +54,6 @@ struct SceneDrawData
 
 [[nodiscard]] Status ValidateSceneMesh(const SceneMeshLayout& mesh) noexcept;
 [[nodiscard]] PG_RENDERER_API Result<SceneDrawData> BuildSceneDrawData(const RenderSceneStore& store, SceneId scene,
-                                                                       const RenderView& view) noexcept;
+                                                                       const RenderView& view,
+                                                                       std::optional<SceneId> right = {}) noexcept;
 } // namespace pg::renderer::detail

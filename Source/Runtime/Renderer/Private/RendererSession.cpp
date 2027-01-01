@@ -662,7 +662,8 @@ std::uint64_t RendererSession::OverlayDeviceGeneration() const noexcept
 }
 
 Result<FrameResult> RendererSession::PresentOverlay(std::optional<SceneId> scene, const RenderView& view,
-                                                    LinearColor clearColor, const OverlayDraw& overlay) noexcept
+                                                    LinearColor clearColor, const OverlayDraw& overlay,
+                                                    std::optional<SceneId> right) noexcept
 {
     if (const auto ready = CanRender(RendererStage::kAcquire); !ready)
     {
@@ -671,7 +672,7 @@ Result<FrameResult> RendererSession::PresentOverlay(std::optional<SceneId> scene
     std::optional<detail::SceneDrawData> sceneDraw;
     if (scene)
     {
-        auto built = detail::BuildSceneDrawData(*Scenes, *scene, view);
+        auto built = detail::BuildSceneDrawData(*Scenes, *scene, view, right);
         if (built)
         {
             sceneDraw = std::move(*built);

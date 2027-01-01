@@ -3,20 +3,19 @@
 #include "BuiltinCook.h"
 #include "BuiltinCookCommand.h"
 #include "DeploymentManifest.h"
-#include "MigrationDocuments.h"
-#include "MigrationJournal.h"
 #include "NativeFramework.h"
+#include "PreviewStage.h"
 #include "StageBatch.h"
-
-// toml++ 的公共入口是聚合头。
-#include <toml++/toml.h> // IWYU pragma: keep
+#include <AuthorPolicy.h>
 
 #include <AssetAnalysisTypes.h>
 #include <AssetCookPlan.h>
 #include <AssetFileSystem.h>
 #include <AssetIdentity.h>
 #include <AssetPath.h>
+#include <AssetRegistry.h>
 #include <AssetScan.h>
+#include <AuthorProject.h>
 #include <Deployment/Entry.h>
 #include <DerivedDataKey.h>
 #include <WindowTypes.h>
@@ -112,24 +111,7 @@ constexpr std::size_t kMaxRequestBytes = 1024UZ * 1024UZ;
 
 [[nodiscard]] ddc::Result<FileRecord> CaptureFile(const fs::path& path, std::string_view prefix)
 {
-    std::error_code error;
-    auto parent = fs::canonical(path.parent_path(), error);
-    if (error)
-    {
-        return Fail(prefix, error.message(), path);
-    }
-    const auto directory = asset_tools::detail::OpenRoot(parent);
-    if (!directory)
-    {
-        return Fail(prefix, directory.error().message(), path);
-    }
-    auto file = ReadAssetInput(
-        FileRecord{
-            .MountPrefix = std::string(prefix),
-            .Root = std::move(parent),
-            .RootIdentity = (*directory)->Identity,
-        },
-        path.filename());
+    auto file = author::CaptureFile(path, prefix);
     if (!file)
     {
         return Fail(file.error(), path);
@@ -163,7 +145,52 @@ struct RequestDocument
     return root;
 }
 
-[[nodiscard]] ddc::Result<RequestDocument> LoadDocument(const fs::path& path)
+[[nodiscard]] ddc::Result<void> CheckPolicyBinding(const Json& document, const fs::path& policy, const fs::path& root,
+                                                   AssetId id, std::string_view target)
+{
+    if (document.contains("projectId") && ParseAssetId(String(Field(document, "projectId"))) != id)
+    {
+        return Fail("/projectId", "策略与项目身份不一致", policy);
+    }
+    std::error_code error;
+    if (document.contains("projectRoot") &&
+        !fs::equivalent(Path(document, "projectRoot", policy.parent_path()), root, error))
+    {
+        return Fail("/projectRoot", "策略与项目根不一致", policy);
+    }
+    if ((document.contains("target") && String(Field(document, "target")) != target) ||
+        (document.contains("targetId") && !ReadTargetId(document, policy)))
+    {
+        return Fail("/target", "Asset policy target differs from the selected platform", policy);
+    }
+    return {};
+}
+
+enum class Operation : std::uint8_t
+{
+    kStage,
+    kPreview,
+    kVerify,
+};
+
+[[nodiscard]] bool IsPreviewRequest(const Json& request, const fs::path& base)
+{
+    // 额外根可为空或省略。无额外根时仍保护预览专属目录，普通 bundle 不以策略值推断用途。
+    if (request.contains("previewRoots"))
+    {
+        return true;
+    }
+    const auto build = Path(request, "buildRoot", base).lexically_normal();
+    const auto reserved = [&](std::string_view name)
+    {
+        const auto relative = Path(request, name, base).lexically_normal().lexically_relative(build);
+        return !relative.empty() && LowerAscii(AssetPathUtf8(*relative.begin())) == "editorpreview";
+    };
+    return reserved("workRoot") || reserved("destination");
+}
+
+[[nodiscard]] ddc::Result<RequestDocument> LoadDocument(const fs::path& path, Operation operation,
+                                                        std::string_view batch)
 {
     std::error_code error;
     auto source = fs::absolute(path, error).lexically_normal();
@@ -182,6 +209,7 @@ struct RequestDocument
         return std::unexpected(std::move(document.error()));
     }
     auto root = std::move(*document);
+    bool preview = IsPreviewRequest(root, source.parent_path());
     std::optional<FileRecord> graphFile;
     if (root.contains("buildGraph"))
     {
@@ -201,6 +229,21 @@ struct RequestDocument
         {
             return std::unexpected(std::move(policyRoot.error()));
         }
+        const auto graphProject = ParseAssetId(String(Field(graph, "projectId")));
+        if (!graphProject)
+        {
+            return Fail("/buildGraph/projectId", "无效的项目身份", source);
+        }
+        if (auto binding = CheckPolicyBinding(*policyRoot, policy, Path(graph, "projectRoot", source.parent_path()),
+                                              *graphProject, String(Field(graph, "target")));
+            !binding)
+        {
+            return std::unexpected(std::move(binding.error()));
+        }
+        if (policyRoot->contains("targetId") && ReadTargetId(graph, source) != *ReadTargetId(*policyRoot, policy))
+        {
+            return Fail("/targetId", "策略与构建图目标不一致", policy);
+        }
         // 只有构建图可选择目标、工具与输出。挂载等策略路径仍相对于原始请求。
         constexpr std::array kGraphFields{
             "engineRoot", "projectRoot", "buildRoot", "destination", "workRoot",     "projectId",
@@ -214,6 +257,22 @@ struct RequestDocument
             }
             policyRoot->erase(field);
             policyRoot->emplace(field, graph.at(field));
+        }
+        // 只有预览和对应回执核验可覆盖作者策略。正式 Stage 始终按原策略执行。
+        preview = preview || IsPreviewRequest(graph, policy.parent_path());
+        if (preview && operation != Operation::kStage)
+        {
+            if (String(Field(graph, "strategy")) != "development")
+            {
+                return Fail("/buildGraph/strategy", "预览必须显式选择 development", source);
+            }
+            policyRoot->erase("strategy");
+            policyRoot->emplace("strategy", "development");
+            policyRoot->erase("previewRoots");
+            if (graph.contains("previewRoots"))
+            {
+                policyRoot->emplace("previewRoots", graph.at("previewRoots"));
+            }
         }
         policyRoot->erase("nativeFrameworks");
         if (graph.contains("nativeFrameworks"))
@@ -230,6 +289,28 @@ struct RequestDocument
         root = std::move(*policyRoot);
     }
     const auto base = source.parent_path();
+    if ((preview && operation == Operation::kStage) || (!preview && operation == Operation::kPreview))
+    {
+        return Fail("preview-assets", "预览工作区与普通 Stage 请求不能混用", source);
+    }
+    if (preview)
+    {
+        if (String(Field(root, "strategy")) != "development" || String(Field(root, "layout")) != "bundle" ||
+            Field(root, "cache").contains("analysisDirectory"))
+        {
+            return Fail("preview", "需要独立的 development/bundle 请求和宿主分析缓存", source);
+        }
+        if (root.contains("previewRoots"))
+        {
+            const auto& extra = root.at("previewRoots");
+            if (!extra.is_array() || !Field(Field(root, "cook"), "roots").is_array())
+            {
+                return Fail("/previewRoots", "预览根和已保存的入口必须是产品数组", source);
+            }
+            auto& roots = root.at("cook").at("roots");
+            roots.insert(roots.end(), extra.begin(), extra.end());
+        }
+    }
     const auto projectRoot = Path(root, "projectRoot", base);
     auto workRoot = Path(root, "workRoot", base);
     const auto strategy = String(Field(root, "strategy"));
@@ -250,42 +331,17 @@ struct RequestDocument
         return Fail("/projectId", projectId.error().Reason, source);
     }
     const auto projectPath = projectRoot / "Project.toml";
-    if (migration::Pending(projectRoot))
-    {
-        return Fail("/projectRoot", "Unfinished migration: run migrate-assets recover before staging", projectPath);
-    }
     auto projectFile = CaptureFile(projectPath, "/StageProject");
     if (!projectFile)
     {
         return std::unexpected(std::move(projectFile.error()));
     }
-    const auto projectBytes = ReadAssetInput(*projectFile, kMaxRequestBytes);
-    if (!projectBytes)
+    const auto id = author::ReadManifest(*projectFile);
+    if (!id)
     {
-        return Fail(projectBytes.error(), projectPath);
+        return Fail(id.error(), projectPath);
     }
-    // 解析 API 由 toml++ 的聚合头提供。
-    const auto project = toml::parse(*projectBytes); // NOLINT(misc-include-cleaner)
-    if (!project)
-    {
-        return Fail("[project].id", std::string(project.error().description()), projectPath);
-    }
-    const auto* section = project.table().get("project");
-    const auto* assets = project.table().get("assets");
-    if (assets != nullptr && assets->is_table())
-    {
-        for (const auto* key : migration::kLegacyRegistrations)
-        {
-            if (assets->as_table()->contains(key))
-            {
-                return Fail(std::string("assets.") + key, "Stage 不允许逐项登记", projectPath);
-            }
-        }
-    }
-    const auto* table = section == nullptr ? nullptr : section->as_table();
-    const auto* field = table == nullptr ? nullptr : table->get("id");
-    const auto id = ParseAssetId(field == nullptr ? std::string_view{} : field->value_or(std::string_view{}));
-    if (!id || *id != *projectId)
+    if (*id != *projectId)
     {
         return Fail("[project].id", "Project.toml 必须声明与请求一致的持久非零 ProjectId", projectPath);
     }
@@ -296,6 +352,15 @@ struct RequestDocument
         .Layout = layout == "bundle" ? deployment::Layout::kBundle : deployment::Layout::kDesktop,
         .Strategy = strategy == "shipping" ? CookMode::kShipping : CookMode::kDevelopment,
     };
+    if (preview && operation == Operation::kVerify)
+    {
+        if (const auto bound = BindPreviewWorkspace(expected, batch, String(Field(root, "target")),
+                                                    Path(root, "destination", base), nullptr);
+            !bound)
+        {
+            return std::unexpected(bound.error());
+        }
+    }
     return RequestDocument{
         .Path = source,
         .Root = std::move(root),
@@ -734,6 +799,38 @@ struct PolicySources
 }
 } // namespace
 
+ddc::Result<window::Settings> ReadProjectAssetSettings(const fs::path& policy, const fs::path& root, AssetId id,
+                                                       std::string_view target)
+{
+    auto file = CaptureFile(policy, "/StagePolicy");
+    if (!file)
+    {
+        return std::unexpected(std::move(file.error()));
+    }
+    auto document = ReadDocument(*file, policy);
+    if (!document)
+    {
+        return std::unexpected(std::move(document.error()));
+    }
+    const auto& base = file->Root;
+    if (auto binding = CheckPolicyBinding(*document, policy, root, id, target); !binding)
+    {
+        return std::unexpected(std::move(binding.error()));
+    }
+    window::Settings settings;
+    if (!ReadWindow(Field(*document, "window"), settings))
+    {
+        return Fail("/window", "需要有效的标题、尺寸、显示模式和 resizable", policy);
+    }
+    // 目标来自消费图，策略不得改写平台、工具或输出位置。
+    auto project = author::Decoder::Decode(std::move(*document), base, target, root, id);
+    if (!project)
+    {
+        return Fail(project.error(), policy);
+    }
+    return settings;
+}
+
 bool IsStageBatchId(std::string_view batch)
 {
     constexpr std::size_t kBatchLength = 32;
@@ -741,9 +838,9 @@ bool IsStageBatchId(std::string_view batch)
            std::ranges::all_of(batch, [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
 }
 
-ddc::Result<StageRequestIdentity> ReadStageRequestIdentity(const fs::path& path)
+ddc::Result<StageRequestIdentity> ReadStageRequestIdentity(const fs::path& path, std::string_view batch)
 {
-    auto document = LoadDocument(path);
+    auto document = LoadDocument(path, Operation::kVerify, batch);
     if (!document)
     {
         return std::unexpected(std::move(document.error()));
@@ -754,11 +851,17 @@ ddc::Result<StageRequestIdentity> ReadStageRequestIdentity(const fs::path& path)
 ddc::Result<void> WithStageRequest(const fs::path& path, std::string_view batch, const StageRequestSink& accept,
                                    CookReport* report)
 {
+    return WithStageRequest(path, batch, accept, report, nullptr);
+}
+
+ddc::Result<void> WithStageRequest(const fs::path& path, std::string_view batch, const StageRequestSink& accept,
+                                   CookReport* report, PreviewEvidence* preview)
+{
     if (!IsStageBatchId(batch))
     {
         return Fail("--batch", "需要 32 位小写十六进制批次", path);
     }
-    const auto document = LoadDocument(path);
+    const auto document = LoadDocument(path, preview != nullptr ? Operation::kPreview : Operation::kStage, batch);
     if (!document)
     {
         return std::unexpected(document.error());
@@ -806,7 +909,48 @@ ddc::Result<void> WithStageRequest(const fs::path& path, std::string_view batch,
             {
                 return Fail("/nativeFrameworks", "原生 Framework 需要桌面部署和有效的 source、path", document->Path);
             }
-            return CookStage(*document, std::move(request), accept, report);
+            if (!preview)
+            {
+                return CookStage(*document, std::move(request), accept, report);
+            }
+            if (auto bound = BindPreviewWorkspace(expected, batch, request.Cook.Settings.Target,
+                                                  request.Cook.Destination, &request.Cook.Scan.Cache.Directory);
+                !bound)
+            {
+                return bound;
+            }
+            const auto author = author::Decoder::Decode(
+                root, document->Path.parent_path(), request.Cook.Settings.Target, request.Cook.ProjectRoot,
+                *ParseAssetId(expected.Identity.ProjectId), {document->ProjectFile, document->RequestFile});
+            if (!author)
+            {
+                return Fail(author.error(), document->Path);
+            }
+            return CookStage(
+                *document, std::move(request),
+                [&](const StageRequest& stage, const StageView& view) -> ddc::Result<void>
+                {
+                    auto fingerprint = PreviewFingerprint(*author, *view.Plan.Snapshot, stage.Cook.Selection.Roots);
+                    if (!fingerprint)
+                    {
+                        return Fail(fingerprint.error(), document->Path);
+                    }
+                    preview->Fingerprint = std::move(*fingerprint);
+                    for (const auto& product : view.Products)
+                    {
+                        const auto matches = view.Plan.Snapshot->FindProduct(product.Id);
+                        if (matches.size() != 1)
+                        {
+                            return Fail("products", "预览产品缺少唯一的来源");
+                        }
+                        preview->Products.emplace(product.Id, PreviewEvidence::Product{
+                                                                  .Source = matches.front().Source->Analysis.Key,
+                                                                  .Key = product.BuildKey,
+                                                              });
+                    }
+                    return accept(stage, view);
+                },
+                report);
         });
 }
 } // namespace pg::build

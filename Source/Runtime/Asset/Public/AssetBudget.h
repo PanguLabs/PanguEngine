@@ -1,5 +1,6 @@
 #pragma once
 #include <AssetIdentityTypes.h>
+#include <AssetLoadHandle.h>
 #include <chrono>
 #include <cstdint>
 #include <map>
@@ -16,6 +17,16 @@ struct BudgetLimits
     std::map<std::string, std::uint64_t> Soft;
 };
 
+enum class ResidencyState : std::uint8_t
+{
+    kUnloaded,
+    kLoading,
+    kReady,
+    kIdle,
+    kFailed,
+    kRetiring,
+};
+
 struct AssetHolders
 {
     ProductId Id;
@@ -26,6 +37,10 @@ struct AssetHolders
     std::uint64_t Borrows{};
     bool InFlight{};
     bool Retired{};
+    ResidencyState State{};
+    std::uint64_t Generation{};
+    std::uint64_t Revision{};
+    std::vector<ProductId> Children;
 };
 
 struct AssetStats
@@ -65,5 +80,6 @@ struct AssetStats
     std::chrono::nanoseconds CommitTime{};
     std::map<std::string, std::uint64_t> Categories;
     std::vector<AssetHolders> Holders;
+    std::vector<LoadReport> Failures;
 };
 } // namespace pg::asset

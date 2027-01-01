@@ -105,7 +105,7 @@ void ObserveAssets(const app::HostAssetObservation& observation) noexcept
     std::string diagnostic;
     const DeploymentRequest request{
         .Identity = {.ProjectId = PG_STAGE_TEST_PROJECT_ID, .Target = PG_STAGE_TEST_TARGET},
-        .Entry = "current.json",
+        .Entry = "Current.json",
     };
     const auto startup = OpenStageStartup(root, request, deployment::Layout::kDesktop, {}, diagnostic);
     if (!startup)

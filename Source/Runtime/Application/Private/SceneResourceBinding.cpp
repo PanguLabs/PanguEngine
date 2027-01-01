@@ -25,7 +25,7 @@ void RecordFailure(std::optional<SceneResourceFailure>* failure, SceneResourceKi
 {
     if (failure != nullptr && !*failure)
     {
-        failure->emplace(SceneResourceFailure{.Kind = kind, .Key = key, .Cause = cause});
+        failure->emplace(SceneResourceFailure{.Kind = kind, .Key = key, .Cause = cause, .Substitutions = {}});
     }
 }
 } // namespace

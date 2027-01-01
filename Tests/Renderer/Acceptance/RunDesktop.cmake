@@ -12,6 +12,14 @@ function(
     home
 )
     file(MAKE_DIRECTORY "${cwd}")
+    set(projectArgs)
+    if(NOT project STREQUAL "")
+        if(CMAKE_HOST_WIN32)
+            set(projectArgs -Project "${project}/Project.toml")
+        else()
+            set(projectArgs --project "${project}/Project.toml")
+        endif()
+    endif()
     if(CMAKE_HOST_WIN32)
         set(observer
             powershell.exe
@@ -24,8 +32,7 @@ function(
             "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/ObserveWin32.ps1"
             -Executable
             "${host}"
-            -Project
-            "${project}/Project.toml"
+            ${projectArgs}
             -WorkingDirectory
             "${cwd}"
             -LinkMode
@@ -41,8 +48,7 @@ function(
             "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/ObserveWayland.py"
             "${host}"
             "${target}"
-            --project
-            "${project}/Project.toml"
+            ${projectArgs}
         )
         set(sceneOption --scene)
         set(colorOption --shader-color)

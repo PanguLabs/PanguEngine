@@ -3,7 +3,7 @@ include("${engineSource}/cmake/Testing/TestWorkDirectory.cmake")
 _pangu_begin_test_run("${testRoot}")
 set(source "${testRoot}/Source")
 set(origin "${engineSource}/Projects/OriginGame")
-file(COPY "${origin}/Project.toml" "${origin}/Assets" "${origin}/Shaders" "${origin}/Source"
+file(COPY "${origin}/Project.toml" "${origin}/AssetStage.json" "${origin}/Assets" "${origin}/Shaders" "${origin}/Source"
     DESTINATION "${source}")
 file(COPY "${engineSource}/Templates/PanguProject/CMakeLists.txt" DESTINATION "${source}")
 execute_process(COMMAND git -C "${engineSource}" rev-parse HEAD OUTPUT_FILE "${source}/Engine.commit" COMMAND_ERROR_IS_FATAL ANY)
@@ -20,6 +20,8 @@ execute_process(COMMAND "${CMAKE_COMMAND}" -S "${source}" -B "${graph}" -G Ninja
     "-DPANGU_ENGINE_ALLOW_LOCAL_OVERRIDE=${PANGU_ENGINE_ALLOW_LOCAL_OVERRIDE}" COMMAND_ERROR_IS_FATAL ANY)
 execute_process(COMMAND "${CMAKE_COMMAND}" --build "${graph}" --parallel "${PANGU_TEST_BUILD_JOBS}" --target OriginGameDeployGame
     COMMAND_ERROR_IS_FATAL ANY)
+file(READ "${graph}/Generated/AssetStage/Deploy/LatestReceipt.json" receipt)
+string(JSON deploymentRoot GET "${receipt}" deploymentRoot)
 if(mode STREQUAL Monolithic)
     set(executable OriginGame)
 else()
@@ -50,7 +52,7 @@ foreach(case target IN ZIP_LISTS cases targets)
             set(sceneArgs -Scene "${scene}")
         endif()
         execute_process(COMMAND powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass
-            -File "${CMAKE_CURRENT_LIST_DIR}/ObserveWin32.ps1" -Executable "${graph}/Deploy/${executable}.exe"
+            -File "${CMAKE_CURRENT_LIST_DIR}/ObserveWin32.ps1" -Executable "${deploymentRoot}/${executable}.exe"
             -WorkingDirectory "${cwd}" -LinkMode "${mode}" -Target "${target}" ${sceneArgs} -VerifyPackage
             COMMAND_ERROR_IS_FATAL ANY)
     else()
@@ -59,7 +61,7 @@ foreach(case target IN ZIP_LISTS cases targets)
             set(sceneArgs --scene "${scene}")
         endif()
         execute_process(COMMAND "${python}" "${CMAKE_CURRENT_LIST_DIR}/ObserveWayland.py"
-            "${graph}/Deploy/${executable}" "${target}" ${sceneArgs}
+            "${deploymentRoot}/${executable}" "${target}" ${sceneArgs}
             WORKING_DIRECTORY "${cwd}" COMMAND_ERROR_IS_FATAL ANY)
     endif()
 endforeach()

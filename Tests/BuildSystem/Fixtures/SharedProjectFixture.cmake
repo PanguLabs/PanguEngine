@@ -148,7 +148,7 @@ file(
 file(WRITE "${legacyProjectBinary}/legacy-state" "旧构建状态\n")
 
 function(_pangu_require_shared_project_tree)
-    foreach(file IN ITEMS CMakeCache.txt build.ninja compile_commands.json Project.run.json)
+    foreach(file IN ITEMS CMakeCache.txt build.ninja compile_commands.json ProjectRun.json)
         if(NOT EXISTS "${projectBinary}/${file}")
             message(FATAL_ERROR "Missing ${testKind} file in the external Native build tree: ${file}")
         endif()

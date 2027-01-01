@@ -8,10 +8,12 @@
 #include <EcsModule.h>
 #include <EngineHost.h>
 #include <GameEntry.h>
+#include <InputAssets.h>
 #include <InputModule.h>
 #include <ModuleError.h>
 #include <ModuleManager.h>
 #include <RendererModule.h>
+#include <SceneContentTypes.h>
 #include <WindowModule.h>
 #include <android/asset_manager.h>
 #include <android/log.h>
@@ -22,6 +24,7 @@
 #include <expected>
 #include <jni.h>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -44,9 +47,6 @@
 #include <algorithm>
 #include <cstdint>
 #include <format>
-#else
-#include "GameSceneRecipe.h"
-#include <SceneContentTypes.h>
 #endif
 #ifdef PG_PROJECT_STATIC_CATALOG
 #include <GeneratedModuleCatalog.h>
@@ -290,70 +290,6 @@ void LogStage(const project::LoadedStage& loaded, std::string_view scene, std::s
         __android_log_write(ANDROID_LOG_INFO, kLogTag, mapping.c_str());
     }
 }
-#else
-[[nodiscard]] Result<std::string> ReadActivitySceneFile(AAssetManager* manager, const std::string& member)
-{
-    if (manager == nullptr)
-    {
-        return project::SceneRecipeError();
-    }
-    const auto path = "CompiledAssets/" + member;
-    const std::unique_ptr<AAsset, decltype(&AAsset_close)> asset{
-        AAssetManager_open(manager, path.c_str(), AASSET_MODE_STREAMING), AAsset_close};
-    if (!asset)
-    {
-        return project::SceneRecipeError();
-    }
-    const auto length = AAsset_getLength64(asset.get());
-    if (length <= 0 || std::cmp_greater(length, scene::kMaxSceneRecipeBytes))
-    {
-        return project::SceneRecipeError();
-    }
-    std::string bytes(static_cast<std::size_t>(length), '\0');
-    std::size_t offset{};
-    while (offset < bytes.size())
-    {
-        const auto count = AAsset_read(asset.get(), &bytes.at(offset), bytes.size() - offset);
-        if (count <= 0)
-        {
-            return project::SceneRecipeError();
-        }
-        offset += static_cast<std::size_t>(count);
-    }
-    return bytes;
-}
-
-[[nodiscard]] Result<std::vector<std::byte>> ReadActivityInputFile(AAssetManager* manager, std::string_view member)
-{
-    const auto invalid = std::unexpected(module::MakeModuleError(module::ModuleError::kInvalidState));
-    if (manager == nullptr)
-    {
-        return invalid;
-    }
-    // LoadRecipes 在调用读取器前核对成员名，Recipe 名必须由映射 ID 派生。
-    const auto path = "CompiledAssets/" + std::string{member};
-    const std::unique_ptr<AAsset, decltype(&AAsset_close)> asset{
-        AAssetManager_open(manager, path.c_str(), AASSET_MODE_STREAMING), AAsset_close};
-    if (!asset)
-    {
-        return invalid;
-    }
-    const auto length = AAsset_getLength64(asset.get());
-    std::vector<std::byte> bytes;
-    if (length <= 0 || std::cmp_greater(length, bytes.max_size()))
-    {
-        return invalid;
-    }
-    bytes.resize(static_cast<std::size_t>(length));
-    if (const auto status =
-            project::ReadMobileInputBytes(bytes, [&](std::span<std::byte> remaining)
-                                          { return AAsset_read(asset.get(), remaining.data(), remaining.size()); });
-        !status)
-    {
-        return std::unexpected(status.error());
-    }
-    return bytes;
-}
 #endif
 
 Status RunAndroidProject(const ANativeActivity& activity, GraphicsApplicationPlatform& platform) noexcept
@@ -374,27 +310,6 @@ Status RunAndroidProject(const ANativeActivity& activity, GraphicsApplicationPla
     {
         return std::unexpected(stageView.error());
     }
-#else
-    auto assets = GameAssets();
-    std::string assetRoot{"CompiledAssets"};
-    const auto loadedRecipe =
-        project::ReadGameSceneRecipe(assets, *scene, [&](const std::string& member)
-                                     { return ReadActivitySceneFile(activity.assetManager, member); });
-    if (!loadedRecipe)
-    {
-        return std::unexpected(loadedRecipe.error());
-    }
-    std::string diagnostic;
-    const auto loadedMappings = project::ReadMobileInput(
-        GameInputSettings(),
-        [&](std::string_view member) { return ReadActivityInputFile(activity.assetManager, member); }, diagnostic);
-    if (!loadedMappings)
-    {
-        __android_log_write(ANDROID_LOG_ERROR, "PanguApplication", diagnostic.c_str());
-        return std::unexpected(loadedMappings.error());
-    }
-    const auto& recipe = *loadedRecipe;
-    const auto& mappings = *loadedMappings;
 #endif
     std::vector<module::ModuleLoadCandidate> modules;
 #ifdef PG_PROJECT_STATIC_CATALOG
@@ -462,18 +377,19 @@ Status RunAndroidProject(const ANativeActivity& activity, GraphicsApplicationPla
         OriginObservation observation{**session};
         BindMobileObservation(&observation);
 #endif
-        auto assets = std::move(stage->AssetFiles);
-        auto assetRoot = std::move(stage->AssetRoot);
         const auto& recipe = stage->Loaded.Recipe;
         const auto& mappings = stage->Loaded.Mappings;
+#else
+        const std::optional<scene::SceneRecipe> recipe;
+        const input::MappingBundle mappings;
 #endif
         return RunActivityEntry(host, kGameModule, kGameName, *scene, platform,
                                 {
                                     .ProjectName = std::string{kGameName},
                                     .ShaderFiles = GameShaders(),
-                                    .AssetRoot = std::move(assetRoot),
-                                    .AssetFiles = std::move(assets),
 #ifdef PG_PROJECT_STAGE_STARTUP
+                                    .AssetRoot = std::move(stage->AssetRoot),
+                                    .AssetFiles = std::move(stage->AssetFiles),
                                     .RequireSceneShaders = stage->RequiresSceneShaders(),
 #endif
                                 },

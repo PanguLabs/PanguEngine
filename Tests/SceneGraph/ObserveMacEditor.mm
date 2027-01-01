@@ -5,6 +5,7 @@
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <iostream>
 #include <iterator>
 #include <limits>
 #include <span>
@@ -343,7 +344,7 @@ public:
         environment[@"PANGU_EDITOR_LAYOUT_PATH"] = [home stringByAppendingPathComponent:@"layout.ini"];
         environment[@"PANGU_TRACE_MAC_GAMEPAD"] = @"1";
         return FreshDirectory(Directory) &&
-               Product.Start(executable, @[ @"--project", project, @"--edit-scene", @"Scenes/origin.scene.json" ],
+               Product.Start(executable, @[ @"--project", project, @"--edit-scene", @"/Game/Scenes/origin.scene" ],
                              Directory, environment) &&
                View.Bind(Title);
     }
@@ -734,7 +735,7 @@ bool InspectEditor(NSArray<NSString*>* args) API_AVAILABLE(macos(14.0))
         return false;
     }
     NSString* const source = project.stringByDeletingLastPathComponent;
-    NSString* const scene = [source stringByAppendingPathComponent:@"Assets/Scenes/origin.scene.json"];
+    NSString* const scene = [source stringByAppendingPathComponent:@"Assets/Scenes/origin.scene"];
     const auto read = [&] { return [NSData dataWithContentsOfFile:scene]; };
     NSData* const original = read();
     EditorRun editor{[evidence stringByAppendingPathComponent:@"Editor"]};
@@ -761,7 +762,7 @@ bool InspectEditor(NSArray<NSString*>* args) API_AVAILABLE(macos(14.0))
         !editor.Record(@"save-error", "把门的 X 改为 0.14 并保存，核对错误提示。关闭提示，保留编辑和窗口。",
                        @[ @"save_error", @"unsaved_edit" ]) ||
         [blocker.OriginalScene(scene) isEqualToData:saved] == NO ||
-        [editor.Log() containsString:@"Scene save failed [Scenes/origin.scene.json]"] == NO || !blocker.Restore() ||
+        [editor.Log() containsString:@"Scene save failed [/Game/scenes/origin.scene]"] == NO || !blocker.Restore() ||
         !editor.Record(@"save-repair", "路径已恢复。再次保存，核对无错误并保留 X=0.14。", @[ @"saved_position" ]) ||
         !DoorAt(read(), 0.14))
     {
@@ -800,6 +801,50 @@ bool InspectEditor(NSArray<NSString*>* args) API_AVAILABLE(macos(14.0))
                            @[ @"layout", @"scene", @"reference_position", @"door_position" ]) &&
            [read() isEqualToData:repaired] == YES && reopened.Close();
 }
+// 由本观察器创建和回收子进程，Python 通过 stdin 请求单张截图。
+int ObserveAssets(NSArray<NSString*>* args) API_AVAILABLE(macos(14.0))
+{
+    Child child;
+    Observer view(child);
+    const bool editor = [args[2] isEqualToString:@"editor"] == YES;
+    NSString* const title = editor ? @"Pangu Scene Editor" : @"OriginGame";
+    NSString* const directory = NSFileManager.defaultManager.currentDirectoryPath;
+    if (!child.Start(args[3], [args subarrayWithRange:NSMakeRange(4, args.count - 4)], directory,
+                     NSProcessInfo.processInfo.environment) ||
+        !view.Bind(title))
+    {
+        return EXIT_FAILURE;
+    }
+    const auto respond = [&]
+    {
+        std::println("{} {}", child.Pid(), view.TargetWindow().Id);
+        std::fflush(stdout);
+    };
+    respond();
+    std::string name;
+    while (std::getline(std::cin, name))
+    {
+        if (name.empty() || name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-") != std::string::npos)
+        {
+            return EXIT_FAILURE;
+        }
+        const auto shot = view.Capture(title);
+        NSString* const path =
+            [directory stringByAppendingPathComponent:[NSString stringWithFormat:@"%s.png", name.c_str()]];
+        if (!shot.Image || !PublishPng(shot.Image.get(), path,
+                                       [&]
+                                       {
+                                           return shot.Focus && shot.Focus->Unchanged() &&
+                                                  RequireForeground(child, shot.Captured, title) != nullptr;
+                                       }))
+        {
+            return EXIT_FAILURE;
+        }
+        respond();
+    }
+    return WaitUntil(Clock::now() + 45s, [&] { return !child.Running(); }) && child.ExitedNormally() ? EXIT_SUCCESS
+                                                                                                     : EXIT_FAILURE;
+}
 } // namespace
 
 int main()
@@ -814,6 +859,14 @@ int main()
         if (args.count == 2 && [args[1] isEqualToString:@"--preflight"] == YES)
         {
             return Preflight() ? EXIT_SUCCESS : 77;
+        }
+        if (args.count >= 5 && [args[1] isEqualToString:@"--asset-observe"] == YES && Preflight())
+        {
+            if (@available(macOS 14.0, *))
+            {
+                return ObserveAssets(args);
+            }
+            return EXIT_FAILURE;
         }
         if (args.count != 5 || !Preflight())
         {

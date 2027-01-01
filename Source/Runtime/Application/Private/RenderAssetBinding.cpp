@@ -10,6 +10,7 @@
 #include <AssetLoadHandle.h>
 #include <AssetLoader.h>
 #include <AssetManager.h>
+#include <AssetRecipeEnvelope.h>
 #include <AssetRef.h>
 #include <AssetSource.h>
 #include <RenderAssets.h>
@@ -205,7 +206,7 @@ const asset::LoadReport* RenderAssetBinding::TakeNewFailure() noexcept
     {
         return nullptr;
     }
-    auto& candidate = pending->second;
+    auto& candidate = pending->second.Geometry.Failure ? pending->second.Geometry : pending->second.Resources;
     if (!candidate.Failure || candidate.Reported)
     {
         return nullptr;
@@ -264,23 +265,23 @@ Status RenderAssetBinding::BeginSync()
     return {};
 }
 
-Status RenderAssetBinding::Claim(Candidate& pending, std::uint64_t entity)
+Status RenderAssetBinding::Claim(Candidate& pending, RequestState& state, std::uint64_t entity)
 {
-    if (pending.Failure && pending.Failure->Failure)
+    if (state.Failure && state.Failure->Failure)
     {
-        return std::unexpected(*pending.Failure->Failure);
+        return std::unexpected(*state.Failure->Failure);
     }
-    if (!pending.Request)
+    if (!state.Request)
     {
         return {};
     }
-    if (!pending.Request->IsComplete())
+    if (!state.Request->IsComplete())
     {
         return Reject(renderer::RendererError::kBusy);
     }
-    auto request = std::move(pending.Request);
+    auto request = std::move(state.Request);
     std::array<asset::LoadReport, 2> items;
-    for (std::size_t i = 0; i < pending.Count; ++i)
+    for (std::size_t i = 0; i < state.Count; ++i)
     {
         auto item = request->InspectItem(i);
         if (!item)
@@ -292,16 +293,19 @@ Status RenderAssetBinding::Claim(Candidate& pending, std::uint64_t entity)
             const auto cause = *item->Failure;
             // 共享的恢复请求只有一个入口位置。每个实体保存自己的位置及管理器给出的真实失败链。
             item->Requested.Origin = Origin(entity, item->Requested.Kind);
-            pending.Failure = std::move(*item);
-            pending.Reported = false;
-            pending.Held.SoftTexture = {};
+            state.Failure = std::move(*item);
+            state.Reported = false;
+            if (state.Failure->Requested.Kind != "Mesh")
+            {
+                pending.Held.SoftTexture = {};
+            }
             return std::unexpected(cause);
         }
         items.at(i) = std::move(*item);
     }
 
     // 普通冷读可能是两个入口。Retry 总是单个入口，不能从已持有的其他资源推断类型。
-    for (std::size_t i = 0; i < pending.Count; ++i)
+    for (std::size_t i = 0; i < state.Count; ++i)
     {
         const auto claim = [&]<class T>(asset::AssetHandle<T>& handle) -> Status
         {
@@ -338,13 +342,41 @@ Status RenderAssetBinding::Claim(Candidate& pending, std::uint64_t entity)
 
 Status RenderAssetBinding::Load(asset::AssetManager& manager, Candidate& pending)
 {
+    if (!Preview)
+    {
+        return LoadRole(manager, pending, pending.Resources, Role::kPair);
+    }
+    const auto geometry = LoadRole(manager, pending, pending.Geometry, Role::kMesh);
+    const auto material = LoadRole(manager, pending, pending.Resources, Role::kMaterial);
+    if (pending.Geometry.Request || pending.Resources.Request)
+    {
+        return Reject(renderer::RendererError::kBusy);
+    }
+    if (!material && !pending.Resources.Failure)
+    {
+        return material;
+    }
+    return !geometry ? geometry : material;
+}
+
+Status RenderAssetBinding::LoadRole(asset::AssetManager& manager, Candidate& pending, RequestState& state, Role role)
+{
     if (!Client)
     {
         return Reject(renderer::RendererError::kInvalidState);
     }
     const auto matches = [&](const MaterialAsset& material)
     { return material.Load == asset::LoadPolicy::kSoft && pending.SoftTarget == material.BaseColor.GetProductId(); };
-    if (pending.SoftTarget && pending.Held.Material && (pending.Request || pending.Failure))
+    if (role == Role::kMaterial && pending.SoftTarget && state.Failure && !pending.Held.Material)
+    {
+        // 上帧绘制的是旧绑定，当前材质可能已被新批次改绑到另一个 Soft 目标。
+        auto current = asset::AssetRef<MaterialAsset>(pending.Held.MaterialId).Get(manager);
+        if (current && *current)
+        {
+            pending.Held.Material = std::move(*current);
+        }
+    }
+    if (role != Role::kMesh && pending.SoftTarget && pending.Held.Material && (state.Request || state.Failure))
     {
         const auto material = pending.Held.Material.Borrow();
         if (!material)
@@ -353,28 +385,31 @@ Status RenderAssetBinding::Load(asset::AssetManager& manager, Candidate& pending
         }
         if (!matches(**material))
         {
-            pending.Request.reset();
-            pending.Failure.reset();
+            state.Request.reset();
+            state.Failure.reset();
             pending.Held.SoftTexture = {};
             pending.SoftTarget.reset();
         }
     }
-    const auto claimed = Claim(pending, Current);
-    if (pending.Request)
+    const auto claimed = Claim(pending, state, Current);
+    if (state.Request)
     {
         return claimed;
     }
-    const bool approved = pending.Failure && pending.ApprovedRetries.contains(pending.Failure->Attempt);
-    pending.ApprovedRetries.clear();
+    const bool approved = state.Failure && state.ApprovedRetries.contains(state.Failure->Attempt);
+    state.ApprovedRetries.clear();
     if (!claimed)
     {
-        if (!pending.Failure)
+        if (!state.Failure)
         {
             return claimed;
         }
         // 上次建立材质后实例提交仍可能失败。只允许用原件的持有进入下一次解析。
-        pending.Held.SoftTexture = {};
-        const auto& failure = *pending.Failure;
+        if (role != Role::kMesh)
+        {
+            pending.Held.SoftTexture = {};
+        }
+        const auto& failure = *state.Failure;
         if (!manager.ShouldRefreshFailure(failure))
         {
             if (!approved)
@@ -387,12 +422,12 @@ Status RenderAssetBinding::Load(asset::AssetManager& manager, Candidate& pending
             {
                 return std::unexpected(retry.error());
             }
-            pending.Failure.reset();
-            pending.Request = std::make_shared<asset::AssetLoadHandle>(std::move(*retry));
-            pending.Count = 1;
+            state.Failure.reset();
+            state.Request = std::make_shared<asset::AssetLoadHandle>(std::move(*retry));
+            state.Count = 1;
             return Reject(renderer::RendererError::kBusy);
         }
-        pending.Failure.reset();
+        state.Failure.reset();
     }
     auto& held = pending.Held;
     std::array<asset::LoadSpec, 2> cold;
@@ -419,32 +454,38 @@ Status RenderAssetBinding::Load(asset::AssetManager& manager, Candidate& pending
         }
         return {};
     };
-    if (auto ready = acquire(held.MeshId, held.Mesh); !ready)
+    if (role != Role::kMaterial)
     {
-        return ready;
-    }
-    if (auto ready = acquire(held.MaterialId, held.Material); !ready)
-    {
-        return ready;
-    }
-    if (held.Material && held.Mesh)
-    {
-        const auto material = held.Material.Borrow();
-        if (!material)
+        if (auto ready = acquire(held.MeshId, held.Mesh); !ready)
         {
-            return std::unexpected(material.error());
+            return ready;
         }
-        // 显式恢复可能在旧材质已释放后交付纹理，此时只认重新取得的父材质。
-        if (held.SoftTexture && !matches(**material))
+    }
+    if (role != Role::kMesh)
+    {
+        if (auto ready = acquire(held.MaterialId, held.Material); !ready)
         {
-            held.SoftTexture = {};
+            return ready;
         }
-        if ((*material)->Load == asset::LoadPolicy::kSoft)
+        if (held.Material && (held.Mesh || role == Role::kMaterial))
         {
-            pending.SoftTarget = (*material)->BaseColor.GetProductId();
-            if (auto ready = acquire(*pending.SoftTarget, held.SoftTexture); !ready)
+            const auto material = held.Material.Borrow();
+            if (!material)
             {
-                return ready;
+                return std::unexpected(material.error());
+            }
+            // 显式恢复可能在旧材质已释放后交付纹理，此时只认重新取得的父材质。
+            if (held.SoftTexture && !matches(**material))
+            {
+                held.SoftTexture = {};
+            }
+            if ((*material)->Load == asset::LoadPolicy::kSoft)
+            {
+                pending.SoftTarget = (*material)->BaseColor.GetProductId();
+                if (auto ready = acquire(*pending.SoftTarget, held.SoftTexture); !ready)
+                {
+                    return ready;
+                }
             }
         }
     }
@@ -457,8 +498,8 @@ Status RenderAssetBinding::Load(asset::AssetManager& manager, Candidate& pending
     {
         return std::unexpected(load.error());
     }
-    pending.Request = std::make_shared<asset::AssetLoadHandle>(std::move(*load));
-    pending.Count = count;
+    state.Request = std::make_shared<asset::AssetLoadHandle>(std::move(*load));
+    state.Count = count;
     return Reject(renderer::RendererError::kBusy);
 }
 
@@ -543,6 +584,81 @@ Result<renderer::MaterialId> RenderAssetBinding::PrepareMaterial(renderer::Rende
     return *created;
 }
 
+bool RenderAssetBinding::UsePlaceholder(const HostAssetAccess& access, Candidate& pending, const Lease* previous,
+                                        std::optional<asset::ProductId>& substitute) const
+{
+    // 失败角色仅复用真实旧持有或常驻默认项。另一角色已完成时必须能独立上屏。
+    const auto& defaults = access.GetDefaults();
+    const auto& manager = *access.Manager();
+    Lease lease{
+        .MeshId = pending.Held.MeshId,
+        .MaterialId = pending.Held.MaterialId,
+        .Mesh = std::move(pending.Held.Mesh),
+        .Material = std::move(pending.Held.Material),
+        .SoftTexture = std::move(pending.Held.SoftTexture),
+    };
+    if (pending.Geometry.Failure)
+    {
+        const bool keep = previous != nullptr && !previous->DefaultMesh;
+        const auto id = keep ? std::optional{previous->MeshId} : defaults.PreviewMesh(lease.MeshId);
+        if (!id)
+        {
+            return false;
+        }
+        auto mesh = asset::AssetRef<MeshAsset>(*id).Get(manager);
+        if (!mesh || !*mesh)
+        {
+            return false;
+        }
+        lease.MeshId = *id;
+        lease.Mesh = std::move(*mesh);
+        lease.DefaultMesh = !keep;
+    }
+    if (pending.Resources.Failure)
+    {
+        const auto& report = *pending.Resources.Failure;
+        // 纹理替代由所有使用该材质的实体共享，组提交或跨场景恢复会就地更新此槽。
+        const bool keep =
+            previous != nullptr && !previous->DefaultMaterial && !Materials.at(previous->MaterialId).FallbackFor;
+        if (!keep && pending.SoftTarget == report.Id && lease.Material)
+        {
+            substitute = defaults.Substitute(report.Id, true);
+        }
+        if (!substitute)
+        {
+            const auto id = keep ? std::optional{previous->MaterialId} : defaults.PreviewMaterial(lease.MaterialId);
+            if (!id)
+            {
+                return false;
+            }
+            auto material = asset::AssetRef<MaterialAsset>(*id).Get(manager);
+            if (!material || !*material)
+            {
+                return false;
+            }
+            lease.MaterialId = *id;
+            lease.Material = std::move(*material);
+            lease.DefaultMaterial = !keep;
+            const auto parent = lease.Material.Borrow();
+            if (!parent)
+            {
+                return false;
+            }
+            if ((*parent)->Load == asset::LoadPolicy::kSoft)
+            {
+                auto texture = (*parent)->BaseColor.Get(manager);
+                if (!texture || !*texture)
+                {
+                    return false;
+                }
+                lease.SoftTexture = std::move(*texture);
+            }
+        }
+    }
+    pending.Placeholder = std::move(lease);
+    return true;
+}
+
 Result<renderer::InstanceDesc> RenderAssetBinding::Resolve(renderer::RendererSession& session, renderer::SceneId scene,
                                                            const scene::SceneRenderable& renderable,
                                                            const scene::AffineTransform& transform,
@@ -574,13 +690,15 @@ Result<renderer::InstanceDesc> RenderAssetBinding::Resolve(renderer::RendererSes
     const auto current = [&]
     {
         return renderer::InstanceDesc{
-            .Mesh = Meshes.at(meshId),
-            .Material = Materials.at(materialId).Id,
+            .Mesh = Meshes.at(active->second.MeshId),
+            .Material = Materials.at(active->second.MaterialId).Id,
             .World = *world,
         };
     };
     if (displayed && !Materials.at(materialId).FallbackFor)
     {
+        active->second.DefaultMesh = false;
+        active->second.DefaultMaterial = false;
         Pending.erase(Current);
         return current();
     }
@@ -593,51 +711,84 @@ Result<renderer::InstanceDesc> RenderAssetBinding::Resolve(renderer::RendererSes
         pending.Held.MaterialId = materialId;
     }
     std::optional<asset::ProductId> substitute;
+    pending.Placeholder.reset();
     if (const auto loaded = Load(*access->Manager(), pending); !loaded)
     {
-        pending.Seen = pending.Request || pending.Failure.has_value();
-        if (pending.Failure && failure != nullptr && !*failure)
-        {
-            failure->emplace(SceneResourceFailure{
-                .Kind = FailureKind(*pending.Failure),
-                .Key = pending.Failure->Member,
-                .Cause = loaded.error(),
-                .Report = pending.Failure,
-            });
-        }
-        if (pending.Failure && pending.SoftTarget == pending.Failure->Id && MissingTexture(*pending.Failure))
-        {
-            substitute = access->GetDefaults().Substitute(pending.Failure->Id);
-        }
-        if (pending.Failure && (displayed || !substitute))
-        {
-            pending.Held.Mesh = {};
-            pending.Held.Material = {};
-        }
-        if (!substitute)
+        const auto& report = pending.Failure();
+        pending.Seen = pending.Resources.Request || pending.Geometry.Request || report.has_value();
+        if (!report || pending.Resources.Request || pending.Geometry.Request || report->Failure != loaded.error())
         {
             return std::unexpected(loaded.error());
         }
-        if (displayed)
+        if (failure != nullptr && !*failure)
         {
-            return current();
+            failure->emplace(SceneResourceFailure{
+                .Kind = FailureKind(*report),
+                .Key = report->Member,
+                .Cause = loaded.error(),
+                .Report = report,
+                .Substitutions = {},
+            });
+            if (Preview && (*failure)->Key.empty())
+            {
+                const auto& id = report->Id;
+                (*failure)->Key = std::format("{}:{}", deployment::recipe::IdText(id.Asset.Bytes), id.SubId);
+            }
+        }
+        if (Preview)
+        {
+            const auto* previous = active == Active.end() ? nullptr : &active->second;
+            if (previous != nullptr && !previous->DefaultMesh && !previous->DefaultMaterial &&
+                !Materials.at(previous->MaterialId).FallbackFor)
+            {
+                // 两项都是真实旧绑定时保护整幅画面，等待新组合就绪。
+                pending.Held.Mesh = {};
+                pending.Held.Material = {};
+                pending.Held.SoftTexture = {};
+                return current();
+            }
+            if (!UsePlaceholder(*access, pending, previous, substitute))
+            {
+                return std::unexpected(loaded.error());
+            }
+        }
+        else
+        {
+            if (pending.SoftTarget == report->Id && MissingTexture(*report))
+            {
+                substitute = access->GetDefaults().Substitute(report->Id);
+            }
+            if (displayed || !substitute)
+            {
+                pending.Held.Mesh = {};
+                pending.Held.Material = {};
+            }
+            if (!substitute)
+            {
+                return std::unexpected(loaded.error());
+            }
+            if (displayed)
+            {
+                return current();
+            }
         }
     }
-    auto slot = Meshes.find(meshId);
+    auto& held = pending.Placeholder ? *pending.Placeholder : pending.Held;
+    auto slot = Meshes.find(held.MeshId);
     if (slot == Meshes.end())
     {
-        auto borrowed = pending.Held.Mesh.Borrow();
+        auto borrowed = held.Mesh.Borrow();
         if (!borrowed)
         {
             return std::unexpected(borrowed.error());
         }
         const auto pin = Pin(std::move(*borrowed));
-        const auto loaded = session.LoadMesh(scene, Input(**pin, pin), MeshSource(Access, meshId));
+        const auto loaded = session.LoadMesh(scene, Input(**pin, pin), MeshSource(Access, held.MeshId));
         if (!loaded)
         {
             return std::unexpected(loaded.error());
         }
-        slot = Meshes.emplace(meshId, *loaded).first;
+        slot = Meshes.emplace(held.MeshId, *loaded).first;
     }
     if (substitute)
     {
@@ -646,9 +797,9 @@ Result<renderer::InstanceDesc> RenderAssetBinding::Resolve(renderer::RendererSes
         {
             return Reject(renderer::RendererError::kInvalidState);
         }
-        pending.Held.SoftTexture = std::move(*ready);
+        held.SoftTexture = std::move(*ready);
     }
-    const auto bound = PrepareMaterial(session, scene, pending.Held, substitute);
+    const auto bound = PrepareMaterial(session, scene, held, substitute);
     if (!bound)
     {
         pending.Held.SoftTexture = {};
@@ -667,13 +818,14 @@ void RenderAssetBinding::Commit(std::uint64_t entity, bool typed)
     else if (const auto candidate = Pending.find(entity); candidate != Pending.end())
     {
         auto& pending = candidate->second;
-        if (pending.Held.Material)
+        auto& held = pending.Placeholder ? *pending.Placeholder : pending.Held;
+        if (held.Material)
         {
-            Active.insert_or_assign(entity, std::move(pending.Held));
+            Active.insert_or_assign(entity, std::move(held));
             VisibilityChanged = true;
         }
         // 替代只提交显示持有，失败凭证仍归原请求，可供同源重试或接纳新批次后重查。
-        if (!pending.Failure)
+        if (!pending.Failure())
         {
             Pending.erase(candidate);
         }

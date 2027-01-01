@@ -1,8 +1,10 @@
+#include "Fixtures/Docking/DockingComparison.h"
 #include "Fixtures/Docking/DockingProject.h"
 #include "Fixtures/Docking/DockingSnapshot.h"
 
 #include <EcsError.h>
 #include <EcsModule.h>
+#include <EditorAssetIndex.h>
 #include <EngineHost.h>
 #include <HostOperation.h>
 #include <HostStartupConfig.h>
@@ -69,12 +71,22 @@ TEST(ProjectScene, PackagedGameMatchesHeadlessWorldAndEditor)
     ASSERT_FALSE(cookedGameValues.empty());
     EXPECT_EQ(std::ranges::count(cookedGameValues, '\n'), 7);
     EXPECT_TRUE(cookedGameValues.contains("nullable=- required=/110/210/301"));
-    EXPECT_TRUE(cookedGameValues.contains("mesh=Meshes/wall.gltf material=Textures/tile.png"));
-    EXPECT_TRUE(cookedGameValues.contains("mesh=Meshes/wall.gltf material=Textures/brick.png"));
+    EXPECT_TRUE(
+        cookedGameValues.contains("mesh=00000000000000000000000000004000 material=00000000000000000000000000006001"));
+    EXPECT_TRUE(
+        cookedGameValues.contains("mesh=00000000000000000000000000004000 material=00000000000000000000000000006000"));
     EXPECT_TRUE(cookedGameValues.contains("dock-control=live"));
 
-    const auto recipe = DecodeRecipe(ReadBytes("../Game/CompiledAssets/Scenes/dock.scene.recipe"));
-    ASSERT_TRUE(recipe);
+    editor::EditorAssetIndex index;
+    auto schema = DecodeProjectSceneSchema(ReadBytes("Assets/Scenes/Project.schema"));
+    ASSERT_TRUE(schema);
+    editor::SceneWorkspace workspace(std::move(*schema));
+    ASSERT_NO_FATAL_FAILURE(RegisterDocking(workspace, index));
+    const auto composed = workspace.Preview(kDockAsset);
+    ASSERT_TRUE(composed.Issues.empty());
+    SceneRecipe recipe;
+    ASSERT_NO_FATAL_FAILURE(ReadDockingRecipe(ReadBytes("Docking.recipe"), recipe));
+    ASSERT_EQ(recipe, composed.Recipe);
     engine::EngineHost host;
     engine::HostOperationReport report;
     const std::array queries{ecs::QueryEcsModule, QueryDockingModule};
@@ -93,7 +105,7 @@ TEST(ProjectScene, PackagedGameMatchesHeadlessWorldAndEditor)
     const auto access = ecs::AcquireWorld(host, *scope);
     ASSERT_TRUE(access);
     ASSERT_TRUE(PrepareSceneWorld(host, kDockingModule, *scope));
-    const auto bindings = ResolveSceneBindings(host, kDockingModule, *scope, *recipe);
+    const auto bindings = ResolveSceneBindings(host, kDockingModule, *scope, recipe);
     ASSERT_TRUE(bindings);
 
     SceneReport contentReport;
@@ -103,7 +115,7 @@ TEST(ProjectScene, PackagedGameMatchesHeadlessWorldAndEditor)
         BindDockingComponents(**world);
         auto& graph = (*world)->Scenes();
         std::vector<InstanceBinding> instances;
-        EXPECT_FALSE(LoadSceneRecipe(graph, *recipe, instances, contentReport));
+        EXPECT_FALSE(LoadSceneRecipe(graph, recipe, instances, contentReport));
         ASSERT_EQ(contentReport.Issues.size(), 1U);
         EXPECT_EQ(contentReport.Issues.front().Reason, ContentIssueReason::kUnresolvedReference);
         EXPECT_EQ(contentReport.Issues.front().Path, "dock-control");
@@ -117,13 +129,13 @@ TEST(ProjectScene, PackagedGameMatchesHeadlessWorldAndEditor)
                 extra.Placement.push_back(PlacementId{.Low = 0xd13});
             }
             invalid.push_back(std::move(extra));
-            const auto loaded = LoadSceneRecipe(graph, *recipe, instances, contentReport, invalid);
+            const auto loaded = LoadSceneRecipe(graph, recipe, instances, contentReport, invalid);
             ASSERT_FALSE(loaded);
             EXPECT_EQ(loaded.error(), ecs::MakeEcsError(ecs::EcsError::kInvalidSceneBinding));
             EXPECT_EQ(contentReport.Placements, invalid.back().Placement);
             EXPECT_TRUE(instances.empty());
         }
-        ASSERT_TRUE(LoadSceneRecipe(graph, *recipe, instances, contentReport, *bindings));
+        ASSERT_TRUE(LoadSceneRecipe(graph, recipe, instances, contentReport, *bindings));
         ASSERT_EQ(instances.size(), 1U);
         const auto headlessWorldValues =
             ReadDockingSnapshot(**world, [&](const auto& key) { return graph.Find(instances.front().Instance, key); });
@@ -133,12 +145,6 @@ TEST(ProjectScene, PackagedGameMatchesHeadlessWorldAndEditor)
     ASSERT_TRUE(host.BeginCloseScope(*context, report));
     ASSERT_TRUE(host.TryFinishCloseScope(*context, report));
 
-    auto schema = DecodeProjectSceneSchema(ReadBytes("Assets/Scenes/project.schema.json"));
-    ASSERT_TRUE(schema);
-    editor::SceneWorkspace workspace(std::move(*schema));
-    ASSERT_TRUE(workspace.Register(kDockAsset, "Assets/Scenes/dock.scene.json"));
-    ASSERT_TRUE(workspace.Register(kShipAsset, "Assets/Prefabs/ship.prefab.json"));
-    ASSERT_TRUE(workspace.Register(kEngineAsset, "Assets/Prefabs/engine.prefab.json"));
     editor::ScenePlaySession editor;
     ASSERT_TRUE(editor.OpenPreview(host, workspace, kDockAsset, contentReport, kDockingModule));
     ASSERT_TRUE(contentReport.Issues.empty());

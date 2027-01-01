@@ -215,6 +215,8 @@ public:
     // 产品的可用性仍须检查归属源的状态。
     [[nodiscard]] std::span<const FileRecord* const> FindFile(std::string_view key) const;
     [[nodiscard]] std::span<const FileRecord> ObservedFiles() const { return Files; }
+    // 包括没有资产记录的挂载成员，供交付边界复核本次扫描的完整集合。
+    [[nodiscard]] std::span<const ScanMember> ObservedMembers() const { return Members; }
     [[nodiscard]] const RegistrySource* FindSourceAt(std::string_view key) const;
     [[nodiscard]] std::span<const RegistrySource* const> FindSource(AssetId id) const;
     [[nodiscard]] std::span<const RegistryProduct> FindProduct(ProductId id) const;

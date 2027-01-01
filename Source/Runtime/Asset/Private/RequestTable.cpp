@@ -6,8 +6,10 @@
 #include "RecordTable.h"
 #include <AssetError.h>
 #include <AssetHandle.h>
+#include <AssetIdentityTypes.h>
 #include <AssetLoadHandle.h>
 #include <AssetManager.h>
+#include <AssetUpdate.h>
 #include <Check.h>
 #include <ModuleIdentity.h>
 #include <Result.h>
@@ -88,21 +90,47 @@ void RequestTable::Destroy()
     ReleaseInputs();
 }
 
-void RequestTable::StopUpdates()
+void RequestTable::StopUpdates(module::ModuleId provider)
 {
     PendingUpdate.reset();
-    // 撤销所有准备后才允许另一个宿主复用参与方。
-    for (const auto& [_, listeners] : Listeners)
+    // 先排空已准备的回调，再释放登记和保护，允许另一个宿主复用参与方。
+    for (auto& [_, listeners] : Listeners)
     {
-        for (const auto& weak : listeners)
-        {
-            if (const auto participant = weak.lock())
-            {
-                participant->Registered.clear();
-            }
-        }
+        std::erase_if(listeners,
+                      [&](const auto& subscription)
+                      {
+                          if (provider.IsValid() && subscription.Protection.Owner() != provider)
+                          {
+                              return false;
+                          }
+                          if (const auto participant = subscription.Listener.lock())
+                          {
+                              participant->Registered.clear();
+                          }
+                          return true;
+                      });
     }
-    Listeners.clear();
+    std::erase_if(Listeners, [](const auto& entry) { return entry.second.empty(); });
+}
+
+Status RequestTable::RemoveParticipant(ProductId id, const std::shared_ptr<UpdateParticipant>& participant)
+{
+    if (auto status = CheckUpdate(); !status)
+    {
+        return status;
+    }
+    if (PendingUpdate)
+    {
+        return std::unexpected(MakeAssetError(AssetError::kBusy));
+    }
+    const auto it = Listeners.find(id);
+    if (!participant || it == Listeners.end() ||
+        std::erase_if(it->second, [&](const auto& entry) { return entry.Listener.lock() == participant; }) == 0)
+    {
+        return std::unexpected(MakeAssetError(AssetError::kInvalidHandle));
+    }
+    participant->Registered.clear();
+    return {};
 }
 
 Result<ClientId> RequestTable::OpenClient()

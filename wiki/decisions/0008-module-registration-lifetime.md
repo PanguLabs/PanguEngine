@@ -13,7 +13,7 @@
 ## Decision
 
 1. 一个 Module 使用稳定且与 Plugin/Service/Error 分离的逻辑身份；v1 在受管装载域同时至多有一个生效版本，重复装载明确失败。实际 ID 编码和版本协议另定。
-2. STATIC 使用构建阶段显式生成的 Catalog；SHARED 使用版本化稳定导出符号定位**原生 C++23 ModuleDefinition**，经可信产物绑定的装载前 ABI / Public API Contract 预检后才可进入 C++ Query；两者共享 C++23 ModuleDefinition/Registration。原先要求“窄 C 兼容 Discovery/POD 首次交换”的条款由 [ADR-0010](0010-unified-cpp-module-entry.md) 替代；不强制全引擎 C Bootstrap。
+2. STATIC 使用构建阶段显式生成的 Catalog；SHARED 使用固定导出符号定位**原生 C++23 ModuleDefinition**，经可信产物绑定的装载前 ABI / Public API Contract 预检后才可进入 C++ Query；两者共享 C++23 ModuleDefinition/Registration。原先要求“窄 C 兼容 Discovery/POD 首次交换”的条款由 [ADR-0010](0010-unified-cpp-module-entry.md) 替代；不强制全引擎 C Bootstrap。
 3. Module 注册与 Scope 内 Service 实例 Ready 分离；静态 Concrete Service 不必进入动态 Registry。多 Scope 的贡献项在所属 Scope 安装，不用进程全局默认实例。
 4. 注册采用可回滚事务：单目标 Scope/Registry 的发布对业务观察者全成或全败，跨 Scope 装配通过 Host 可见性门槛协调，不虚构全局原子事务。
 5. Module 依赖与 Service 依赖是两张不同的图；绑定后必须验证有效的生命周期约束及依赖闭包。缺失、冲突、环路、错误 Scope 方向要在发布/激活前拒绝。

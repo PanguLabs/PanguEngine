@@ -154,7 +154,7 @@ def run_game(executable, evidence, tools, title, size, extra=(), exercise=False)
     (evidence / "observe-window-scene").touch()
     log = evidence / "game.log"
     environment = {"PANGU_TRACE_WINDOW_EVENTS": "1"} if exercise else {}
-    with launch([str(executable), "--scene", "Scenes/window.scene.json", *extra], tools, evidence, log,
+    with launch([str(executable), "--scene", "/Game/Scenes/window.scene", *extra], tools, evidence, log,
                 **environment) as game:
         view = foreground(game, "PanguGame", tools)
         geometry(view, title, size)

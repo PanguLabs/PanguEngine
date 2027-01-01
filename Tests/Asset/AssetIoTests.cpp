@@ -271,7 +271,7 @@ TEST(AssetIo, ExactLengthDigestAndRetry)
                                  std::unexpected(deployment::DeploymentError{
                                      .Code = deployment::DeploymentErrorCode::kPath,
                                      .Field = "permission denied",
-                                     .Member = "Input/index.json",
+                                     .Member = "Input/Index.json",
                                  }),
                                  {}));
     EXPECT_EQ(io.LogicalChecks(), 0U);

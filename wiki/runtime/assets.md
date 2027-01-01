@@ -2,7 +2,7 @@
 
 > Partially Frozen · 2026-12-29 · [资产域与 Cook](../decisions/0041-asset-domains-and-cook.md)、[加载与驻留](../decisions/0042-asset-loading-and-residency.md)已确认。阶段 3 提供 Catalog v1、原子发布、平台包和固定启动来源。
 
-阶段 1 的磁盘扫描、产品声明、域检查、依赖图、诊断和可重建分析缓存已接入宿主工具与桌面编辑器的内部适配。现有项目发现、编辑器索引及 Cook 默认入口保留原有格式。阶段 2 已接入通用 DDC 和显式内建 Cook，交接复核通过的分域产品候选、成员表和工具侧输入清单。阶段 3 将同轮校验后的候选分域发布，桌面 Game 和移动包共用固定启动来源。阶段 4 已接入共享 CPU 产品、整块调度与宿主安全点更新。阶段 5 已在 OriginGame 隔离副本中接入 Renderer 上传、更新和设备恢复。编辑器未保存视图和正式项目迁移留给阶段 6。[阶段 5 验收记录](../../docs/superpowers/plans/2026-12-29-asset-stage-five.md#执行记录) · [阶段 4 验收与交接](../../docs/superpowers/plans/2026-12-28-asset-stage-four.md#验收记录与交接) · [阶段 3 验收与交接](../../docs/superpowers/plans/2026-12-27-asset-stage-three.md#验收记录与交接) · [阶段 2 验收](../../docs/superpowers/plans/2026-12-27-asset-stage-two.md#阶段验收记录) · [AssetTools](../../Source/Developer/AssetTools/README.md) · [阶段 1 验收](../../docs/superpowers/plans/2026-12-26-asset-stage-one.md)
+阶段 1 的磁盘扫描、产品声明、域检查、依赖图、诊断和可重建分析缓存已接入宿主工具与桌面编辑器的内部适配。阶段 2 已接入通用 DDC 和显式内建 Cook，交接复核通过的分域产品候选、成员表和工具侧输入清单。阶段 3 将同轮校验后的候选分域发布，桌面 Game 和移动包共用固定启动来源。阶段 4 已接入共享 CPU 产品、整块调度与宿主安全点更新。阶段 5 已在 OriginGame 隔离副本中接入 Renderer 上传、更新和设备恢复。阶段 6 已接入编辑器工作区视图和正式项目。资产配置由项目策略提供，Game 不从历史表或作者源恢复缺失的发布入口。[阶段 6 实施记录](../../docs/superpowers/plans/2026-12-30-asset-stage-six.md#执行记录) · [阶段 5 验收记录](../../docs/superpowers/plans/2026-12-29-asset-stage-five.md#执行记录) · [阶段 4 验收与交接](../../docs/superpowers/plans/2026-12-28-asset-stage-four.md#验收记录与交接) · [阶段 3 验收与交接](../../docs/superpowers/plans/2026-12-27-asset-stage-three.md#验收记录与交接) · [阶段 2 验收](../../docs/superpowers/plans/2026-12-27-asset-stage-two.md#阶段验收记录) · [AssetTools](../../Source/Developer/AssetTools/README.md) · [阶段 1 验收](../../docs/superpowers/plans/2026-12-26-asset-stage-one.md)
 
 [设计规格](../../docs/superpowers/specs/2026-12-25-asset-system-design.md) · [编辑器](asset-editor.md) · [任务](../core/task-system.md) · [缓存](../foundation/derived-data-cache.md) · [I/O](io-system.md) · [发行](../foundation/shipping.md)
 
@@ -10,22 +10,24 @@
 
 [设计规格与迁移验收](../../docs/superpowers/specs/2026-12-25-asset-system-design.md) · [ADR-0029](../decisions/0029-asset-identity-and-catalog.md)
 
-## 旧入口的边界
+## 当前项目入口
 
-| 领域 | 已有能力 | 需要衔接的地方 |
+| 领域 | 来源 | 构建与运行 |
 | --- | --- | --- |
-| [场景与 Prefab](ecs.md#场景内容与-cook) | 清单登记 ID 和路径，合成场景，输出按逻辑键选择的 Recipe | Prefab 在合成时展开。内建渲染字段仍保存资源路径 |
-| [输入](input.md) | 清单提供映射 ID，源文档尚未内嵌 ID，每个映射有独立 Recipe，索引校验所有成员并保留初始优先级 | 保留领域索引及完整校验，避免两处分别决定初始激活顺序 |
-| [渲染](rendering.md) | 显式登记 glTF、PNG，Forge 转换，RenderScene 内共享并可恢复 | 网格、纹理按路径寻址，场景的材质字段可直接指向 PNG |
-| [桌面编辑器](../../Source/Editor/SceneEditor/Core/EditorAssetIndex.h) | 发现文件、查找场景、报告冲突 | 浏览结果含未登记文件，需区分发现、登记和可用产物 |
+| [场景与 Prefab](ecs.md#场景内容与-cook) | 文档内的 AssetId 和产品引用 | 合成 Prefab，按场景产品发布 Recipe |
+| [输入](input.md) | `.input` 内的 AssetId 和策略中的初始映射 | 输入索引校验成员、身份和激活顺序 |
+| [渲染](rendering.md) | 外部素材的 `.meta` 与材质文档 | Forge 转换后按 Catalog 产品加载 |
+| [桌面编辑器](../../Source/Editor/SceneEditor/Core/EditorAssetIndex.h) | 挂载目录的 Registry 与工作区修订 | 浏览、诊断和预览使用同一组资产身份 |
 
 ## 资产身份与自动发现（已确定）
+
+项目配置、场景字段定义和发布协议文件的主文件名使用 PascalCase，扩展名使用小写。OriginGame 在 `AssetStage.json` 中通过 `/Game/Scenes/Origin.schema` 指定场景字段定义。`.schema` 文件使用 JSON 编码，扫描器将其识别为辅助输入。桌面宿主读取 `ProjectRun.json`，Stage 入口为 `Current.json`，项目产品目录和输入索引分别为 `Catalog.json` 和 `Input/Index.json`。发布时保留这些名称的大小写，内部路径比较仍按各自的规范化规则执行。
 
 扫描已挂载的 `/Engine/`、`/Game/`、`/Plugins/<id>/`。外部素材先导入或显式挂载到受管资产根，禁止保存任意外部绝对路径。同名文件分属不同根时均可存在，路径不产生覆盖。只读扫描不得补写 ID。虚拟路径供定位和显示，持久引用保持 ProductId。
 
 | 来源 | 身份与维护方式 |
 | --- | --- |
-| Scene、Prefab、InputMapping、Material、Import Preset | 在原生文档内保存 AssetId。迁移时复用已有值，包括旧项目清单中的映射 ID |
+| Scene、Prefab、InputMapping、Material、Import Preset | 在原生文档内保存 AssetId |
 | 外部 Mesh、Texture | 在同目录的 `wall.gltf.meta`、`brick.png.meta` 等伴随文件保存 AssetId 和导入设置，移动时与源文件配对 |
 | Schema、glTF 外部缓冲等构建输入 | 跟踪实际读取的文件依赖，无需为每个辅助文件生成独立资产 |
 
@@ -96,7 +98,7 @@ DLC 是交付角色。表中 DLC 一行仅表示交付时的额外限制，先�
 
 ### 共享规则
 
-[AssetTools](../../Source/Developer/AssetTools/) 的纯 C++ 工具代码负责路径归一、源身份与产品映射、依赖提取、索引构造和校验。分别编入宿主 PanguBuildTool 和桌面 SceneEditor Core，复用现有领域解析器。构建工具无需链接编辑器，游戏和 Runtime/Asset 无需读取作者数据库。现有 EditorAssetIndex 作为浏览适配层，旧清单只在迁移期支持。Asset Database 封装在 Registry 的实现中。编辑器和构建规划器通过相同的刷新、查询和诊断入口工作，不直接解析数据库或依赖其磁盘布局。
+[AssetTools](../../Source/Developer/AssetTools/) 的纯 C++ 工具代码负责路径归一、源身份与产品映射、依赖提取、索引构造和校验。分别编入宿主 PanguBuildTool 和桌面 SceneEditor Core，复用现有领域解析器。构建工具无需链接编辑器，游戏和 Runtime/Asset 无需读取作者数据库。现有 EditorAssetIndex 作为浏览适配层。Asset Database 封装在 Registry 的实现中。编辑器和构建规划器通过相同的刷新、查询和诊断入口工作，不直接解析数据库或依赖其磁盘布局。
 
 构建输入以磁盘为准。编辑器按文档修订号在磁盘视图上替换已编辑文档的出站引用，得到预览视图。未保存内容不进入磁盘缓存或正式 Cook。删除检查取磁盘与编辑视图引用的并集，避免尚未保存的移除操作掩盖磁盘引用。
 

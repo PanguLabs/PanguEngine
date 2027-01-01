@@ -3,17 +3,17 @@
 #include "OriginGameModule.h"
 
 #include <ApplicationModule.h>
-#include <DesktopLaunch.h>
 #include <EcsModule.h>
 #include <EngineHost.h>
 #include <Error.h>
 #include <InputAssets.h>
 #include <InputEvent.h>
+#include <InputManifest.h>
+#include <InputMapping.h>
 #include <InputModule.h>
 #include <InputSession.h>
 #include <InputSystem.h>
 #include <ModuleDescriptor.h>
-#include <ProjectSelection.h>
 #include <RendererModule.h>
 #include <Result.h>
 #include <array>
@@ -62,17 +62,27 @@ constexpr std::array kQueries{
     };
 }
 
+[[nodiscard]] inline Result<input::MappingBundle> ReadDoorMappings(bool compiled, std::string& diagnostic)
+{
+    constexpr input::MappingId kMapping{.Bytes = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x30, 0}};
+    const input::InputManifest manifest{
+        .Mappings = {{.Id = kMapping, .Path = "Input/Gameplay.input"}},
+        .InitialMappings = {{.Id = kMapping, .Priority = 0}},
+    };
+    if (compiled)
+    {
+        return input::LoadCookedMappings(std::array{kMapping}, manifest.InitialMappings,
+                                         ReadInputAssets(PANGU_DOOR_COMPILED_ROOT), diagnostic);
+    }
+    return input::LoadSources(manifest, ReadInputAssets(PANGU_DOOR_TEST_ASSET_ROOT), diagnostic);
+}
+
 struct DoorInput final
 {
     void Open(engine::EngineHost& host, bool compiled = false)
     {
         std::string diagnostic;
-        project::ProjectSelection selection;
-        ASSERT_TRUE(project::ReadDesktopSettings(ReadBytes(PANGU_DOOR_PROJECT_SETTINGS), selection, diagnostic))
-            << diagnostic;
-        const auto bundle =
-            compiled ? input::LoadRecipes(selection.Input, ReadInputAssets(PANGU_DOOR_COMPILED_ROOT), diagnostic)
-                     : input::LoadSources(selection.Input, ReadInputAssets(PANGU_DOOR_TEST_ASSET_ROOT), diagnostic);
+        const auto bundle = ReadDoorMappings(compiled, diagnostic);
         ASSERT_TRUE(bundle) << diagnostic;
         auto session = input::OpenSession(host, System, bundle->Mappings, bundle->InitialMappings);
         ASSERT_TRUE(session) << System.LastDiagnostic();

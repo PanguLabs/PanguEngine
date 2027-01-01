@@ -2,7 +2,6 @@
 #include "../Renderer/FakeFrameBackend.h"
 #include "DesktopGame.h"
 #include "GameHostFixture.h"
-#include "GameInputAssets.h"
 #include <PanguApplication.h>
 #include <Result.h>
 #include <array>
@@ -32,7 +31,7 @@ using namespace game_fixture;
 TEST(HostWiring, SinglePump)
 {
     std::string error;
-    const auto bundle = project::ReadGameInput(Selection(fs::path{PG_INPUT_PARITY_ROOT} / "CompiledAssets"), error);
+    const auto bundle = ReadParityInput(fs::path{PG_INPUT_PARITY_ROOT} / "CompiledAssets", error);
     ASSERT_TRUE(bundle) << error;
     HostFixture project;
     project.Start();

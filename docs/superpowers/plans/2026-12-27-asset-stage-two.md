@@ -260,9 +260,9 @@ EXPECT_FALSE(corruptInactiveMember.has_value());
 ```
 
 - [x] 运行 C，确认编码或往返失败。
-- [x] 在 SceneAssetCook.cpp 从任务快照重新用 DecodeSceneSourceV2 读取真实值，复用 ComposePrefab 和现有 SceneRecipeCodec 的普通字段编解码。为新版资源建立带版本的二进制封套，把新版资源 JSON 在合成前替换为逐位置令牌，合成后只保留实际生效的令牌并按稳定次序重新编号。封套包含普通 Recipe 字节和资源表，按实例、对象和字段定位保存 Kind、完整 ProductId 和有效策略，解码后逐位置对照计划。不得编码 Registry 的占位文本或丢失覆盖。旧版路径入口保持原状。
+- [x] 在 SceneAssetCook.cpp 从任务快照重新用 DecodeSceneSource 读取真实值，复用 ComposePrefab 和现有 SceneRecipeCodec 的普通字段编解码。为新版资源建立带版本的二进制封套，把新版资源 JSON 在合成前替换为逐位置令牌，合成后只保留实际生效的令牌并按稳定次序重新编号。封套包含普通 Recipe 字节和资源表，按实例、对象和字段定位保存 Kind、完整 ProductId 和有效策略，解码后逐位置对照计划。不得编码 Registry 的占位文本或丢失覆盖。旧版路径入口保持原状。
 - [x] 在 MaterialCook.cpp 编解码 v1 二进制描述，含自身 ID、baseColorTexture 身份、Kind 和运行策略。用有版本的 CBOR 数组表达固定顺序，拒绝尾随数据、错版、未知 Kind 和错身份。Scene 和 Material 的命中也走 ValidateRecipe。
-- [x] 在 MappingAssetCook.cpp 复用 `input::content::EncodeRecipe`、`DecodeRecipe`、`RecipeMember`、`RecipeDigest` 和 `EncodeInputIndex`。只在所有受选映射验证后构造索引任务。保持 `Input/<id>.input.recipe` 和 `Input/index.json`。校验全部成员、唯一性和初始项，禁止为索引、Prefab、Schema、预设或外部缓冲发明 ProductId。
+- [x] 在 MappingAssetCook.cpp 复用 `input::content::EncodeRecipe`、`DecodeRecipe`、`RecipeMember`、`RecipeDigest` 和 `EncodeInputIndex`。只在所有受选映射验证后构造索引任务。保持 `Input/<id>.input.recipe` 和 `Input/Index.json`。校验全部成员、唯一性和初始项，禁止为索引、Prefab、Schema、预设或外部缓冲发明 ProductId。
 - [x] 运行 C、R，核对绑定变化仅更新对应映射和受影响索引，初始优先级变化只更新索引，旧场景和输入回归通过。
 - [x] 提交 `feat: 编码内建场景材质与逐项输入产品`。
 

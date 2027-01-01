@@ -79,19 +79,8 @@ TEST(WindowLaunch, RoundTrip)
     ASSERT_TRUE(ReadDesktopSettings(package, deployed, error)) << error;
     EXPECT_EQ(linked.Window, deployed.Window);
     EXPECT_EQ(linked.Window.Title, "项目 \"标题\" $<CONFIG>");
-    ASSERT_EQ(linked.Input.InitialMappings.size(), 2U);
-    EXPECT_EQ(linked.Input.InitialMappings.at(0).Priority, -7);
-    ASSERT_EQ(deployed.Input.InitialMappings.size(), 2U);
-    EXPECT_EQ(deployed.Input.InitialMappings.front().Id, linked.Input.InitialMappings.front().Id);
-    ASSERT_EQ(deployed.Input.Mappings.size(), 2U);
-    ASSERT_EQ(linked.Input.Mappings.size(), 2U);
-    EXPECT_EQ(deployed.Input.Mappings.front().Path, "second.input.json");
-    EXPECT_EQ(deployed.Input.Mappings.back().Path, "输入/主 映射.input.json");
-    EXPECT_EQ(linked.Input.InitialMappings.front().Id, linked.Input.Mappings.back().Id);
-    EXPECT_EQ(deployed.Input.InitialMappings.back().Id, deployed.Input.Mappings.front().Id);
-    EXPECT_EQ(deployed.Input.Mappings.front().Path, linked.Input.Mappings.front().Path);
-    EXPECT_EQ(deployed.Input.Mappings.front().Id, linked.Input.Mappings.front().Id);
-    EXPECT_EQ(deployed.Input.InitialMappings.front().Priority, linked.Input.InitialMappings.front().Priority);
+    EXPECT_FALSE(linked.Deployment);
+    EXPECT_FALSE(deployed.Deployment);
 }
 } // namespace
 } // namespace pg::project

@@ -86,7 +86,7 @@
 - 开发期基线要求。运行 `ctest --preset windows -R '^ProjectIntegration\.(SharedEditor|SharedGame)$'`。红灯应落在缺失产物、陈旧宿主结果或自定义依赖上。
 - [x] **计划采用的接线**：在正式消费图第一次初始化 Ninja 生成器前指定宿主侧 `PanguProjectBuildLauncher` 作为 `CMAKE_MAKE_PROGRAM`。该进程先用项目配置根中的稳定身份信息定位两张图并取锁，对外部项目校验 Git 锁，再按下一步再生成消费图、读取请求并更新 Engine，最后原样转发目标、参数、作业数和退出状态到真实 Ninja。真实 Ninja 的绝对路径独立记录；版本查询、`--target help`、工具探测、try_compile、纯查询及 dry-run 不触发产品构建。宿主工具独立用真实 Ninja 构建。在配置文件指定的正式入口初始化，禁止事后替换已有 cache 的生成工具或手改 build.ninja。
 - [x] 在同一锁范围内用真实 Ninja 执行 `ninja -C <project-build> build.ninja`，让生成器处理 `CMakeLists.txt`、`include()`、toolchain、已登记的清单和 `CONFIGURE_DEPENDS` 等输入，仅更新图。成功后才读取本轮生成的 `Generated/EngineRequest.json`，字段为 `engineBuild`、`projectBuild`、`manifest`、`ninja`、`targets` 和任务 2 的 `metaRequests`；此时再查询目标的真实输入及传递辅助库。按请求配置、刷新生产者，若导出发生变化，重新检查消费图并读取更新的请求，直到导出与请求一致才执行项目目标。相同内容不重写；检测到请求循环或再生成失败时诊断并终止，不回退到旧请求。引擎库始终由生产图写入。
-- [x] 重跑上述测试并校验 `Project.run.json` 定位、Game 部署的私有 DLL/Shader 和可搬移目录。使用构建详细输出核对普通 `cmake --build` 和按项目脚本均触发所需的 Engine 刷新。 执行任务 3 的 Meta A→B→A 验收，并运行 `ctest --preset windows -R '^PanguMeta(Registration|Incremental)$'`。区分升级 Meta 能力导致的必要重编与未变更 Runtime 的重复重编。
+- [x] 重跑上述测试并校验 `ProjectRun.json` 定位、Game 部署的私有 DLL/Shader 和可搬移目录。使用构建详细输出核对普通 `cmake --build` 和按项目脚本均触发所需的 Engine 刷新。 执行任务 3 的 Meta A→B→A 验收，并运行 `ctest --preset windows -R '^PanguMeta(Registration|Incremental)$'`。区分升级 Meta 能力导致的必要重编与未变更 Runtime 的重复重编。
 - [x] 提交 `feat: 统一 CMake 与脚本的项目增量构建`。
 
 ### 任务 5 · 清理范围、并发与失败恢复

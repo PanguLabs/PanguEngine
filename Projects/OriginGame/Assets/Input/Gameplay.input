@@ -1,0 +1,31 @@
+{
+  "asset": "00000000000000000000000000003000",
+  "bindings": [
+    {
+      "action": "OriginGame.Interact",
+      "behavior": "State",
+      "consume": true,
+      "control": "Keyboard.E",
+      "device": "Keyboard",
+      "type": "Digital"
+    },
+    {
+      "action": "OriginGame.Interact",
+      "behavior": "State",
+      "consume": true,
+      "control": "Gamepad.FaceSouth",
+      "device": "Gamepad",
+      "type": "Digital"
+    },
+    {
+      "action": "OriginGame.Interact",
+      "behavior": "State",
+      "consume": true,
+      "control": "Touch.Primary",
+      "device": "Touch",
+      "type": "Digital"
+    }
+  ],
+  "block": false,
+  "version": 2
+}

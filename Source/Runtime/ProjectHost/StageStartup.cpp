@@ -8,7 +8,6 @@
 #include "Deployment/MemberPath.h"
 #include "Deployment/RecipeEnvelope.h"
 #include "GameInputAssets.h"
-#include "GameSceneRecipe.h"
 #include "ProjectSelection.h"
 #include <AssetError.h>
 #include <AssetIdentityTypes.h>
@@ -35,6 +34,7 @@
 #include <expected>
 #include <filesystem>
 #include <format>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -53,8 +53,6 @@ using namespace deployment;
 namespace fs = std::filesystem;
 
 constexpr std::string_view kGameMount = "/Game/";
-constexpr std::string_view kLegacySceneSuffix = ".scene.json";
-constexpr std::string_view kLegacySceneExtension = ".json";
 
 [[nodiscard]] std::string Describe(const DeploymentError& error)
 {
@@ -218,11 +216,6 @@ using Resources = std::map<Resource, std::size_t>;
     {
         found = view.Index.VirtualKeys.find("/" + *folded);
     }
-    if (found == view.Index.VirtualKeys.end() && !virtualKey && folded->ends_with(kLegacySceneSuffix))
-    {
-        const auto native = folded->substr(0, folded->size() - kLegacySceneExtension.size());
-        found = view.Index.VirtualKeys.find("/game/" + native);
-    }
     if (found == view.Index.VirtualKeys.end())
     {
         return std::nullopt;
@@ -254,27 +247,23 @@ using Resources = std::map<Resource, std::size_t>;
     {
         return Fail(diagnostic, product.Member + ": 无效的场景封套或依赖数量");
     }
-    const std::map<std::string, std::string> sceneFile{
-        {std::string{selected}, BlockMemberPath(view.Entry.Catalogs.at(indexed.CatalogOrdinal), product.Member)},
-    };
-    auto decoded = ReadGameSceneRecipe(sceneFile, selected,
-                                       [&](const std::string&) -> Result<std::string> { return std::string{*body}; });
+    auto decoded = scene::DecodeRecipe(*body);
     if (!decoded)
     {
-        diagnostic = product.Member + ": 无法解码场景 Recipe";
-        return std::unexpected(decoded.error());
+        return Fail(diagnostic, std::format("{}: invalid scene Recipe (reason={})", product.Member,
+                                            std::to_underlying(decoded.error().Reason)));
     }
     const auto root = scene::ParseAssetId(product.Id.Asset);
-    if (!*decoded || !root || scene::SceneRootAsset(**decoded) != *root)
+    if (!root || scene::SceneRootAsset(*decoded) != *root)
     {
         return Fail(diagnostic, product.Member + ": 场景 Recipe 与目录的根身份不一致");
     }
-    if (const auto bound = BindResources(view, product, rows, **decoded, diagnostic); !bound)
+    if (const auto bound = BindResources(view, product, rows, *decoded, diagnostic); !bound)
     {
         diagnostic = product.Member + ": " + diagnostic;
         return std::unexpected(bound.error());
     }
-    return decoded;
+    return std::move(*decoded);
 }
 [[nodiscard]] std::map<std::string, std::string> ForgeFiles(const DeploymentView& view)
 {
@@ -282,7 +271,7 @@ using Resources = std::map<Resource, std::size_t>;
     for (const auto& [id, indexed] : view.Index.Products)
     {
         const auto& product = indexed.Product;
-        if (!product.Key && product.Kind != "Mesh" && product.Kind != "Texture")
+        if (product.Kind != "Mesh" && product.Kind != "Texture")
         {
             continue;
         }
@@ -299,12 +288,6 @@ using Resources = std::map<Resource, std::size_t>;
                 direct.front() = product.Kind == "Mesh" ? 'M' : 'T';
                 files.emplace(std::move(direct), member);
             }
-            if (product.Kind == "Scene" && key.ends_with(".scene"))
-            {
-                auto alias = key;
-                alias.append(kLegacySceneExtension);
-                files.emplace(std::move(alias), member);
-            }
         }
         files.emplace(AssetKey(product), std::move(member));
     }
@@ -318,20 +301,11 @@ using Resources = std::map<Resource, std::size_t>;
         return nullptr;
     }
     const bool absolute = selected.starts_with('/');
-    std::string key = absolute ? std::string{selected} : std::string{kGameMount} + std::string{selected};
+    const std::string key = absolute ? std::string{selected} : std::string{kGameMount} + std::string{selected};
     const auto* found = source.FindKey(key);
     if (found == nullptr && !absolute)
     {
         found = source.FindKey("/" + std::string{selected});
-    }
-    if (found == nullptr)
-    {
-        const auto folded = MemberKey(std::string_view{key}.substr(1));
-        if (folded && folded->ends_with(kLegacySceneSuffix))
-        {
-            key.resize(key.size() - kLegacySceneExtension.size());
-            found = source.FindKey(key);
-        }
     }
     return found != nullptr && found->Kind == "Scene" ? found : nullptr;
 }
@@ -429,15 +403,12 @@ using Resources = std::map<Resource, std::size_t>;
     loaded.Scene = std::move(*handle);
     return loaded;
 }
-} // namespace
 
-Result<LoadedStage> LoadStageStartup(app::HostAssets& assets, const Startup& startup, std::string_view scene,
-                                     std::string& diagnostic)
+[[nodiscard]] Status AcquireDefaults(app::HostAssets& assets, const Startup& startup, std::string& diagnostic)
 {
-    auto loaded = LoadProducts(assets, startup, scene, diagnostic);
-    if (!loaded || !startup.RenderDefaults)
+    if (!startup.RenderDefaults)
     {
-        return loaded;
+        return {};
     }
     const auto& defaults = *startup.RenderDefaults;
     if (auto valid = ValidateRenderDefaults(defaults); !valid)
@@ -465,15 +436,10 @@ Result<LoadedStage> LoadStageStartup(app::HostAssets& assets, const Startup& sta
         }
         selection.OptionalTextures.insert(*id);
     }
-    if (const auto ready = assets.AcquireRenderDefaults(selection, diagnostic); !ready)
-    {
-        return std::unexpected(ready.error());
-    }
-    return loaded;
+    return assets.AcquireRenderDefaults(selection, diagnostic);
 }
 
-Result<StageSession> StartStageSession(engine::EngineHost& host, DeploymentView view, std::string_view scene,
-                                       const fs::path& root, std::string& diagnostic)
+[[nodiscard]] Result<StageSession> OpenSession(engine::EngineHost& host, DeploymentView view, std::string& diagnostic)
 {
     auto fixed = std::make_shared<const DeploymentView>(std::move(view));
     auto source = MakeAssetSource(fixed);
@@ -492,24 +458,66 @@ Result<StageSession> StartStageSession(engine::EngineHost& host, DeploymentView 
         }
         return std::unexpected(assets.error());
     }
-    auto loaded = LoadStageStartup(**assets, fixed->Entry.Startup, scene, diagnostic);
+    StageSession session;
+    session.View = std::move(fixed);
+    session.Assets = std::move(*assets);
+    return session;
+}
+} // namespace
+
+Result<LoadedStage> LoadStageStartup(app::HostAssets& assets, const Startup& startup, std::string_view scene,
+                                     std::string& diagnostic)
+{
+    auto loaded = LoadProducts(assets, startup, scene, diagnostic);
+    if (loaded)
+    {
+        if (const auto ready = AcquireDefaults(assets, startup, diagnostic); !ready)
+        {
+            return std::unexpected(ready.error());
+        }
+    }
+    return loaded;
+}
+
+Result<StageSession> OpenStageAssets(engine::EngineHost& host, DeploymentView view, std::string& diagnostic)
+{
+    auto session = OpenSession(host, std::move(view), diagnostic);
+    if (!session)
+    {
+        return session;
+    }
+    if (const auto ready = AcquireDefaults(*session->Assets, session->View->Entry.Startup, diagnostic); !ready)
+    {
+        return std::unexpected(ready.error());
+    }
+    session->Authoring = true;
+    session->Assets->RecordStartup();
+    return session;
+}
+
+Result<StageSession> StartStageSession(engine::EngineHost& host, DeploymentView view, std::string_view scene,
+                                       const fs::path& root, std::string& diagnostic)
+{
+    auto session = OpenSession(host, std::move(view), diagnostic);
+    if (!session)
+    {
+        return session;
+    }
+    auto loaded = LoadStageStartup(*session->Assets, session->View->Entry.Startup, scene, diagnostic);
     if (!loaded)
     {
         return std::unexpected(loaded.error());
     }
-    auto rendererRoot = ForgeRoot(root, *fixed, diagnostic);
+    auto rendererRoot = ForgeRoot(root, *session->View, diagnostic);
     if (!rendererRoot)
     {
         return std::unexpected(rendererRoot.error());
     }
-    StageSession session;
-    session.SelectedScene = scene;
-    session.View = std::move(fixed);
-    session.Assets = std::move(*assets);
-    session.Loaded = std::move(*loaded);
-    session.AssetRoot = std::move(*rendererRoot);
-    session.AssetFiles = ForgeFiles(*session.View);
-    session.Assets->RecordStartup();
+    session->SelectedScene = scene;
+    session->Loaded = std::move(*loaded);
+    session->AssetRoot = std::move(*rendererRoot);
+    session->AssetFiles = ForgeFiles(*session->View);
+    session->Assets->RecordStartup();
     return session;
 }
 
@@ -538,10 +546,11 @@ namespace
     if (startup.RenderDefaults != initial.Startup.RenderDefaults || proposal.Identity != initial.Identity ||
         startup.Window != initial.Startup.Window ||
         proposal.InputManifestHash.has_value() != initial.InputManifestHash.has_value() ||
-        startup.Mappings != initial.Startup.Mappings ||
-        !std::ranges::equal(startup.InitialMappings, initial.Startup.InitialMappings,
-                            [](const auto& left, const auto& right)
-                            { return left.Id == right.Id && left.Priority == right.Priority; }))
+        (!session.Authoring &&
+         (startup.Mappings != initial.Startup.Mappings ||
+          !std::ranges::equal(startup.InitialMappings, initial.Startup.InitialMappings,
+                              [](const auto& left, const auto& right)
+                              { return left.Id == right.Id && left.Priority == right.Priority; }))))
     {
         return invalid;
     }
@@ -578,9 +587,9 @@ namespace
         members = std::move(*checked);
     }
     auto bound = input::BindMappingIndex(*source, members);
-    if (!bound)
+    if (!bound || session.Authoring)
     {
-        return std::unexpected(bound.error());
+        return bound;
     }
     for (const auto& member : members)
     {
@@ -615,6 +624,14 @@ bool StageSession::RequiresSceneShaders() const noexcept
 
 Status StageSession::Refresh(DeploymentView view, asset::UpdateReason reason)
 {
+    asset::UpdateReport report;
+    return Refresh(std::move(view), reason, report, {});
+}
+
+Status StageSession::Refresh(DeploymentView view, asset::UpdateReason reason, asset::UpdateReport& report,
+                             const std::function<bool()>& current)
+{
+    report = {};
     if (Owner != std::this_thread::get_id())
     {
         return std::unexpected(task::MakeTaskError(task::TaskError::kWrongThread));
@@ -630,18 +647,24 @@ Status StageSession::Refresh(DeploymentView view, asset::UpdateReason reason)
         return std::unexpected(catalog.error());
     }
     auto& manager = Assets->Manager();
-    auto ticket = manager.PrepareUpdate(*catalog, reason);
+    auto ticket = manager.PrepareUpdate(*catalog, reason, report);
     if (!ticket)
     {
         return std::unexpected(ticket.error());
     }
-    auto committed = manager.CommitUpdate(*ticket);
+    if (current && !current())
+    {
+        const auto aborted = manager.AbortUpdate(*ticket);
+        return aborted ? Status{std::unexpected(asset::MakeAssetError(asset::AssetError::kCancelled))} : aborted;
+    }
+    const auto committed = manager.CommitUpdate(*ticket, report);
     // 部分提交仍可能切换目录。保留最新参与批次，旧读取器由拒绝组及在途读取独立保护。
     if (Assets->UsesCatalog(*catalog))
     {
         View = std::move(fixed);
     }
-    return committed;
+    // 带交付校验的调用者逐组检查结果。只有未进入提交时才传播整体失败。
+    return current && report.ProposedBatch != 0 ? Status{} : committed;
 }
 
 Result<StageStartup> ReadStageStartup(DeploymentView view, std::string_view scene, std::string& diagnostic)

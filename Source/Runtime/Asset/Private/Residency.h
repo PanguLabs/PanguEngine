@@ -11,11 +11,12 @@ struct Record;
 class Residency final
 {
 public:
-    explicit Residency(const RecordTable& table);
+    explicit Residency(const RecordTable& table, bool inspect = false);
     [[nodiscard]] Record* Candidate(const BudgetLimits& limits) const;
 
 private:
     friend class RecordTable;
+    friend class RequestTable;
     AssetStats Stats;
     std::vector<Record*> Roots;
     [[nodiscard]] static std::uint64_t Reclaimable(const std::vector<Record*>& roots);

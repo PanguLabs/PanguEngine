@@ -165,7 +165,7 @@ Module 的 CMake 编译链接依赖与运行期依赖仍是两张具有不同责
 
 ### 5.2 模式行为
 
-- Modular：每个 Module 生成一个 `PanguModuleQueryV1` 原生导出包装，调用原 C++ Query；业务 Module 的原生部署、候选路径及加载仍按既有机制处理，不为 Host 生成对全部业务 DLL 的隐式导入。
+- Modular：每个 Module 生成一个 `PanguModuleQuery` 原生导出包装，调用原 C++ Query；业务 Module 的原生部署、候选路径及加载仍按既有机制处理，不为 Host 生成对全部业务 DLL 的隐式导入。
 - Monolithic：各 Host 生成自己的静态 Catalog，显式引用已登记的 C++ Query，并与对应 Module 的唯一库链接；生成器不生成不存在的 C++ Query 实现，不改变 Manager 的依赖顺序与注册语义。
 
 通过正常符号引用保证静态归档内容被最终程序提取；不使用全局静态构造注册。Game / Editor 的装配集合分别验收，Module 可以完全没有 Type/Field 声明或 Service。

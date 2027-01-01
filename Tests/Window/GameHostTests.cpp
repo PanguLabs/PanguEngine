@@ -1,7 +1,6 @@
 #include "../Renderer/FakeFrameBackend.h"
 #include "DesktopGame.h"
 #include "GameHostFixture.h"
-#include "GameInputAssets.h"
 #include <Error.h>
 #include <RendererTypes.h>
 #include <algorithm>
@@ -45,19 +44,15 @@ TEST(DesktopGame, DeploymentOnly)
 {
     const fs::path source{PG_INPUT_PARITY_ROOT};
     const auto root = fs::absolute("Deployment/CompiledAssets");
-    const auto selection = Selection(root);
     std::string error;
     std::vector<std::string> readPaths;
-    const auto observe = [&](std::string_view path) { readPaths.emplace_back(path); };
-    ASSERT_TRUE(project::ReadGameInput({}, error, observe));
-    EXPECT_TRUE(readPaths.empty());
     fs::create_directories(root);
     fs::copy(source / "Assets", root.parent_path() / "Assets",
              fs::copy_options::recursive | fs::copy_options::overwrite_existing);
     const auto inactive = root / "Input/02000000000000000000000000000000.input.recipe";
     HostFixture fixture;
     fixture.Start();
-    auto invalid = project::ReadGameInput(Selection(source / "CompiledAssets"), error);
+    auto invalid = ReadParityInput(source / "CompiledAssets", error);
     ASSERT_TRUE(invalid);
     auto& inactiveMapping = invalid->Mappings.back();
     inactiveMapping.Bindings = invalid->Mappings.front().Bindings;
@@ -65,12 +60,12 @@ TEST(DesktopGame, DeploymentOnly)
     EXPECT_FALSE(fixture.Run("scene", *invalid));
     EXPECT_EQ(Observed().Starts, 0U);
     EXPECT_EQ(fixture.Native.Pumps, 0U);
-    EXPECT_FALSE(project::ReadGameInput(Selection(source / "Assets"), error));
-    EXPECT_TRUE(error.contains("Input/index.json"));
+    EXPECT_FALSE(ReadParityInput(source / "Assets", error));
+    EXPECT_TRUE(error.contains("Input/Index.json"));
     for (int const fault : {0, 1, 2})
     {
         fs::copy(source / "CompiledAssets", root, fs::copy_options::recursive | fs::copy_options::overwrite_existing);
-        ASSERT_TRUE(project::ReadGameInput(selection, error)) << error;
+        ASSERT_TRUE(ReadParityInput(root, error)) << error;
         if (fault == 0)
         {
             fs::remove(inactive);
@@ -85,7 +80,7 @@ TEST(DesktopGame, DeploymentOnly)
             std::ofstream(inactive, std::ios::binary) << "bad";
         }
         readPaths.clear();
-        const auto bundle = project::ReadGameInput(selection, error, observe);
+        const auto bundle = ReadParityInput(root, error, &readPaths);
         if (bundle)
         {
             EXPECT_FALSE(fixture.Run("scene", *bundle));
@@ -94,8 +89,8 @@ TEST(DesktopGame, DeploymentOnly)
         EXPECT_EQ(Observed().Starts, 0U);
         EXPECT_EQ(Observed().WorldStarts, 0U);
         ASSERT_FALSE(readPaths.empty());
-        EXPECT_EQ(readPaths.front(), "Input/index.json");
-        EXPECT_EQ(std::ranges::count_if(readPaths, [](const auto& path) { return path.ends_with(".input.json"); }), 0);
+        EXPECT_EQ(readPaths.front(), "Input/Index.json");
+        EXPECT_EQ(std::ranges::count_if(readPaths, [](const auto& path) { return path.ends_with(".input"); }), 0);
         EXPECT_NE(error.find("02000000000000000000000000000000"), std::string::npos) << error;
     }
     fixture.Shutdown();
@@ -103,7 +98,7 @@ TEST(DesktopGame, DeploymentOnly)
 TEST(DesktopGame, OneStepPerFrame)
 {
     std::string error;
-    const auto bundle = project::ReadGameInput(Selection(fs::path{PG_INPUT_PARITY_ROOT} / "CompiledAssets"), error);
+    const auto bundle = ReadParityInput(fs::path{PG_INPUT_PARITY_ROOT} / "CompiledAssets", error);
     ASSERT_TRUE(bundle) << error;
     for (const std::string_view mode :
          {"scene", "reject", "clear", "triangle", "indexed-mesh", "mesh-transform", "error"})

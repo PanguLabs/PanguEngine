@@ -12,6 +12,7 @@
 #include <expected>
 #include <filesystem>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -115,6 +116,11 @@ struct BuildScene
     std::string CanonicalSchema;
 };
 
+// 合成前用临时令牌标记引用位置，合成后只解析实际生效的覆盖。
+void MarkSceneResources(scene::SceneDocument& document, const SourceAnalysis& analysis,
+                        std::vector<ReferenceSite>& sites);
+[[nodiscard]] Result<void> ProjectSceneResources(scene::Composition& composition, const RegistrySnapshot& snapshot,
+                                                 std::span<const ReferenceSite> sites);
 [[nodiscard]] Result<BuildScene> ComposeBuildScene(const BuildTask& task);
 [[nodiscard]] Result<std::vector<BuildTask>> PlanTasks(const CookPlan& plan, const BuildSettings& settings);
 [[nodiscard]] std::string BuildProductMember(AssetKind kind, ProductId id, const FileRecord& source);

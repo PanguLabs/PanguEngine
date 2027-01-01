@@ -48,26 +48,15 @@ target_compile_definitions(PanguInputSessionReplacement PRIVATE PG_INPUT_REPLACE
 set(parityFixture "${CMAKE_CURRENT_SOURCE_DIR}/Fixtures/InputProject")
 set(parityRoot "${CMAKE_CURRENT_BINARY_DIR}/Parity")
 set(parityAssets "${parityRoot}/CompiledAssets")
-file(MAKE_DIRECTORY "${parityRoot}/Source/X2Game")
-configure_file("${parityFixture}/Project.toml" "${parityRoot}/Project.toml" COPYONLY)
-set(parityRecipes)
-foreach(pair IN ITEMS "01;game" "02;overlay")
-    list(GET pair 0 prefix)
-    list(GET pair 1 name)
-    set(id "${prefix}000000000000000000000000000000")
-    set(recipe "${parityAssets}/Input/${id}.input.recipe")
-    configure_file("${parityFixture}/Assets/${name}.input.json" "${parityRoot}/Assets/${name}.input.json" COPYONLY)
-    add_custom_command(OUTPUT "${recipe}"
-        COMMAND "${inputCookTool}" input-cook --project "${parityRoot}/Project.toml" --id "${id}"
-            --output "${recipe}" --depfile "${recipe}.d"
-        DEPENDS "${inputCookTool}" "${parityRoot}/Project.toml" "${parityRoot}/Assets/${name}.input.json" VERBATIM)
-    list(APPEND parityRecipes "${recipe}")
-endforeach()
-add_custom_command(OUTPUT "${parityAssets}/Input/index.json"
-    COMMAND "${inputCookTool}" input-index --project "${parityRoot}/Project.toml" --root "${parityAssets}"
-        --output "${parityAssets}/Input/index.json"
-    DEPENDS ${parityRecipes} "${parityFixture}/Project.toml" "${inputCookTool}" VERBATIM)
-add_custom_target(PanguInputParityAssets DEPENDS "${parityAssets}/Input/index.json")
+set(parityScript "${CMAKE_CURRENT_SOURCE_DIR}/StageParity.cmake")
+add_custom_command(OUTPUT "${parityAssets}/Input/Index.json"
+    BYPRODUCTS "${parityAssets}/Input/01000000000000000000000000000000.input.recipe"
+               "${parityAssets}/Input/02000000000000000000000000000000.input.recipe"
+    COMMAND "${CMAKE_COMMAND}" "-Dtool=${inputCookTool}" "-Droot=${parityRoot}" -P "${parityScript}"
+    DEPENDS "${inputCookTool}" "${parityScript}" "${CMAKE_CURRENT_SOURCE_DIR}/../SceneGraph/SceneProjectFixture.cmake"
+        "${parityFixture}/Project.toml" "${parityFixture}/AssetStage.json"
+        "${parityFixture}/Assets/game.input" "${parityFixture}/Assets/overlay.input" VERBATIM)
+add_custom_target(PanguInputParityAssets DEPENDS "${parityAssets}/Input/Index.json")
 add_executable(PanguInputIntegrationTests SessionTests.cpp ParityTests.cpp StageStartupTests.cpp
     "${inputSourceDir}/../ProjectHost/GameInputAssets.cpp")
 _pangu_attach_stage_startup(PanguInputIntegrationTests)
@@ -110,7 +99,7 @@ if(APPLE AND NOT IOS)
     set(inputDeploymentTimeout 2700)
 endif()
 pangu_register_test(
-    NAME Input.Deployment
+    NAME "Input.Deployment"
     COMMAND "${CMAKE_COMMAND}" "-DengineSource=${PROJECT_SOURCE_DIR}" "-Dtool=${inputCookTool}"
         "-DtestRoot=${PANGU_TEST_ARTIFACT_ROOT}/Input.Deployment"
         "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}" "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"

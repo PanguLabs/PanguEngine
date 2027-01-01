@@ -118,4 +118,7 @@ struct CookError
 };
 
 [[nodiscard]] std::expected<CookPlan, CookError> PlanCook(const RefreshResult& scan, const CookSelection& selection);
+// 返回命中此来源的目录、标签和 Plugin 规则在作者策略中的位置。
+[[nodiscard]] std::expected<std::vector<std::string>, CookError>
+MatchingCookRules(const CookSelection& selection, const FileRecord& file, const SourceAnalysis& source);
 } // namespace pg::asset_tools

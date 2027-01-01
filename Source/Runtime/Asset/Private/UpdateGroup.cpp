@@ -13,6 +13,8 @@
 #include <AssetSource.h>
 #include <AssetUpdate.h>
 #include <Check.h>
+#include <Error.h>
+#include <ModuleCodePin.h>
 #include <Result.h>
 #include <TaskError.h>
 #include <TaskScheduler.h>
@@ -54,19 +56,66 @@ constexpr auto kDeadline = std::chrono::steady_clock::time_point::max();
     return block;
 }
 
-bool Equivalent(const AssetSource& old, const AssetSource& next, ProductId id)
+ProductChange Describe(const AssetSource* old, const AssetSource& next, ProductId id)
 {
-    const auto* before = old.FindProduct(id);
+    ProductChange change;
+    change.Id = id;
+    const auto* before = old != nullptr ? old->FindProduct(id) : nullptr;
     const auto* after = next.FindProduct(id);
+    if (before == nullptr && after == nullptr)
+    {
+        return change;
+    }
+    const auto& product = after != nullptr ? *after : *before;
+    change.Details.Kind = product.Kind;
+    change.Details.Encoding = product.Encoding;
+    change.Details.EncodingVersion = product.EncodingVersion;
+    change.Details.RecipeDigest = product.RecipeDigest;
     if (before == nullptr || after == nullptr)
     {
-        return false;
+        change.Add(ChangeFlag::kContent);
+        change.Add(ChangeFlag::kLocation);
+        if (!product.Dependencies.empty())
+        {
+            change.Add(ChangeFlag::kDependencies);
+        }
+        return change;
     }
     const ChunkId chunk{.Owner = id};
-    return before->Kind == after->Kind && before->Encoding == after->Encoding &&
-           before->EncodingVersion == after->EncodingVersion && before->Dependencies == after->Dependencies &&
-           before->RecipeDigest == after->RecipeDigest && before->BlockSize == after->BlockSize &&
-           old.FindChunk(chunk)->Sha256 == next.FindChunk(chunk)->Sha256;
+    if (before->Kind != after->Kind || before->Encoding != after->Encoding ||
+        before->EncodingVersion != after->EncodingVersion)
+    {
+        change.Add(ChangeFlag::kLayout);
+    }
+    if (before->RecipeDigest != after->RecipeDigest || before->BlockSize != after->BlockSize ||
+        old->FindChunk(chunk)->Sha256 != next.FindChunk(chunk)->Sha256)
+    {
+        change.Add(ChangeFlag::kContent);
+        // 未提供可独立比较的 Shader 接口摘要时，管线须按接口可能变化重新验证。
+        if (product.Kind == "Shader")
+        {
+            change.Add(ChangeFlag::kLayout);
+        }
+    }
+    if (before->Dependencies != after->Dependencies)
+    {
+        change.Add(ChangeFlag::kDependencies);
+    }
+    if (before->Tags != after->Tags)
+    {
+        change.Add(ChangeFlag::kMetadata);
+    }
+    if (before->Key != after->Key || before->Member != after->Member || before->Owner != after->Owner ||
+        before->Provider != after->Provider)
+    {
+        change.Add(ChangeFlag::kLocation);
+    }
+    return change;
+}
+
+bool RequiresReload(const ProductChange& change)
+{
+    return change.Has(ChangeFlag::kContent) || change.Has(ChangeFlag::kLayout) || change.Has(ChangeFlag::kDependencies);
 }
 } // namespace
 
@@ -90,7 +139,7 @@ UpdateGroup::~UpdateGroup()
         }
         for (const auto& participant : Ready | std::views::reverse)
         {
-            participant->Abort();
+            participant.Listener->Abort();
         }
     }
     // 候选不进入 Retired。按父先子后的次序销毁，确保父析构期间具体子版本仍可用。
@@ -103,14 +152,16 @@ UpdateGroup::~UpdateGroup()
 std::vector<std::unique_ptr<UpdateGroup>> UpdateGroup::Partition(const RecordTable& records, const AssetSource& source,
                                                                  const GroupParticipant* host)
 {
-    // 新旧两侧的 Hard 边都参加分组，切断旧边也不能暴露半组状态。
+    // 两侧的 Hard 边和宿主指定的已安装 Soft 边都参加分组，改绑失败后旧目标仍须可重开。
     std::map<ProductId, std::set<ProductId>> links;
-    const auto connect = [&](const ProductInfo& product)
+    const auto connect = [&](const ProductInfo& product, bool previous)
     {
         auto& children = links[product.Id];
         for (const auto& edge : product.Dependencies)
         {
-            if (edge.Load == LoadPolicy::kHard)
+            if (edge.Load == LoadPolicy::kHard ||
+                (host != nullptr && host->GroupsSoftMapping(product, edge) &&
+                 (previous ? records.Sources.contains(edge.Id) : source.FindProduct(edge.Id) != nullptr)))
             {
                 children.insert(edge.Id);
                 links[edge.Id].insert(product.Id);
@@ -119,14 +170,15 @@ std::vector<std::unique_ptr<UpdateGroup>> UpdateGroup::Partition(const RecordTab
     };
     for (const auto& [id, old] : records.Sources)
     {
-        connect(*old.FindProduct(id));
+        connect(*old.FindProduct(id), true);
     }
     std::set<ProductId> requested;
     for (const auto& [id, _] : AssetSourceAccess::Products(source))
     {
         const auto& product = *source.FindProduct(id);
-        connect(product);
-        if (host == nullptr || !records.Sources.contains(id) || Equivalent(records.Sources.at(id), source, id))
+        connect(product, false);
+        if (host == nullptr || !records.Sources.contains(id) ||
+            !RequiresReload(Describe(&records.Sources.at(id), source, id)))
         {
             continue;
         }
@@ -139,7 +191,8 @@ std::vector<std::unique_ptr<UpdateGroup>> UpdateGroup::Partition(const RecordTab
             }
             // 已就绪且版本相同的目标仍独立迁移，消费者在提交前复核持有。
             const auto* record = records.Find(edge.Id);
-            if (record != nullptr && record->Current && Equivalent(records.Sources.at(edge.Id), source, edge.Id))
+            if (record != nullptr && record->Current &&
+                !RequiresReload(Describe(&records.Sources.at(edge.Id), source, edge.Id)))
             {
                 continue;
             }
@@ -170,17 +223,23 @@ std::vector<std::unique_ptr<UpdateGroup>> UpdateGroup::Partition(const RecordTab
             }
             pending.insert(pending.end(), entry.mapped().begin(), entry.mapped().end());
             const auto it = records.Sources.find(id);
-            if (it == records.Sources.end() || !Equivalent(it->second, source, id))
+            const auto* previous = it == records.Sources.end() ? nullptr : &it->second;
+            auto change = Describe(previous, source, id);
+            const auto batch = previous != nullptr ? AssetSourceAccess::Batch(*previous).Value : 0;
+            group->Report.Sources.emplace(id, batch);
+            if (RequiresReload(change))
             {
                 group->Changed.insert(id);
             }
-            else if (AssetSourceAccess::Batch(it->second) != AssetSourceAccess::Batch(source))
+            else if (batch != AssetSourceAccess::Batch(source).Value || change.Flags != 0)
             {
                 migrated = true;
             }
+            group->Items[id].Change = std::move(change);
         }
         if (migrated || group->HasChanges())
         {
+            group->Report.Products.assign(group->Members.begin(), group->Members.end());
             groups.push_back(std::move(group));
         }
     }
@@ -197,6 +256,7 @@ Status UpdateGroup::Prepare(LoadGraph& graph, const AssetSource& source, UpdateR
     auto required = std::move(Requested);
     for (const auto id : Members)
     {
+        Context = id;
         if (records.Blocked.contains(id))
         {
             return std::unexpected(MakeAssetError(AssetError::kClosed));
@@ -242,6 +302,7 @@ Status UpdateGroup::Prepare(LoadGraph& graph, const AssetSource& source, UpdateR
         }
     }
     // 按子先父后传播具体绑定变化。只使用逻辑身份的父项沿用原载荷。
+    auto affected = Changed;
     for (std::size_t i = 0; i < sorted.size(); ++i)
     {
         const auto id = sorted.at(i);
@@ -252,11 +313,16 @@ Status UpdateGroup::Prepare(LoadGraph& graph, const AssetSource& source, UpdateR
                 sorted.push_back(parent);
             }
             const auto* record = records.Find(parent);
+            if (affected.contains(id) && record != nullptr && record->Current)
+            {
+                affected.insert(parent);
+            }
             if (Changed.contains(id) && record != nullptr && record->Current &&
                 std::ranges::any_of(record->Current->Children.Pins,
                                     [&](const auto& pin) { return pin->Owner->Key.Id == id; }))
             {
                 Changed.insert(parent);
+                Items.at(parent).Change.Add(ChangeFlag::kDependencies);
             }
         }
         // 首次出现的产品只接纳映射，除非在用父项需要它，否则保持按需读取。
@@ -294,14 +360,20 @@ Status UpdateGroup::Prepare(LoadGraph& graph, const AssetSource& source, UpdateR
         {
             continue;
         }
+        Context = id;
         if (auto status = Assemble(graph, source, id); !status)
         {
             return status;
         }
         Order.push_back(id);
     }
-    for (const auto id : Order)
+    for (const auto id : sorted)
     {
+        const auto& item = Items.at(id);
+        if (!item.Version && (!affected.contains(id) || item.Revision == 0))
+        {
+            continue;
+        }
         const auto it = participants.find(id);
         if (it == participants.end())
         {
@@ -309,16 +381,23 @@ Status UpdateGroup::Prepare(LoadGraph& graph, const AssetSource& source, UpdateR
         }
         for (const auto& listener : it->second)
         {
-            if (auto held = listener.lock())
+            if (auto held = listener.Listener.lock())
             {
-                if (auto result = held->Prepare(reason, Items.at(id).Version->Value); !result)
+                if (!item.Version)
+                {
+                    Dependents.push_back({.Id = id, .Listener = std::move(held)});
+                    continue;
+                }
+                Context = id;
+                if (auto result = held->Prepare(reason, item.Version->Value); !result)
                 {
                     return result;
                 }
-                Ready.push_back(std::move(held));
+                Ready.push_back({.Id = id, .Listener = std::move(held)});
             }
         }
     }
+    Context.reset();
     if (host != nullptr)
     {
         // Order 只包含重装项，来源迁移、删除和未驻留成员也必须参与整组决策。
@@ -327,11 +406,14 @@ Status UpdateGroup::Prepare(LoadGraph& graph, const AssetSource& source, UpdateR
         for (auto& [id, item] : Items)
         {
             const auto* candidate = item.Version ? &item.Version->Value : nullptr;
+            const auto* record = records.Find(id);
             view.push_back({
                 .Id = id,
                 .Candidate = candidate,
                 .ContentChanged = Changed.contains(id),
                 .Reservations = GroupReservations(candidate, item.Holds),
+                .Previous = record != nullptr && record->Current ? &record->Current->Value : nullptr,
+                .Change = &item.Change,
             });
         }
         auto change = host->PrepareGroup(reason, source, view);
@@ -344,6 +426,31 @@ Status UpdateGroup::Prepare(LoadGraph& graph, const AssetSource& source, UpdateR
             return std::unexpected(MakeAssetError(AssetError::kInvalidHandle));
         }
         Change = std::move(*change);
+    }
+    // 先子后父，删除项不在新目录的拓扑序中。
+    for (const auto id : Members)
+    {
+        if (source.FindProduct(id) == nullptr)
+        {
+            sorted.push_back(id);
+        }
+    }
+    for (const auto id : sorted)
+    {
+        auto& item = Items.at(id);
+        auto& change = item.Change;
+        if (change.Flags == 0)
+        {
+            continue;
+        }
+        change.Generation = item.Version ? item.Version->Owner->Key.Generation : item.Expected.Generation;
+        change.OldRevision = item.Revision;
+        change.NewRevision = item.Revision + (item.Version ? 1U : 0U);
+        if (const auto* product = source.FindProduct(id))
+        {
+            change.Details.Dependencies = product->Dependencies;
+        }
+        Report.Changes.push_back(std::move(change));
     }
     return {};
 }
@@ -477,6 +584,7 @@ Status UpdateGroup::PublishLocked(LoadGraph& graph, const AssetSource& source)
     std::size_t available = records.Slots.max_size() - records.Slots.size();
     for (const auto& [id, item] : Items)
     {
+        Context = id;
         const auto* record = records.Find(id);
         if ((record != nullptr &&
              (record != records.Find(item.Expected) || record->Counts.Revision != item.Revision)) ||
@@ -504,6 +612,7 @@ Status UpdateGroup::PublishLocked(LoadGraph& graph, const AssetSource& source)
             --available;
         }
     }
+    Context.reset();
     if (Order.size() > kMax - graph.Sequence)
     {
         return std::unexpected(MakeAssetError(AssetError::kCapacityExhausted));
@@ -518,6 +627,7 @@ Status UpdateGroup::PublishLocked(LoadGraph& graph, const AssetSource& source)
     graph.InvalidateLocked(Members);
     for (const auto id : Members)
     {
+        Report.Sources.at(id) = source.FindProduct(id) != nullptr ? AssetSourceAccess::Batch(source).Value : 0;
         records.Rejected.erase(id);
         if (source.FindProduct(id) == nullptr)
         {
@@ -570,25 +680,70 @@ void UpdateGroup::Commit()
 {
     for (const auto& participant : Ready)
     {
-        participant->Commit();
+        participant.Listener->Commit();
     }
     if (Change)
     {
         Change->Commit();
     }
     Committed = true;
+    Report.Accepted = true;
 }
 
-void UpdateGroup::Notify()
+void UpdateGroup::Fail(UpdateStage stage, Error cause, const AssetSource& source)
+{
+    // 整组参与者只返回 Error。取一条实际受影响的引用路径，优先从重装的叶子回溯。
+    const auto fallback = Changed.empty() ? *Members.begin() : *Changed.begin();
+    auto leaf = Context.value_or(Order.empty() ? fallback : Order.front());
+    std::vector<ProductId> chain{leaf};
+    std::set<ProductId> visited{leaf};
+    for (;;)
+    {
+        const auto parent = std::ranges::find_if(
+            Members,
+            [&](ProductId id)
+            {
+                const auto* product = source.FindProduct(id);
+                return product != nullptr && !visited.contains(id) &&
+                       std::ranges::any_of(product->Dependencies, [&](const auto& edge) { return edge.Id == leaf; });
+            });
+        if (parent == Members.end())
+        {
+            break;
+        }
+        leaf = *parent;
+        visited.insert(leaf);
+        chain.push_back(leaf);
+    }
+    std::ranges::reverse(chain);
+    Report.Failures.push_back({.Stage = stage, .Cause = cause, .Chain = std::move(chain)});
+    if (!Committed)
+    {
+        Report.Changes.clear();
+    }
+}
+
+void UpdateGroup::Notify(const AssetSource& source)
 {
     Change.reset();
+    const auto notify = [&](const Consumer& participant, Status result)
+    {
+        if (!result)
+        {
+            Context = participant.Id;
+            Fail(UpdateStage::kNotify, result.error(), source);
+            participant.Listener->OnNotifyFailure(result.error());
+        }
+    };
     for (const auto& participant : Ready)
     {
-        if (auto result = participant->Notify(); !result)
-        {
-            participant->OnNotifyFailure(result.error());
-        }
+        notify(participant, participant.Listener->NotifyChanges(Report.Changes));
     }
+    for (const auto& participant : Dependents)
+    {
+        notify(participant, participant.Listener->Revalidate(Report.Changes));
+    }
+    Dependents.clear();
     Ready.clear();
 }
 
@@ -609,7 +764,8 @@ Status RequestTable::CheckUpdate() const
     return {};
 }
 
-Status RequestTable::AddParticipant(ProductId id, std::shared_ptr<UpdateParticipant> participant)
+Status RequestTable::AddParticipant(ProductId id, std::shared_ptr<UpdateParticipant> participant,
+                                    module::ModuleCodePin protection)
 {
     if (auto status = CheckUpdate(); !status)
     {
@@ -623,17 +779,31 @@ Status RequestTable::AddParticipant(ProductId id, std::shared_ptr<UpdateParticip
     {
         return std::unexpected(MakeAssetError(AssetError::kInvalidHandle));
     }
-    auto& listeners = Listeners[id];
-    std::erase_if(listeners, [](const auto& weak) { return weak.expired(); });
-    if (std::ranges::any_of(listeners, [&](const auto& weak) { return weak.lock() == participant; }))
+    if (protection && StoppedProviders.contains(protection.Owner()))
     {
+        return std::unexpected(MakeAssetError(AssetError::kClosed));
+    }
+    auto& listeners = Listeners[id];
+    std::erase_if(listeners, [](const auto& entry) { return entry.Listener.expired(); });
+    const auto existing =
+        std::ranges::find_if(listeners, [&](const auto& entry) { return entry.Listener.lock() == participant; });
+    if (existing != listeners.end())
+    {
+        if (protection && !existing->Protection)
+        {
+            existing->Protection = std::move(protection);
+        }
+        else if (protection && protection.Owner() != existing->Protection.Owner())
+        {
+            return std::unexpected(MakeAssetError(AssetError::kBusy));
+        }
         return {};
     }
     if (participant->Registered.test_and_set())
     {
         return std::unexpected(MakeAssetError(AssetError::kBusy));
     }
-    listeners.push_back(participant);
+    listeners.push_back({.Protection = std::move(protection), .Listener = participant});
     return {};
 }
 
@@ -694,7 +864,7 @@ Result<BlockLease> RequestTable::ReopenBlock(ProductId id)
     return block;
 }
 
-Result<UpdateTicket> RequestTable::PrepareUpdate(AssetSource source, UpdateReason reason)
+Result<UpdateTicket> RequestTable::PrepareUpdate(AssetSource source, UpdateReason reason, UpdateReport& failure)
 {
     if (auto status = CheckUpdate(); !status)
     {
@@ -717,11 +887,15 @@ Result<UpdateTicket> RequestTable::PrepareUpdate(AssetSource source, UpdateReaso
     ++UpdateSequence;
     auto transaction = std::make_unique<UpdateTransaction>(std::move(source), GroupListener.lock());
     auto groups = UpdateGroup::Partition(Records, transaction->Source, transaction->Host.get());
+    transaction->Report.ProposedBatch = AssetSourceAccess::Batch(transaction->Source).Value;
+    transaction->Report.Groups.reserve(groups.size());
     for (auto& group : groups)
     {
         if (auto result = group->Prepare(Graph, transaction->Source, reason, Listeners, transaction->Host.get());
             !result)
         {
+            group->Fail(UpdateStage::kPrepare, result.error(), transaction->Source);
+            transaction->Report.Groups.push_back(group->TakeReport());
             if (!transaction->Failure)
             {
                 transaction->Failure = result.error();
@@ -738,6 +912,7 @@ Result<UpdateTicket> RequestTable::PrepareUpdate(AssetSource source, UpdateReaso
     if (transaction->Failure && transaction->Groups.empty())
     {
         const auto error = *transaction->Failure;
+        failure = std::move(transaction->Report);
         transaction.reset();
         Driving = false;
         return std::unexpected(error);
@@ -750,7 +925,7 @@ Result<UpdateTicket> RequestTable::PrepareUpdate(AssetSource source, UpdateReaso
     return ticket;
 }
 
-Status RequestTable::FinishUpdate(const UpdateTicket& ticket, bool commit)
+Status RequestTable::FinishUpdate(const UpdateTicket& ticket, UpdateReport* report)
 {
     if (auto status = CheckUpdate(); !status)
     {
@@ -763,7 +938,7 @@ Status RequestTable::FinishUpdate(const UpdateTicket& ticket, bool commit)
     Driving = true;
     auto transaction = std::move(PendingUpdate);
     Status status;
-    if (commit)
+    if (report != nullptr)
     {
         // 旧目录的最后一份后端与代码保护必须在锁外释放。
         const auto previous = Records.Sources;
@@ -772,9 +947,10 @@ Status RequestTable::FinishUpdate(const UpdateTicket& ticket, bool commit)
         {
             status = std::unexpected(*transaction->Failure);
         }
-        for (const auto& group : transaction->Groups)
+        for (auto& group : transaction->Groups)
         {
             auto result = group->Validate();
+            const auto stage = result ? UpdateStage::kCommit : UpdateStage::kValidate;
             {
                 const std::scoped_lock lock(Records.Gate->Mutex);
                 if (result)
@@ -788,9 +964,18 @@ Status RequestTable::FinishUpdate(const UpdateTicket& ticket, bool commit)
                         status = result;
                     }
                     group->RejectLocked(Records);
-                    continue;
                 }
-                Records.Config.Source = transaction->Source;
+                else
+                {
+                    Records.Config.Source = transaction->Source;
+                }
+            }
+            if (!result)
+            {
+                group->Fail(stage, result.error(), transaction->Source);
+                transaction->Report.Groups.push_back(group->TakeReport());
+                group.reset();
+                continue;
             }
             group->Commit();
             {
@@ -798,9 +983,11 @@ Status RequestTable::FinishUpdate(const UpdateTicket& ticket, bool commit)
                 Records.Gate->Publishing = false;
             }
             Graph.Prune();
-            group->Notify();
+            group->Notify(transaction->Source);
+            transaction->Report.Groups.push_back(group->TakeReport());
             PG_CHECK(Records.Collect(), "Only the host may collect retired assets");
         }
+        *report = std::move(transaction->Report);
     }
     transaction.reset();
     Driving = false;

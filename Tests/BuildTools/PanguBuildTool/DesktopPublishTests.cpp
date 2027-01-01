@@ -305,7 +305,7 @@ TEST_F(DesktopPublish, LockOrder)
     Worker first;
     ASSERT_TRUE(first.Start(request, kBatch, TestRoot() / "first", "copy"));
     ASSERT_TRUE(first.Await("copy"));
-    EXPECT_FALSE(fs::exists(TestRoot() / "Install/current.json"));
+    EXPECT_FALSE(fs::exists(TestRoot() / "Install/Current.json"));
     EXPECT_TRUE(fs::is_regular_file(TestRoot() / "Build/Stage/Batches" / kBatch / "deployment.json"));
 
     Worker duplicate;
@@ -341,7 +341,7 @@ TEST_F(DesktopPublish, BeforeCommit)
     const auto root = first->DesktopRoot;
     const auto original = OpenCurrent(root);
     ASSERT_TRUE(original);
-    const auto bytes = ReadCookFile(root / "current.json");
+    const auto bytes = ReadCookFile(root / "Current.json");
     WriteAssetFixture(root / "user.cfg", "keep");
     WriteAssetFixture(TestRoot() / "Game/Assets/note.txt", "next");
     constexpr std::array kSteps{
@@ -356,15 +356,15 @@ TEST_F(DesktopPublish, BeforeCommit)
         EXPECT_EQ(fault.Wait(), 1);
         EXPECT_TRUE(fault.Errors().contains(point)) << fault.Errors();
         EXPECT_TRUE(fault.Output().empty());
-        EXPECT_EQ(ReadCookFile(root / "current.json"), bytes);
+        EXPECT_EQ(ReadCookFile(root / "Current.json"), bytes);
     }
     Worker interrupted;
     ASSERT_TRUE(interrupted.Start(request, kFifth, TestRoot() / "interrupted", "replace-entry"));
     ASSERT_TRUE(interrupted.Await("replace-entry"));
-    EXPECT_EQ(ReadCookFile(root / "current.json"), bytes);
+    EXPECT_EQ(ReadCookFile(root / "Current.json"), bytes);
     interrupted.Kill();
     EXPECT_EQ(interrupted.Wait(), 99);
-    EXPECT_EQ(ReadCookFile(root / "current.json"), bytes);
+    EXPECT_EQ(ReadCookFile(root / "Current.json"), bytes);
     EXPECT_EQ(ReadCookFile(root / "user.cfg"), "keep");
     EXPECT_TRUE(Readable(*original));
     const auto retry = RunStageRequest(request, kSixth);
@@ -450,7 +450,7 @@ TEST_F(DesktopPublish, SupportChangesUseIndependentRoot)
     WriteAssetFixture(request, CreateRequest(TestRoot()).dump());
     const auto first = RunStageRequest(request, kBatch);
     ASSERT_TRUE(first) << (first ? "" : Explain(first.error()));
-    const auto bytes = ReadCookFile(first->DesktopRoot / "current.json");
+    const auto bytes = ReadCookFile(first->DesktopRoot / "Current.json");
     WriteAssetFixture(first->DesktopRoot / "user.cfg", "keep");
     WriteAssetFixture(TestRoot() / "Build/host.bin", "new host");
     const auto second = RunStageRequest(request, kSecond);
@@ -460,7 +460,7 @@ TEST_F(DesktopPublish, SupportChangesUseIndependentRoot)
     EXPECT_EQ(ReadCookFile(second->DesktopRoot / "bin/host.bin"), "new host");
     EXPECT_EQ(ReadCookFile(first->DesktopRoot / "bin/host.bin"), "host");
     EXPECT_EQ(ReadCookFile(first->DesktopRoot / "user.cfg"), "keep");
-    EXPECT_EQ(ReadCookFile(first->DesktopRoot / "current.json"), bytes);
+    EXPECT_EQ(ReadCookFile(first->DesktopRoot / "Current.json"), bytes);
     WriteAssetFixture(TestRoot() / "Game/Assets/note.txt", "next");
     const auto next = RunStageRequest(request, kThird);
     ASSERT_TRUE(next) << (next ? "" : Explain(next.error()));
@@ -475,7 +475,7 @@ TEST_F(DesktopPublish, ReplacedVersionDirectory)
     const auto first = RunStageRequest(request, kBatch);
     ASSERT_TRUE(first) << (first ? "" : Explain(first.error()));
     const auto root = first->DesktopRoot;
-    const auto before = ReadCookFile(root / "current.json");
+    const auto before = ReadCookFile(root / "Current.json");
     WriteAssetFixture(root / "user.cfg", "keep");
 
     Worker writer;
@@ -504,7 +504,7 @@ TEST_F(DesktopPublish, ReplacedVersionDirectory)
     ASSERT_FALSE(error) << error.message();
     writer.Release();
     EXPECT_EQ(writer.Wait(), 1) << writer.Errors();
-    EXPECT_EQ(ReadCookFile(root / "current.json"), before);
+    EXPECT_EQ(ReadCookFile(root / "Current.json"), before);
     EXPECT_EQ(ReadCookFile(version / "unlisted.txt"), "external file");
     EXPECT_EQ(ReadCookFile(root / "user.cfg"), "keep");
     const auto current = OpenCurrent(root);
@@ -523,7 +523,7 @@ TEST_F(DesktopPublish, InterruptedSupportMarker)
     interrupted.Kill();
     ASSERT_EQ(interrupted.Wait(), 99);
     EXPECT_FALSE(fs::exists(root / ".pangu-support"));
-    EXPECT_FALSE(fs::exists(root / "current.json"));
+    EXPECT_FALSE(fs::exists(root / "Current.json"));
     EXPECT_TRUE(interrupted.Output().empty());
     const auto retried = RunStageRequest(request, kSecond);
     ASSERT_TRUE(retried) << (retried ? "" : Explain(retried.error()));
@@ -539,7 +539,7 @@ TEST_F(DesktopPublish, InterruptedSupportCopy)
     const auto first = RunStageRequest(request, kBatch);
     ASSERT_TRUE(first) << (first ? "" : Explain(first.error()));
     const auto root = first->DesktopRoot;
-    const auto before = ReadCookFile(root / "current.json");
+    const auto before = ReadCookFile(root / "Current.json");
     WriteAssetFixture(root / "user.cfg", "keep");
     WriteAssetFixture(TestRoot() / "Build/host.bin", "new host");
     Worker marker;
@@ -552,7 +552,7 @@ TEST_F(DesktopPublish, InterruptedSupportCopy)
     ASSERT_TRUE(interrupted.Await("write-support-file")) << interrupted.Errors();
     interrupted.Kill();
     ASSERT_EQ(interrupted.Wait(), 99);
-    EXPECT_EQ(ReadCookFile(root / "current.json"), before);
+    EXPECT_EQ(ReadCookFile(root / "Current.json"), before);
     EXPECT_EQ(ReadCookFile(root / "bin/host.bin"), "host");
     EXPECT_EQ(ReadCookFile(root / "user.cfg"), "keep");
     Worker failure;
@@ -580,7 +580,7 @@ TEST_F(DesktopPublish, SupportAppearsWhileCopying)
     writer.Release();
     EXPECT_EQ(writer.Wait(), 1) << writer.Errors();
     EXPECT_TRUE(writer.Output().empty());
-    EXPECT_FALSE(fs::exists(root / "current.json"));
+    EXPECT_FALSE(fs::exists(root / "Current.json"));
     EXPECT_EQ(ReadCookFile(user), "user host");
 }
 
@@ -661,7 +661,7 @@ TEST_F(DesktopPublish, UserFilesAndInputChanges)
                                              return {};
                                          });
     EXPECT_FALSE(changed);
-    EXPECT_FALSE(fs::exists(install / "current.json"));
+    EXPECT_FALSE(fs::exists(install / "Current.json"));
 }
 
 TEST_F(DesktopPublish, InputChangesWhileVerifyingTarget)
@@ -671,7 +671,7 @@ TEST_F(DesktopPublish, InputChangesWhileVerifyingTarget)
     const auto first = RunStageRequest(request, kBatch);
     ASSERT_TRUE(first) << (first ? "" : Explain(first.error()));
     const auto root = first->DesktopRoot;
-    const auto before = ReadCookFile(root / "current.json");
+    const auto before = ReadCookFile(root / "Current.json");
     Worker writer;
     ASSERT_TRUE(writer.Start(request, kSecond, TestRoot() / "verification", "verify-target"));
     ASSERT_TRUE(writer.Await("verify-target")) << writer.Errors();
@@ -681,7 +681,7 @@ TEST_F(DesktopPublish, InputChangesWhileVerifyingTarget)
     const auto errors = writer.Errors();
     EXPECT_TRUE(errors.contains("输入在扫描后已改变") || errors.contains("扫描成员或内容发生变化")) << errors;
     EXPECT_TRUE(writer.Output().empty());
-    EXPECT_EQ(ReadCookFile(root / "current.json"), before);
+    EXPECT_EQ(ReadCookFile(root / "Current.json"), before);
     const auto current = OpenCurrent(root);
     ASSERT_TRUE(current);
     EXPECT_EQ(current->Entry.Revision, 1U);
@@ -696,7 +696,7 @@ void ExpectTargetRewriteRejected(const fs::path& workspace, const fs::path& rela
     const auto first = RunStageRequest(request, kBatch);
     ASSERT_TRUE(first) << (first ? "" : Explain(first.error()));
     const auto root = first->DesktopRoot;
-    const auto before = ReadCookFile(root / "current.json");
+    const auto before = ReadCookFile(root / "Current.json");
     Worker writer;
     ASSERT_TRUE(writer.Start(request, kSecond, workspace / "revalidation", "revalidate-inputs"));
     ASSERT_TRUE(writer.Await("revalidate-inputs")) << writer.Errors();
@@ -711,7 +711,7 @@ void ExpectTargetRewriteRejected(const fs::path& workspace, const fs::path& rela
     writer.Release();
     EXPECT_EQ(writer.Wait(), 1) << writer.Errors();
     EXPECT_TRUE(writer.Output().empty());
-    EXPECT_EQ(ReadCookFile(root / "current.json"), before);
+    EXPECT_EQ(ReadCookFile(root / "Current.json"), before);
     EXPECT_EQ(ReadCookFile(file), replacement);
 }
 
@@ -738,7 +738,7 @@ TEST_F(DesktopPublish, VersionMemberAppearsWhileRevalidatingInputs)
     writer.Release();
     EXPECT_EQ(writer.Wait(), 1) << writer.Errors();
     EXPECT_TRUE(writer.Output().empty());
-    EXPECT_FALSE(fs::exists(root / "current.json"));
+    EXPECT_FALSE(fs::exists(root / "Current.json"));
     EXPECT_EQ(ReadCookFile(extra), "external file");
 }
 
@@ -750,14 +750,14 @@ TEST_F(DesktopPublish, EntryAliasAppearsWhileRevalidatingInputs)
     Worker writer;
     ASSERT_TRUE(writer.Start(request, kBatch, TestRoot() / "revalidation", "revalidate-inputs"));
     ASSERT_TRUE(writer.Await("revalidate-inputs")) << writer.Errors();
-    const auto alias = root / "Current.json";
+    const auto alias = root / "current.json";
     WriteAssetFixture(alias, "user entry");
     writer.Release();
     EXPECT_EQ(writer.Wait(), 1) << writer.Errors();
     EXPECT_TRUE(writer.Output().empty());
     EXPECT_EQ(ReadCookFile(alias), "user entry");
     EXPECT_TRUE(std::ranges::none_of(fs::directory_iterator{root}, [](const fs::directory_entry& member)
-                                     { return member.path().filename() == "current.json"; }));
+                                     { return member.path().filename() == "Current.json"; }));
 }
 
 #ifndef _WIN32
@@ -830,7 +830,7 @@ TEST_F(DesktopPublish, FrameworkRejectsEscapingLinkAndUnownedDirectory)
     const auto escaped = RunStageRequest(request, kBatch);
     ASSERT_FALSE(escaped);
     EXPECT_TRUE(escaped.error().Reason.contains("同一包内"));
-    EXPECT_FALSE(fs::exists(destination / "current.json"));
+    EXPECT_FALSE(fs::exists(destination / "Current.json"));
     ASSERT_TRUE(fs::remove(source, error)) << error.message();
     fs::create_symlink("Versions/Current/Fixture", source, error);
     ASSERT_FALSE(error) << error.message();
@@ -840,7 +840,7 @@ TEST_F(DesktopPublish, FrameworkRejectsEscapingLinkAndUnownedDirectory)
     const auto conflict = RunStageRequest(request, kSecond);
     ASSERT_FALSE(conflict);
     EXPECT_TRUE(conflict.error().Reason.contains("用户文件"));
-    EXPECT_FALSE(fs::exists(destination / "current.json"));
+    EXPECT_FALSE(fs::exists(destination / "Current.json"));
     EXPECT_EQ(ReadCookFile(user), "user framework");
 }
 
@@ -850,7 +850,7 @@ TEST_F(DesktopPublish, FrameworkLinkChangesWhileRevalidatingInputs)
     const auto request = TestRoot() / "request.json";
     const auto first = RunStageRequest(request, kBatch);
     ASSERT_TRUE(first) << (first ? "" : Explain(first.error()));
-    const auto before = ReadCookFile(first->DesktopRoot / "current.json");
+    const auto before = ReadCookFile(first->DesktopRoot / "Current.json");
     constexpr std::array kBatches{kSecond, kThird};
     const std::array roots{TestRoot() / "Build", first->DesktopRoot};
     for (std::size_t index = 0; index < roots.size(); ++index)
@@ -866,7 +866,7 @@ TEST_F(DesktopPublish, FrameworkLinkChangesWhileRevalidatingInputs)
         writer.Release();
         EXPECT_EQ(writer.Wait(), 1) << writer.Errors();
         EXPECT_TRUE(writer.Output().empty());
-        EXPECT_EQ(ReadCookFile(first->DesktopRoot / "current.json"), before);
+        EXPECT_EQ(ReadCookFile(first->DesktopRoot / "Current.json"), before);
         EXPECT_EQ(fs::read_symlink(link, error), "Versions/A/Fixture");
         ASSERT_FALSE(error) << error.message();
         ASSERT_TRUE(fs::remove(link, error)) << error.message();
@@ -881,7 +881,7 @@ TEST_F(DesktopPublish, FrameworkRootReplacedAfterVerifyingSourceBytes)
     const auto request = TestRoot() / "request.json";
     const auto first = RunStageRequest(request, kBatch);
     ASSERT_TRUE(first) << (first ? "" : Explain(first.error()));
-    const auto entry = first->DesktopRoot / "current.json";
+    const auto entry = first->DesktopRoot / "Current.json";
     const auto before = ReadCookFile(entry);
 
     const auto source = TestRoot() / "Build" / kFramework;

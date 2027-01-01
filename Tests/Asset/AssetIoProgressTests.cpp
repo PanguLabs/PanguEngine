@@ -263,7 +263,7 @@ deployment::Source ShortReads(Bytes bytes)
     return deployment::Source{
         [bytes = std::move(bytes)](std::string_view name, std::uint64_t limit) -> deployment::Checked<Bytes>
         {
-            EXPECT_EQ(name, "Input/index.json");
+            EXPECT_EQ(name, "Input/Index.json");
             EXPECT_EQ(limit, 5U);
             Bytes result;
             auto remaining = ByteView{bytes};
@@ -315,7 +315,7 @@ TEST(AssetIo, SameVectorsInOneSlot)
         const Bundle bundle;
         auto memory = bundle.Open();
         ASSERT_TRUE(memory);
-        bundle.Pack->Files["CompiledAssets/Input/index.json"] = AsBytes(input);
+        bundle.Pack->Files["CompiledAssets/Input/Index.json"] = AsBytes(input);
         ASSERT_NO_FATAL_FAILURE(CheckVector(**dispatcher, std::move(*memory), input));
         auto pack = bundle.Open();
         ASSERT_TRUE(pack);
@@ -326,7 +326,7 @@ TEST(AssetIo, SameVectorsInOneSlot)
         std::error_code error;
         std::filesystem::create_directories("IoRoot/Input", error);
         ASSERT_FALSE(error);
-        std::ofstream stream{"IoRoot/Input/index.json", std::ios::binary};
+        std::ofstream stream{"IoRoot/Input/Index.json", std::ios::binary};
         stream << input;
         stream.close();
         ASSERT_TRUE(stream);

@@ -84,6 +84,21 @@ _pangu_set_platform_graphics_runtime_files(PanguAssetDomainTests)
 pangu_stage_host_runtime(TARGET PanguAssetDomainTests)
 pangu_register_gtest(TARGET PanguAssetDomainTests AREA asset BOUNDARY integration TIER fast REQUIRES threads)
 
+if(TARGET PanguSceneEditorFrontend)
+    set(hostRoot "${PROJECT_SOURCE_DIR}/Source/Runtime/ProjectHost")
+    add_executable(PanguEditorStageTests EditorStageTests.cpp RenderFixture.h ../SceneGraph/EditorAssetFlowTests.cpp
+        "${hostRoot}/EditorStage.cpp" "${hostRoot}/GameInputAssets.cpp")
+    target_link_libraries(PanguEditorStageTests PRIVATE PanguBuildOptions PanguSceneEditorFrontend
+        Pangu::Application Pangu::EngineHost ThirdParty::GoogleTestMain)
+    target_include_directories(PanguEditorStageTests PRIVATE "${PROJECT_SOURCE_DIR}/Tests/Renderer"
+        "${PROJECT_SOURCE_DIR}/Source/Runtime/Renderer/Private")
+    _pangu_attach_stage_startup(PanguEditorStageTests)
+    set_target_properties(PanguEditorStageTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/Editor")
+    _pangu_set_platform_graphics_runtime_files(PanguEditorStageTests)
+    pangu_stage_host_runtime(TARGET PanguEditorStageTests)
+    pangu_register_gtest(TARGET PanguEditorStageTests AREA asset BOUNDARY integration TIER fast REQUIRES threads)
+endif()
+
 get_property(stageTool GLOBAL PROPERTY PANGU_BUILD_TOOL_EXECUTABLE)
 set(forgeTools "${PANGU_TEST_ARTIFACT_ROOT}/PanguBuiltinForge")
 # 借用正式 Cook 测试子图的工具。precommit 只构建转换器，full 串行复用同一子图。

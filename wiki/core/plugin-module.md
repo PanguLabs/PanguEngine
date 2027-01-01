@@ -100,7 +100,7 @@ Plugin / Module 体系要兼顾静态构建与动态扩展、Game 与 Editor 运
 
 ### 后续冻结顺序
 
-[Module Registration & Lifetime v1](module-registration-lifetime.md) 的**注册、依赖、状态、CodePin、回滚语义已 Frozen**；依 [ADR-0010](../decisions/0010-unified-cpp-module-entry.md) **STATIC/SHARED 统一 C++23 ModuleDefinition/Registration，SHARED 以稳定 `extern "C"` 导出名定位 C++ Query**，不需要独立 C POD。ABI 普通构建范围见 ADR-0013；源码 Plugin/独立 Project 政策由 [ADR-0014](../decisions/0014-source-plugins-project-build.md) 冻结，不再实施独立 Pangu Plugin Preflight；当前 ModuleManager、PanguModuleQueryV1、公共导出与原生 Loader 已实现，Public API/ABI 仍未冻结；实际矩阵见[验收](../../docs/superpowers/plans/2026-11-06-module-manager-link-modes-validation.md)。
+[Module Registration & Lifetime v1](module-registration-lifetime.md) 的**注册、依赖、状态、CodePin、回滚语义已 Frozen**；依 [ADR-0010](../decisions/0010-unified-cpp-module-entry.md) **STATIC/SHARED 统一 C++23 ModuleDefinition/Registration，SHARED 以稳定 `extern "C"` 导出名定位 C++ Query**，不需要独立 C POD。ABI 普通构建范围见 ADR-0013；源码 Plugin/独立 Project 政策由 [ADR-0014](../decisions/0014-source-plugins-project-build.md) 冻结，不再实施独立 Pangu Plugin Preflight；当前 ModuleManager、PanguModuleQuery、公共导出与原生 Loader 已实现，Public API/ABI 仍未冻结；实际矩阵见[验收](../../docs/superpowers/plans/2026-11-06-module-manager-link-modes-validation.md)。
 
 [Module API v1](module-api.md) 已按 [ADR-0011](../decisions/0011-module-api-behavior-contract.md) 冻结身份/版本、依赖绑定、Scope 局部回滚和操作后置条件；同库 Catalog 已由 ADR-0015 替代为单库单 Module，并新增常驻失败整体 Shutdown 例外；Public API/ABI 仍待验证，不由该行为冻结替代实现验收。
 

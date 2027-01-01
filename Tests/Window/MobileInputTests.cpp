@@ -1,6 +1,7 @@
-#include "GameInputAssets.h"
 #include "MobileInput.h"
 
+#include <InputAssets.h>
+#include <InputMapping.h>
 #include <ModuleError.h>
 #include <Result.h>
 #include <algorithm>
@@ -24,18 +25,10 @@ namespace pg::project::test
 namespace
 {
 namespace fs = std::filesystem;
-constexpr std::string_view kIndex = "Input/index.json";
+constexpr std::string_view kIndex = "Input/Index.json";
 constexpr std::string_view kOriginRecipe = "Input/00000000000000000000000000003000.input.recipe";
 constexpr std::string_view kInactiveRecipe = "Input/02000000000000000000000000000000.input.recipe";
 constexpr std::string_view kActiveRecipe = "Input/01000000000000000000000000000000.input.recipe";
-constexpr std::string_view kParitySettings = R"({
-    "assets": {"inputMappings": [
-        {"id": "02000000000000000000000000000000", "path": "overlay.input.json"},
-        {"id": "01000000000000000000000000000000", "path": "game.input.json"}
-    ]},
-    "input": {"initialMappings": [{"id": "01000000000000000000000000000000", "priority": 0}]}
-})";
-
 std::string ReadText(const fs::path& file)
 {
     std::ifstream stream(file, std::ios::binary);
@@ -84,16 +77,17 @@ Result<std::vector<std::byte>> Read(PackageRead& package, std::string_view membe
     return bytes;
 }
 
-auto Load(PackageRead& package, std::string_view settings)
+auto Load(PackageRead& package, std::span<const input::MappingId> selected = {},
+          std::span<const input::MappingActivation> initial = {})
 {
-    return ReadMobileInput(
-        settings, [&](std::string_view member) { return Read(package, member); }, package.Diagnostic);
+    return input::LoadCookedMappings(
+        selected, initial, [&](std::string_view member) { return Read(package, member); }, package.Diagnostic);
 }
 
 TEST(MobileInput, EmptyManifestNeverReads)
 {
     PackageRead package;
-    const auto bundle = Load(package, "{}");
+    const auto bundle = Load(package);
     ASSERT_TRUE(bundle);
     EXPECT_TRUE(bundle->Mappings.empty());
     EXPECT_TRUE(package.Reads.empty());
@@ -103,7 +97,10 @@ TEST(MobileInput, EmptyManifestNeverReads)
 auto LoadOrigin(PackageRead& package)
 {
     package.Root = PG_MOBILE_RECIPES;
-    return Load(package, ReadText(package.Root / "OriginGame.json"));
+    constexpr input::MappingId kGameplay{{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x30, 0}};
+    constexpr std::array kSelected{kGameplay};
+    constexpr std::array kInitial{input::MappingActivation{.Id = kGameplay}};
+    return Load(package, kSelected, kInitial);
 }
 
 TEST(MobileInput, OriginRegistersGameplay)
@@ -114,7 +111,7 @@ TEST(MobileInput, OriginRegistersGameplay)
     ASSERT_EQ(bundle->InitialMappings.size(), 1U);
     EXPECT_EQ(bundle->InitialMappings.front().Priority, 0);
     ASSERT_EQ(package.Reads.size(), 2U);
-    EXPECT_EQ(package.Reads.front(), "Input/index.json");
+    EXPECT_EQ(package.Reads.front(), "Input/Index.json");
     EXPECT_EQ(package.Reads.back(), "Input/00000000000000000000000000003000.input.recipe");
     EXPECT_EQ(bundle->Mappings.size(), 1U);
 }
@@ -158,7 +155,14 @@ TEST(MobileInput, CorruptInactiveMemberFailsStartup)
 {
     PackageRead intact;
     intact.Root = PG_MOBILE_PARITY_ASSETS;
-    const auto bundle = Load(intact, kParitySettings);
+    constexpr std::array kSelected{input::MappingId{{2}}, input::MappingId{{1}}};
+    constexpr std::array kInitial{input::MappingActivation{.Id = {{1}}, .Priority = 0}};
+    const auto fromStage = [&](PackageRead& package)
+    {
+        return input::LoadCookedMappings(
+            kSelected, kInitial, [&](std::string_view member) { return Read(package, member); }, package.Diagnostic);
+    };
+    const auto bundle = fromStage(intact);
     ASSERT_TRUE(bundle) << intact.Diagnostic;
     ASSERT_EQ(bundle->Mappings.size(), 2U);
     ASSERT_EQ(bundle->InitialMappings.size(), 1U);
@@ -166,7 +170,7 @@ TEST(MobileInput, CorruptInactiveMemberFailsStartup)
     PackageRead package;
     package.Root = PG_MOBILE_PARITY_ASSETS;
     package.Corrupted = kInactiveRecipe;
-    const auto corrupt = Load(package, kParitySettings);
+    const auto corrupt = fromStage(package);
     EXPECT_FALSE(corrupt);
     EXPECT_FALSE(package.Diagnostic.empty());
     EXPECT_TRUE(package.Diagnostic.contains(kInactiveRecipe));
@@ -211,10 +215,15 @@ public:
         }
     }
 
-    [[nodiscard]] Result<input::MappingBundle> Load(std::string_view settings)
+    [[nodiscard]] Result<input::MappingBundle> Load(bool configured = true)
     {
-        const auto utf8 = Root.u8string();
-        return ReadBundleInput(settings, std::string{utf8.begin(), utf8.end()}, Diagnostic);
+        PackageRead package;
+        package.Root = Root;
+        constexpr std::array kSelected{input::MappingId{{2}}, input::MappingId{{1}}};
+        constexpr std::array kInitial{input::MappingActivation{.Id = {{1}}}};
+        auto bundle = configured ? test::Load(package, kSelected, kInitial) : test::Load(package);
+        Diagnostic = package.Diagnostic;
+        return bundle;
     }
 
     [[nodiscard]] const fs::path& GetRoot() const noexcept { return Root; }
@@ -230,7 +239,7 @@ TEST(MobileInput, BundleLoadsAll)
 {
     BundleCopy copy;
     ASSERT_NO_FATAL_FAILURE(copy.Prepare());
-    const auto bundle = copy.Load(kParitySettings);
+    const auto bundle = copy.Load();
     ASSERT_TRUE(bundle) << copy.GetDiagnostic();
     ASSERT_EQ(bundle->Mappings.size(), 2U);
     ASSERT_EQ(bundle->InitialMappings.size(), 1U);
@@ -243,7 +252,7 @@ TEST(MobileInput, BundleRejectsMissingIndex)
     ASSERT_NO_FATAL_FAILURE(copy.Prepare());
     std::error_code error;
     ASSERT_TRUE(fs::remove(copy.GetRoot() / kIndex, error)) << error.message();
-    EXPECT_FALSE(copy.Load(kParitySettings));
+    EXPECT_FALSE(copy.Load());
     EXPECT_TRUE(copy.GetDiagnostic().contains(kIndex));
 }
 
@@ -253,7 +262,7 @@ TEST(MobileInput, BundleRejectsMissingRecipe)
     ASSERT_NO_FATAL_FAILURE(copy.Prepare());
     std::error_code error;
     ASSERT_TRUE(fs::remove(copy.GetRoot() / kActiveRecipe, error)) << error.message();
-    EXPECT_FALSE(copy.Load(kParitySettings));
+    EXPECT_FALSE(copy.Load());
     EXPECT_TRUE(copy.GetDiagnostic().contains(kActiveRecipe));
 }
 
@@ -270,7 +279,7 @@ TEST(MobileInput, BundleRejectsCorruptInactive)
     ASSERT_TRUE(recipe << bytes);
     recipe.close();
     ASSERT_TRUE(recipe);
-    EXPECT_FALSE(copy.Load(kParitySettings));
+    EXPECT_FALSE(copy.Load());
     EXPECT_TRUE(copy.GetDiagnostic().contains(kInactiveRecipe));
 }
 
@@ -278,7 +287,7 @@ TEST(MobileInput, BundleWithoutMappings)
 {
     BundleCopy copy;
     ASSERT_NO_FATAL_FAILURE(copy.Prepare(false));
-    const auto bundle = copy.Load("{}");
+    const auto bundle = copy.Load(false);
     ASSERT_TRUE(bundle) << copy.GetDiagnostic();
     EXPECT_TRUE(bundle->Mappings.empty());
 }

@@ -1,26 +1,27 @@
+#include "AssetEdits.h"
+#include "AuthorScene.h"
+#include <Result.h>
 #include <SceneWorkspace.h>
 
 #include "SceneSourceFile.h"
+#include <AssetAnalysisTypes.h>
+#include <AssetFileSystem.h>
+#include <AssetScan.h>
+#include <AuthorSceneAnalysis.h>
+#include <Error.h>
 
-#include <PanguPlatform.h>
 #include <SceneContent.h>
 #include <SceneContentTypes.h>
 #include <ScenePlaySession.h>
 #include <algorithm>
-#include <atomic>
-#include <chrono>
 #include <cstddef>
-#include <cstdint>
-#include <cstdio>
 #include <expected>
 #include <filesystem>
-#include <format>
 #include <map>
 #include <memory>
 #include <optional>
 #include <set>
 #include <string>
-#include <string_view>
 #include <system_error>
 #include <utility>
 #include <variant>
@@ -58,10 +59,11 @@ using DocumentsByAsset = std::map<AssetId, SceneDocument>;
     return issue;
 }
 
-class StagedSource final : public ContentSource
+} // namespace
+class SceneWorkspace::StagedSource final : public ContentSource
 {
 public:
-    StagedSource(const DocumentsByAsset& documents, ContentSource& workspace)
+    StagedSource(const DocumentsByAsset& documents, SceneWorkspace& workspace)
         : Documents(&documents)
         , Workspace(&workspace)
     {
@@ -70,92 +72,34 @@ public:
     [[nodiscard]] std::expected<SceneDocument, ContentIssue> Read(AssetId asset) override
     {
         const auto found = Documents->find(asset);
-        if (found != Documents->end())
+        std::expected<SceneDocument, ContentIssue> document =
+            found != Documents->end() ? std::expected<SceneDocument, ContentIssue>(found->second)
+                                      : Workspace->Read(asset);
+        if (!document)
         {
-            return found->second;
+            return document;
         }
-        return Workspace->Read(asset);
+        asset_tools::AnalysisContext context{};
+        context.SceneSchema = &Workspace->Schema;
+        auto analysis = asset_tools::AnalyzeAuthorScene(std::move(*document), {}, context);
+        if (!analysis)
+        {
+            return std::unexpected(std::move(analysis.error()));
+        }
+        if (!analysis->Scene)
+        {
+            return std::unexpected(IssueAt(asset, ContentIssueReason::kInvalidStructure));
+        }
+        return std::move(*analysis->Scene);
     }
 
 private:
     const DocumentsByAsset* Documents;
-    ContentSource* Workspace;
+    SceneWorkspace* Workspace;
 };
 
-class TemporaryFile
+namespace
 {
-public:
-    explicit TemporaryFile(const std::filesystem::path& path)
-        : Path(&path)
-    {
-    }
-
-    TemporaryFile(const TemporaryFile&) = delete;
-    TemporaryFile& operator=(const TemporaryFile&) = delete;
-    TemporaryFile(TemporaryFile&&) = delete;
-    TemporaryFile& operator=(TemporaryFile&&) = delete;
-
-    ~TemporaryFile()
-    {
-        if (Path != nullptr)
-        {
-            std::error_code ignored;
-            std::filesystem::remove(*Path, ignored);
-        }
-    }
-
-    void Release() noexcept { Path = nullptr; }
-
-private:
-    const std::filesystem::path* Path;
-};
-
-using File = std::unique_ptr<std::FILE, decltype(&std::fclose)>;
-
-[[nodiscard]] File OpenExclusive(const std::filesystem::path& path)
-{
-    // macOS 系统 libc++ 可能不接受 fstream::noreplace，C 运行库支持独占创建。
-#if PG_PLATFORM_WINDOWS
-    std::FILE* output = nullptr;
-    // UCRT 通过 <cstdio> 提供此宽字符扩展。
-    // NOLINTNEXTLINE(misc-include-cleaner)
-    const auto opened = _wfopen_s(&output, path.c_str(), L"wbx");
-    return {opened == 0 ? output : nullptr, std::fclose};
-#else
-    return {std::fopen(path.c_str(), "wbx"), std::fclose};
-#endif
-}
-
-[[nodiscard]] bool ReplaceFile(const std::filesystem::path& path, std::string_view bytes)
-{
-    static std::atomic<std::uint64_t> nextTemp{};
-    const auto ticks = std::chrono::steady_clock::now().time_since_epoch().count();
-    const auto number = nextTemp.fetch_add(1, std::memory_order_relaxed);
-    const auto temp = path.parent_path() / std::format(".pangu-scene-{}-{}.tmp", ticks, number);
-
-    auto output = OpenExclusive(temp);
-    if (!output)
-    {
-        return false;
-    }
-    TemporaryFile cleanup(temp);
-    const auto written = std::fwrite(bytes.data(), 1, bytes.size(), output.get());
-    const auto closed = std::fclose(output.release());
-    if (written != bytes.size() || closed != 0)
-    {
-        return false;
-    }
-
-    std::error_code error;
-    std::filesystem::rename(temp, path, error);
-    if (error)
-    {
-        return false;
-    }
-    cleanup.Release();
-    return true;
-}
-
 [[nodiscard]] OverrideRecord AsOverride(const FieldKey& key, const FieldValue& value)
 {
     auto relative = key;
@@ -390,6 +334,16 @@ Status TransactionWriter::Write(SceneDocument& document, const OverrideRebind& e
 
     auto replacement = AsOverride(edit.To, source->OriginalValue);
     const auto target = FindOverride(document, replacement);
+    // 仅写入传入值时检查目标类型，保留冲突报告和沿用目标值的语义。
+    if (target == document.Overrides.end() || edit.Choice == CollisionChoice::kUseIncoming)
+    {
+        const auto* description = DescribeField(*Schema, edit.To);
+        if (description != nullptr && description->Type != replacement.OriginalValue.Type)
+        {
+            return ContentFailure(document.Asset,
+                                  IssueAt(document.Asset, ContentIssueReason::kIncompatibleField, edit.To));
+        }
+    }
     if (target == document.Overrides.end())
     {
         *source = std::move(replacement);
@@ -488,22 +442,44 @@ SceneWorkspace::SceneWorkspace(FieldSchema schema)
 {
 }
 
+pg::Status SceneWorkspace::BindAssetEditHost(const std::filesystem::path& projectRoot,
+                                             const std::filesystem::path& moveOutRoot, std::vector<AssetPathUse> paths)
+{
+    Host.reset();
+    constexpr auto kInvalid = std::unexpected(Error{ErrorDomainId::Constant<0x70672e6173696478ULL>(), 3});
+    const auto root = projectRoot / "Assets";
+    if (!root.is_absolute() || root.lexically_normal() != root)
+    {
+        return kInvalid;
+    }
+    const auto directory = asset_tools::detail::OpenRoot(root);
+    if (!directory)
+    {
+        return kInvalid;
+    }
+    auto host = std::make_shared<EditHost>(
+        EditHost{.Root = root, .Identity = (*directory)->Identity, .Out = moveOutRoot, .Paths = std::move(paths)});
+    if (!moveOutRoot.empty())
+    {
+        const auto out = asset_tools::detail::OpenRoot(moveOutRoot);
+        if (!out || !moveOutRoot.is_absolute() || moveOutRoot.lexically_normal() != moveOutRoot)
+        {
+            return kInvalid;
+        }
+        host->OutIdentity = (*out)->Identity;
+    }
+    Host = std::move(host);
+    return {};
+}
+
 Status SceneWorkspace::Register(AssetId id, const std::filesystem::path& path, std::optional<DocumentKind> kind)
 {
-    if (!id.IsValid() || path.empty())
+    std::error_code error;
+    const auto boundPath = std::filesystem::absolute(path, error).lexically_normal();
+    if (error || !id.IsValid() || path.empty() ||
+        (kind && *kind != DocumentKind::kScene && *kind != DocumentKind::kPrefab))
     {
         return Failure(Reason::kInvalidOperation, id);
-    }
-    std::error_code error;
-    const auto absolute = std::filesystem::absolute(path, error);
-    if (error)
-    {
-        return Failure(Reason::kReadFailed, id);
-    }
-    const auto boundPath = std::filesystem::weakly_canonical(absolute, error);
-    if (error)
-    {
-        return Failure(Reason::kReadFailed, id);
     }
     const auto [entry, inserted] =
         Documents.try_emplace(id, Entry{.Path = boundPath, .Kind = kind, .Current = {}, .Saved = {}});
@@ -524,7 +500,8 @@ Status SceneWorkspace::Register(AssetId id, const std::filesystem::path& path, s
 
 Status SceneWorkspace::Open(AssetId id, const std::filesystem::path& path)
 {
-    const bool registered = Documents.contains(id);
+    const auto existing = Documents.find(id);
+    const bool registered = existing != Documents.end();
     const auto result = Register(id, path);
     if (!result)
     {
@@ -549,13 +526,20 @@ Status SceneWorkspace::Load(AssetId id, Entry& entry)
     {
         return Failure(Reason::kReadFailed, id);
     }
-    const auto bytes = detail::ReadSceneSourceFile(entry.Path);
-    if (!bytes)
+    const auto versioned = detail::ReadSceneVersion(entry.Path);
+    if (entry.Origin &&
+        (!versioned || versioned->Version.File != entry.Origin->PhysicalIdentity ||
+         versioned->Version.Digest != entry.Origin->Digest || versioned->Bytes.size() != entry.Origin->Length ||
+         !asset_tools::VerifyAssetInput(*entry.Origin)))
+    {
+        return Failure(Reason::kVersionChanged, id);
+    }
+    if (!versioned)
     {
         return Failure(Reason::kReadFailed, id);
     }
 
-    auto decoded = DecodeDocument(*bytes);
+    auto decoded = DecodeDocument(versioned->Bytes);
     if (!decoded)
     {
         return ContentFailure(id, std::move(decoded.error()));
@@ -573,6 +557,7 @@ Status SceneWorkspace::Load(AssetId id, Entry& entry)
         return ContentFailure(id, std::move(issue));
     }
     entry.Current = std::make_shared<const SceneDocument>(std::move(*decoded));
+    entry.Version = versioned->Version;
     entry.Saved = entry.Current;
     return {};
 }
@@ -603,14 +588,27 @@ Status SceneWorkspace::Save(AssetId id)
     {
         return loaded;
     }
+    if (!entry.Writable || !entry.Version)
+    {
+        return Failure(Reason::kInvalidOperation, id);
+    }
     auto encoded = EncodeDocument(*entry.Current);
     if (!encoded)
     {
         return ContentFailure(id, std::move(encoded.error()));
     }
-    if (!ReplaceFile(entry.Path, *encoded))
+    const auto saved = detail::ReplaceSceneVersion(entry.Path, *entry.Version, *encoded, entry.Origin);
+    if (!saved)
     {
-        return Failure(Reason::kSaveFailed, id);
+        return Failure(
+            saved.error() == detail::SceneSaveFailure::kChanged ? Reason::kVersionChanged : Reason::kSaveFailed, id);
+    }
+    entry.Version = *saved;
+    if (entry.Origin)
+    {
+        entry.Origin->PhysicalIdentity = saved->File;
+        entry.Origin->Digest = saved->Digest;
+        entry.Origin->Length = encoded->size();
     }
     entry.Saved = entry.Current;
     return {};
@@ -619,8 +617,7 @@ Status SceneWorkspace::Save(AssetId id)
 bool SceneWorkspace::IsDirty(AssetId id) const
 {
     const auto found = Documents.find(id);
-    return found != Documents.end() && found->second.Current != found->second.Saved &&
-           *found->second.Current != *found->second.Saved;
+    return found != Documents.end() && found->second.IsDirty();
 }
 
 std::expected<SceneDocument, ContentIssue> SceneWorkspace::Read(AssetId asset)
@@ -639,7 +636,17 @@ std::expected<SceneDocument, ContentIssue> SceneWorkspace::Read(AssetId asset)
     return *found->second.Current;
 }
 
-Composition SceneWorkspace::Preview(AssetId root) { return Compose(root, *this, Schema); }
+Composition SceneWorkspace::Preview(AssetId root)
+{
+    return AuthorIndex != nullptr ? ComposeAuthorScene(*this, root, *AuthorIndex) : ComposeFields(root);
+}
+
+Composition SceneWorkspace::ComposeFields(AssetId root)
+{
+    const DocumentsByAsset empty;
+    StagedSource source(empty, *this);
+    return Compose(root, source, Schema);
+}
 
 void SceneWorkspace::RefreshPreviews()
 {
@@ -662,6 +669,10 @@ Status SceneWorkspace::Apply(const EditTransaction& edit)
         if (found == Documents.end())
         {
             return Failure(Reason::kNotOpen, operation.Document);
+        }
+        if (!found->second.Writable)
+        {
+            return Failure(Reason::kInvalidOperation, operation.Document);
         }
         const auto loaded = Load(operation.Document, found->second);
         if (!loaded)
@@ -695,6 +706,13 @@ Status SceneWorkspace::Apply(const EditTransaction& edit)
         if (!encoded)
         {
             return ContentFailure(id, std::move(encoded.error()));
+        }
+        asset_tools::AnalysisContext context{};
+        context.SceneSchema = &Schema;
+        auto analysis = asset_tools::AnalyzeAuthorScene(candidate, {}, context);
+        if (!analysis)
+        {
+            return ContentFailure(id, std::move(analysis.error()));
         }
     }
     for (const auto id : restoredNodes)
@@ -733,6 +751,7 @@ Status SceneWorkspace::Apply(const EditTransaction& edit)
     {
         Documents.at(change.Asset).Current = change.After;
     }
+    ++EditRevision;
     RefreshPreviews();
     return {};
 }
@@ -777,6 +796,7 @@ Status SceneWorkspace::Replay(std::size_t index, bool forward)
         Documents.at(change.Asset).Current = forward ? change.After : change.Before;
     }
     AppliedChanges = forward ? index + 1 : index;
+    ++EditRevision;
     RefreshPreviews();
     return {};
 }

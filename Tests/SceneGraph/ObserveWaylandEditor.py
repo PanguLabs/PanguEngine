@@ -31,6 +31,11 @@ def capture(view, evidence, step):
     return node, pixels
 
 
+def capture_asset(view, evidence, step):
+    node, _ = capture(view, evidence, step)
+    return node["pid"], node["id"]
+
+
 def region(node, pixels, x, y, width, height):
     stride = node["rect"]["width"] * 3
     return b"".join(pixels[row * stride + x * 3:row * stride + (x + width) * 3]
@@ -332,7 +337,7 @@ def read_since(log, offset):
 
 def wait_for_save_failure(log, offset, timeout=10):
     wait_for("explicit save failure for the authoring scene", lambda:
-             "Scene save failed [Scenes/origin.scene.json]: Could not save the current scene."
+             "Scene save failed [/Game/scenes/origin.scene]: Could not save the current scene."
              in read_since(log, offset), timeout=timeout)
 
 
@@ -546,7 +551,7 @@ def run_overlay_first_frame(args, tools, evidence, scene):
         empty[collection] = []
     try:
         scene.write_text(json.dumps(empty), encoding="utf-8")
-        with launch(["stdbuf", "-oL", str(args.editor), "--project", str(args.project), "--edit-scene", "Scenes/origin.scene.json"],
+        with launch(["stdbuf", "-oL", str(args.editor), "--project", str(args.project), "--edit-scene", "/Game/Scenes/origin.scene"],
                     tools, evidence, log, HOME=str(args.home), XDG_CONFIG_HOME=str(evidence / "config"),
                     PANGU_EDITOR_LAYOUT_PATH=str(evidence / "layout")) as process:
             view = foreground(process, "PanguEditor", tools)
@@ -575,7 +580,7 @@ def run_overlay_first_frame(args, tools, evidence, scene):
 def editor_window(args, tools, evidence, scale):
     evidence.mkdir()
     layout = evidence / "layout"
-    with launch(["stdbuf", "-oL", str(args.editor), "--project", str(args.project), "--edit-scene", "Scenes/origin.scene.json"],
+    with launch(["stdbuf", "-oL", str(args.editor), "--project", str(args.project), "--edit-scene", "/Game/Scenes/origin.scene"],
                 tools, evidence, evidence / "editor.log", PANGU_EDITOR_LAYOUT_PATH=str(layout),
                 HOME=str(args.home), XDG_CONFIG_HOME=str(evidence / "config"),
                 GDK_BACKEND="wayland", GSK_RENDERER="cairo", WAYLAND_DEBUG="client") as process:
@@ -637,7 +642,7 @@ def run_candidates(args, tools, keyboard):
 
 def run_game(args, tools, keyboard, evidence, author_x):
     evidence.mkdir()
-    with launch(["stdbuf", "-oL", str(args.game), "--scene", "Scenes/origin.scene.json"], tools, evidence,
+    with launch(["stdbuf", "-oL", str(args.game), "--scene", "/Game/Scenes/origin.scene"], tools, evidence,
                 evidence / "game.log") as process:
         view = foreground(process, "PanguGame", tools)
         wait_for("Game swapchain", lambda: "Adding Vulkan swapchain" in
@@ -666,7 +671,7 @@ if __name__ == "__main__":
         if not shutil.which(tool):
             raise RuntimeError(f"Missing Wayland acceptance tool: {tool}")
     args.evidence.mkdir()
-    scene = args.project.parent / "Assets" / "Scenes" / "origin.scene.json"
+    scene = args.project.parent / "Assets" / "Scenes" / "origin.scene"
     with tempfile.TemporaryDirectory(prefix="pg-", dir=os.environ["XDG_RUNTIME_DIR"]) as runtime:
         with (nested_sway(Path(runtime), args.evidence / "compositor.log", input_tools=True) as tools,
               virtual_keyboard(tools, "".join(GLYPH_SAMPLES)) as keyboard,

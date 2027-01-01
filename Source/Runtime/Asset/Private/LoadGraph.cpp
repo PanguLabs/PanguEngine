@@ -192,11 +192,11 @@ bool LoadGraph::MatchesFailureLocked(const LoadReport& failure) const
     const auto* record = Records.Find(failure.Id);
     if (failure.RetryGate.lock() != Records.Gate || it == Failed.end() || record == nullptr ||
         record->Counts.State != RecordState::kFailed || record->Key.Generation != failure.Generation ||
-        it->second.Attempt != failure.Attempt || it->second.Domain != failure.Domain ||
-        it->second.Batch != failure.Batch || it->second.Stage != failure.Stage ||
-        it->second.Failure != failure.Failure || it->second.ActualKind != failure.ActualKind ||
-        it->second.ExpectedKind != failure.ExpectedKind || it->second.Revision != failure.Revision ||
-        it->second.Member != failure.Member ||
+        it->second.Original.Attempt != failure.Attempt || it->second.Original.Domain != failure.Domain ||
+        it->second.Original.Batch != failure.Batch || it->second.Original.Stage != failure.Stage ||
+        it->second.Original.Failure != failure.Failure || it->second.Original.ActualKind != failure.ActualKind ||
+        it->second.Original.ExpectedKind != failure.ExpectedKind || it->second.Original.Revision != failure.Revision ||
+        it->second.Original.Member != failure.Member ||
         failure.Batch != AssetSourceAccess::Batch(Records.SourceFor(failure.Id)).Value)
     {
         return false;
@@ -349,8 +349,9 @@ void LoadGraph::Admit(const std::shared_ptr<LoadRequest>& request)
     {
         const auto cached = Failed.find(report.Id);
         const auto* record = Records.Find(report.Id);
-        if (cached == Failed.end() || cached->second.Attempt != request->RetryAttempt || record == nullptr ||
-            record->Counts.State != RecordState::kFailed || record->Key.Generation != cached->second.Generation ||
+        if (cached == Failed.end() || cached->second.Original.Attempt != request->RetryAttempt || record == nullptr ||
+            record->Counts.State != RecordState::kFailed ||
+            record->Key.Generation != cached->second.Original.Generation ||
             record->PendingAttempt != request->RetryAttempt)
         {
             report.Failure = MakeAssetError(AssetError::kInvalidHandle);
@@ -370,15 +371,15 @@ void LoadGraph::Admit(const std::shared_ptr<LoadRequest>& request)
         if (const auto failed = Failed.find(id); failed != Failed.end())
         {
             if (record != nullptr && record->Counts.State == RecordState::kFailed &&
-                record->Key.Generation == failed->second.Generation &&
-                failed->second.Batch == AssetSourceAccess::Batch(Records.SourceFor(id)).Value &&
-                record->PendingAttempt == failed->second.Attempt)
+                record->Key.Generation == failed->second.Original.Generation &&
+                failed->second.Original.Batch == AssetSourceAccess::Batch(Records.SourceFor(id)).Value &&
+                record->PendingAttempt == failed->second.Original.Attempt)
             {
-                if (request->RetryAttempt == failed->second.Attempt)
+                if (request->RetryAttempt == failed->second.Original.Attempt)
                 {
                     continue;
                 }
-                request->FinishLocked(plan.Describe(source, failed->second));
+                FinishFailureLocked(*request, plan.Describe(source, failed->second.Original));
                 return;
             }
             Failed.erase(failed);
@@ -411,6 +412,17 @@ void LoadGraph::Admit(const std::shared_ptr<LoadRequest>& request)
     Plans.emplace(request->Serial, std::move(plan));
 }
 
+void LoadGraph::FinishFailureLocked(LoadRequest& request, LoadReport report)
+{
+    const auto cached = Failed.find(report.Id);
+    if (cached != Failed.end() && cached->second.Original.Attempt == report.Attempt)
+    {
+        report.Requested = request.Report.Requested;
+        cached->second.Paths.insert_or_assign(report.Requested.Id, report);
+    }
+    request.FinishLocked(std::move(report));
+}
+
 void LoadGraph::Fail(const Waiters& waiting, const LoadReport& report)
 {
     const std::scoped_lock lock(Records.Gate->Mutex);
@@ -436,7 +448,7 @@ void LoadGraph::Fail(const Waiters& waiting, const LoadReport& report)
                     result.ColdPeers.push_back({.Id = id, .Bytes = bytes});
                 }
             }
-            entry->FinishLocked(std::move(result));
+            FinishFailureLocked(*entry, std::move(result));
         }
     }
 }
@@ -485,7 +497,7 @@ void LoadGraph::Progress(ProductId id, Waiters waiting)
             {
                 record->Counts.State = RecordState::kFailed;
                 report.RetryGate = Records.Gate;
-                Failed.insert_or_assign(id, report);
+                Failed.insert_or_assign(id, CachedFailure{.Original = report, .Paths = {}});
             }
             else if (record != nullptr && !record->Current && record->PendingAttempt == report.Attempt)
             {
@@ -525,37 +537,47 @@ void LoadGraph::Progress(ProductId id, Waiters waiting)
 
 void LoadGraph::InvalidateLocked(const std::set<ProductId>& ids)
 {
-    // 先切断旧路径的全部需求。Prune 在锁外取消 IO 和 Task，迟到完成只归还旧预留。
-    const auto cancel = [](LoadRequest& item)
-    {
-        if (item.Waiting())
-        {
-            item.Report.Stage = LoadStage::kCancelled;
-            item.Report.Failure = MakeAssetError(AssetError::kCancelled);
-            item.FinishLocked(item.Report);
-        }
-    };
-    for (const auto& item : Pending)
-    {
-        if (ids.contains(item->Report.Id) || ids.contains(item->Report.Requested.Id))
-        {
-            cancel(*item);
-        }
-    }
-    for (const auto& [_, plan] : Plans)
-    {
-        if (std::ranges::any_of(plan.Order, [&](auto id) { return ids.contains(id); }))
-        {
-            cancel(*plan.Request);
-        }
-    }
+    // 首次读取只替换装配路径。保持原请求、优先级、交付组与取消状态，旧尝试不得接管新需求。
     for (const auto id : ids)
     {
+        if (const auto active = Active.find(id); active != Active.end())
+        {
+            active->second->Demand.clear();
+        }
         Failed.erase(id);
         auto* record = Records.Find(id);
         if (record != nullptr && record->Counts.State == RecordState::kFailed)
         {
             record->Counts.State = RecordState::kUnloaded;
+        }
+    }
+    std::erase_if(Plans,
+                  [&](const auto& entry)
+                  {
+                      const auto& plan = entry.second;
+                      if (!std::ranges::any_of(plan.Order, [&](auto id) { return ids.contains(id); }))
+                      {
+                          return false;
+                      }
+                      if (plan.Request->Waiting())
+                      {
+                          plan.Request->DropLocked();
+                          Pending.push_back(plan.Request);
+                      }
+                      return true;
+                  });
+    for (const auto& request : Pending)
+    {
+        auto& report = request->Report;
+        if (request->Waiting() && (ids.contains(report.Id) || ids.contains(report.Requested.Id)))
+        {
+            LoadReport root;
+            root.Requested = std::move(report.Requested);
+            root.Domain = report.Domain;
+            root.Id = root.Requested.Id;
+            root.ExpectedKind = root.Requested.Kind;
+            report = std::move(root);
+            request->RetryAttempt = 0;
         }
     }
 }

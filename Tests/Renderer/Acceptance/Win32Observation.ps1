@@ -150,6 +150,8 @@ public sealed class ObservedRenderer : IDisposable
     public uint ProcessCount { get { return owned.ProcessCount; } }
     public string JobMembers { get { return owned.Members; } }
     public uint ValidateStartupMembers() { return owned.ValidateStartupMembers(); }
+    public void ObservePreviewTools(string directory) { owned.ObservePreviewTools(directory); }
+    public void VerifyPreviewTools() { owned.VerifyPreviewTools(); }
 
     private readonly string framePrefix;
 

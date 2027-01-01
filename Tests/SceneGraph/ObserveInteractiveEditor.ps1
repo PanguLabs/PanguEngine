@@ -2,7 +2,8 @@
     [Parameter(Mandatory = $true)][string]$Executable,
     [Parameter(Mandatory = $true)][string]$Project,
     [Parameter(Mandatory = $true)][string]$Evidence,
-    [ValidateSet('Edit', 'Dock', 'Missing', 'Reopen', 'Game')][string]$Phase = 'Edit'
+    [int]$AssetPid,
+    [ValidateSet('Asset','Edit', 'Dock', 'Missing', 'Reopen', 'Game')][string]$Phase = 'Edit'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -86,7 +87,8 @@ public static class InteractiveDesktop
             int left = x, right = x, top = row, bottom = row;
             while (left > 0 && bitmap.GetPixel(left - 1, row).ToArgb() == color) --left;
             while (right + 1 < bitmap.Width && bitmap.GetPixel(right + 1, row).ToArgb() == color) ++right;
-            x = (left + right) / 2;
+            // 诊断文字覆盖顶部时，沿靠近视口右缘的背景色取上下边界。
+            x = right - (right - left) / 200;
             while (top > 0 && bitmap.GetPixel(x, top - 1).ToArgb() == color) --top;
             while (bottom + 1 < bitmap.Height && bitmap.GetPixel(x, bottom + 1).ToArgb() == color) ++bottom;
             if (right - left < bitmap.Width / 3 || bottom - top < bitmap.Height / 2)
@@ -192,9 +194,47 @@ function Test-Rejection([string]$name, [string]$reason, [scriptblock]$action) {
     throw "Negative control accepted: $name"
 }
 
+# 只核对本轮子进程的 HWND、映像与客户区。
+if ($Phase -eq 'Asset') {
+    [RendererDesktop]::UsePhysicalPixels()
+    $app = Get-Process -Id $AssetPid -ErrorAction Stop
+    $run = @{App = $app}
+    $window = [IntPtr]::Zero
+    Wait-Observed {
+        $app.Refresh()
+        $script:window = $app.MainWindowHandle
+        $window -ne [IntPtr]::Zero
+    } 'Asset window' 60
+    $expected = if ($Project -eq 'editor') { 'PanguSceneEditor' } else { 'PanguApplication' }
+    function Confirm-AssetWindow {
+        $app.Refresh()
+        Assert-Window $app.MainWindowHandle
+        if ($app.Path -ne (Resolve-Path -LiteralPath $Executable).Path -or
+            [InteractiveDesktop]::WindowClass($window) -ne $expected -or [InteractiveDesktop]::IsIconic($window)) {
+            throw "Asset capture identity mismatch for $AssetPid"
+        }
+    }
+    Confirm-AssetWindow
+    [Console]::WriteLine("$AssetPid $window")
+    while ($name = [Console]::ReadLine()) {
+        if ($name -notmatch '^[a-z0-9-]+$') { throw "Invalid asset checkpoint" }
+        Confirm-AssetWindow
+        if (![RendererDesktop]::Snapshot($window, (Join-Path $Evidence "$name.png"))) {
+            throw "Asset capture failed"
+        }
+        Confirm-AssetWindow
+        [Console]::WriteLine("$AssetPid $window")
+    }
+    return
+}
+
 function Start-Product([string]$arguments, [string]$class) {
     $label = if ($Phase -eq 'Game') { 'origin-scene' } else { 'interactive-editor' }
     $script:run = [ObservedRenderer]::new($Executable, $label, $arguments, $projectRoot, $true)
+    if ($Phase -ne 'Game') {
+        $engine = Split-Path (Split-Path $Executable)
+        $run.ObservePreviewTools((Join-Path $engine 'BuildTools/PanguBuildTool'))
+    }
     $script:window = [IntPtr]::Zero
     Wait-Observed {
         $run.App.Refresh()
@@ -205,7 +245,7 @@ function Start-Product([string]$arguments, [string]$class) {
     $actualClass = [InteractiveDesktop]::WindowClass($window)
     Write-Host "Effective DPI=$([InteractiveDesktop]::GetDpiForWindow($window))"
     if ($actualClass -ne $class) { throw "Wrong window class: '$actualClass', expected '$class'" }
-    $script:observedProcesses = $run.ValidateStartupMembers()
+    $script:observedProcesses = if ($Phase -eq 'Game') { $run.ValidateStartupMembers() } else { $run.ProcessCount }
     Assert-Window $window
     $null = [InteractiveDesktop]::SetForegroundWindow($window)
     if ([InteractiveDesktop]::GetForegroundWindow() -ne $window) {
@@ -297,7 +337,8 @@ function Close-Product {
     $run.App.WaitForExit()
     Assert-Observed ($run.App.ExitCode -eq 0 -and [RendererDesktop]::Owner($window) -eq 0) 'normal exit and destroyed HWND'
     $total = $run.ProcessCount
-    Assert-Observed ($total -eq $observedProcesses) "product started no child process after the window appeared (job count $observedProcesses -> $total)"
+    $run.VerifyPreviewTools()
+    Write-Output "PASS verified all $total processes in the Editor preview job"
 }
 
 function Start-TextObservation {
@@ -349,11 +390,16 @@ function Find-Control([string]$label, [int]$minimumY = 0, [int]$maximumY = 9999,
     $nativeSize = if ($is96Dpi) { $label -eq 'Textures/tile.png' } else { $label -eq 'InvalidSyntax' }
     $scale = if ($nativeSize) { 1 } else { 2 }
     # 96 DPI 的小字在单次二值化时容易丢失细笔画。复用同一帧，只接受完整的目标文本。
-    $thresholds = if ($is96Dpi) { 150, 95, 130, 180 } else { 110 }
+    $thresholds = if ($is96Dpi) { 150, 95, 130, 180 } elseif ($label.StartsWith('/Game/')) { 110, 145, 180 } else { 110 }
     foreach ($threshold in $thresholds) {
         $observed = Read-ClientText $picture ($maximumY -le 30) $scale $threshold
         $point = Find-TextPoint $observed $label $minimumY $maximumY $scale -Word:$Word -FoldSimilarLetters:$is96Dpi
         if ($point) { return $point }
+    }
+    if ($maximumY -le 30) {
+        # 裁切工具栏可能把短标签和相邻路径合并；完整截图再识别时仍限制原坐标范围。
+        $observed = Read-ClientText $picture $false $scale 110
+        return Find-TextPoint $observed $label $minimumY $maximumY $scale -Word:$Word -FoldSimilarLetters:$is96Dpi
     }
     return $null
 }
@@ -361,7 +407,7 @@ function Find-Control([string]$label, [int]$minimumY = 0, [int]$maximumY = 9999,
 function Find-TextPoint($observed, [string]$label, [int]$minimumY, [int]$maximumY, [int]$scale, [switch]$Word, [switch]$FoldSimilarLetters) {
     $expected = Normalize-Text $label
     # 小字号下 OCR 将小写 l 和大写 I 混淆，限长文本处理。
-    $fold = $FoldSimilarLetters -and $expected.Length -ge 6
+    $fold = ($FoldSimilarLetters -or $label.StartsWith('/Game/')) -and $expected.Length -ge 6
     if ($fold) { $expected = $expected.Replace('i', 'l') }
     $tokens = @(foreach ($line in $observed.Lines) {
         foreach ($token in $line.Words) {
@@ -390,7 +436,7 @@ function Find-TextPoint($observed, [string]$label, [int]$minimumY, [int]$maximum
             $joined += $next.text
             if ($label -eq 'InvalidSyntax') { $joined = $joined.Replace('sgntax', 'syntax') }
             # 150% 缩放时 OCR 偶尔将路径分隔符识别为独立的 I。
-            if ($expected.StartsWith('scenes')) { $joined = $joined -replace '^scenes[il](?=variant|duplicate|companion)', 'scenes' }
+            if ($expected.StartsWith('gamescenes')) { $joined = $joined -replace '^game[il]?scenes[il]?(?=variant|duplicate|companion)', 'gamescenes' }
             $right = $next.right
             if ($joined -eq $expected -or (!$Word -and $joined.Contains($expected))) {
                 $point.x = [int](($start.left + $right) / 2)
@@ -428,9 +474,9 @@ function Read-Panels([string]$picture, [switch]$RequireBoth, [switch]$Quiet) {
 }
 
 function Set-SceneView {
-    $dpi = [InteractiveDesktop]::GetDpiForWindow($window) / 96.0
+    $width, $height = [RendererDesktop]::ClientSize($window) -split 'x'
     $capture = Save-Picture 'viewport'
-    $script:view = [InteractiveDesktop]::SceneView($capture, [int](31 * $dpi))
+    $script:view = [InteractiveDesktop]::SceneView($capture, [int](.10 * [int]$height))
 }
 
 function Assert-Pose($before, $after, [string]$label, [double]$minimumDelta, [double]$maximumDelta) {
@@ -464,8 +510,9 @@ function File-Hash([string]$path) {
 }
 
 function Compiled-Files {
-    $files = @(Get-Item -LiteralPath (Join-Path $deployment 'Project.run.json'))
-    $files += Get-ChildItem -LiteralPath (Join-Path $deployment 'CompiledAssets') -File -Recurse
+    $files = @(Get-Item -LiteralPath (Join-Path $deployment 'ProjectRun.json'))
+    $files += Get-Item -LiteralPath @((Join-Path $projectRoot 'AssetStage.json'), (Join-Path $projectRoot 'Project.toml'))
+    $files += Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Assets/Textures') -File -Recurse
     $files += Get-ChildItem -LiteralPath (Join-Path $deployment 'CompiledShaders') -File -Recurse
     return (($files | Sort-Object FullName | ForEach-Object {
         "$($_.FullName) $($_.LastWriteTimeUtc.Ticks) $(File-Hash $_.FullName)"
@@ -515,7 +562,7 @@ function Refresh-Assets {
 
 function Open-Result([string]$label, [switch]$Single) {
     $dpi = [InteractiveDesktop]::GetDpiForWindow($window) / 96.0
-    $point = Wait-Control "Scenes/$label" ($searchY + 9 * $dpi) ($searchY + 30 * $dpi)
+    $point = Wait-Control "/Game/Scenes/$label" ($searchY + 9 * $dpi)
     Write-Host "Asset $label click at $($point.x),$($point.y) (search $searchY)"
     if ($Single) {
         Click-At $point.x $point.y
@@ -523,10 +570,22 @@ function Open-Result([string]$label, [switch]$Single) {
     }
     for ($attempt = 0; $attempt -lt 3; ++$attempt) {
         Click-At $point.x $point.y -Double
-        if ((Find-Control "Scenes/$label.json" 0 30) -or (Find-Control 'Save changes before opening' 120)) { return }
+        if ((Find-Control "/Game/Scenes/$label" 0 30) -or (Find-Control 'Save changes before opening' 120)) { return }
         Start-Sleep -Milliseconds 330
     }
-    throw "Double click did not open or prompt for Scenes/$label.json"
+    throw "Double click did not open or prompt for Scenes/$label"
+}
+
+function Assert-CurrentConflict {
+    $null = Wait-Control 'Duplicate asset ID' 28 210
+    $null = Wait-Control $variantKey 28 210
+    # 当前文档提示只指出操作目标，两条冲突路径由同轮 Registry 面板给出。
+    $diagnostics = Wait-Control 'Asset diagnostics' ($searchY + 12)
+    if (!(Find-Control '/Game/Scenes/duplicate.scene' ($diagnostics.y + 8))) {
+        Click-At $diagnostics.x $diagnostics.y
+    }
+    $null = Wait-Control '/Game/Scenes/duplicate.scene' ($diagnostics.y + 8)
+    $null = Wait-Control $variantKey ($diagnostics.y + 8)
 }
 
 function Set-DoorPosition([string]$value, [switch]$Tabbed) {
@@ -556,7 +615,27 @@ function Select-EditorTab([string]$name, [string]$content) {
 }
 
 function Get-DoorPosition([string]$path) {
-    $document = Get-Content -Raw -LiteralPath $path | ConvertFrom-Json
+    # 保存时会短暂锁定原文件；只重试 Windows 的共享和字节锁冲突，避免阻塞原子替换。
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        try {
+            $share = [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
+            $stream = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, $share)
+            try {
+                $reader = [IO.StreamReader]::new($stream)
+                try { $text = $reader.ReadToEnd() }
+                finally { $reader.Dispose() }
+            }
+            finally { $stream.Dispose() }
+            break
+        }
+        catch {
+            $code = $_.Exception.GetBaseException().HResult -band 0xffff
+            if ($code -notin 32,33 -or $timer.ElapsedMilliseconds -ge 2000) { throw }
+            Start-Sleep -Milliseconds 25
+        }
+    } while ($true)
+    $document = $text | ConvertFrom-Json
     $door = $document.nodes | Where-Object { $_.name -eq 'SlidingDoor' }
     $position = $door.components[0].fields[0].value.json | ConvertFrom-Json
     return $position[12]
@@ -567,7 +646,7 @@ function Get-DirtyMarker([string[]]$readings) {
     $dirty = $null
     foreach ($reading in $readings) {
         $text = $reading -replace '[^a-zA-Z0-9*]', ''
-        if ($text -match 'variantscenejson(\*?)') {
+        if ($text -match 'variantscene(\*?)') {
             if ($Matches[1] -eq '*') { return $true }
             $dirty = $false
         }
@@ -809,11 +888,11 @@ $env:PANGU_EDITOR_LAYOUT_PATH = Join-Path $Evidence 'layout.ini'
 $run = $null
 $searchY = 0
 $deployment = Join-Path $projectRoot 'Build/Windows/Editor/Modular/Release'
-$scene = Join-Path $projectRoot 'Assets/Scenes/variant.scene.json'
-$companion = Join-Path $projectRoot 'Assets/Scenes/companion.scene.json'
+$scene = Join-Path $projectRoot 'Assets/Scenes/variant.scene'
+$companion = Join-Path $projectRoot 'Assets/Scenes/companion.scene'
 $declared = Join-Path $projectRoot 'Assets/Textures/spare.png'
-$duplicate = Join-Path $projectRoot 'Assets/Scenes/duplicate.scene.json'
-$variantKey = 'Scenes/variant.scene.json'
+$duplicate = Join-Path $projectRoot 'Assets/Scenes/duplicate.scene'
+$variantKey = '/Game/Scenes/variant.scene'
 $projectArgs = '--project "' + $Project + '"'
 $view = .212, .028, .776, .715
 try {
@@ -832,18 +911,22 @@ try {
         Test-Rejection 'missing target pixels' 'Missing target pixels' { Read-Panels 'empty' -RequireBoth }
 
         Search-Assets 'spare.png'
-        $null = Wait-Control 'Missing source file' ($searchY + 12)
+        Click-Control 'Asset diagnostics' ($searchY + 12)
+        $null = Wait-Control 'spare.png.meta' ($searchY + 12)
         Copy-Item -LiteralPath (Join-Path $projectRoot 'Assets/Textures/brick.png') -Destination $declared
         Refresh-Assets
         $null = Wait-Control 'spare.png' ($searchY + 12)
-        Assert-Observed (!(Find-Control 'Missing source file' ($searchY + 12))) 'refresh clears missing declared source marker'
+        Assert-Observed (!(Find-Control 'Asset diagnostics' ($searchY + 12))) 'refresh clears orphan sidecar'
+        $artifacts = Compiled-Files
         $null = Save-Picture 'declared-source-restored'
 
         Copy-Item -LiteralPath $scene -Destination $duplicate
         Refresh-Assets
-        Click-Control 'Asset diagnostics' ($searchY + 12)
-        $null = Wait-Control 'Duplicate asset ID' ($searchY + 12)
-        $null = Wait-Control 'Scenes/duplicate.scene.json' ($searchY + 12)
+        $diagnostics = Wait-Control 'Asset diagnostics' ($searchY + 12)
+        if (!(Find-Control '/Game/Scenes/duplicate.scene' ($diagnostics.y + 8))) {
+            Click-At $diagnostics.x $diagnostics.y
+        }
+        $null = Wait-Control '/Game/Scenes/duplicate.scene' ($searchY + 12)
         $null = Wait-Control $variantKey ($searchY + 12)
         $null = Save-Picture 'duplicate-paths'
         Remove-Item -LiteralPath $duplicate
@@ -856,13 +939,16 @@ try {
         $null = Wait-Control 'Open scene' ($searchY - 20) ($searchY + 20)
         Open-Result 'variant.scene'
         $null = Wait-Control $variantKey 0 30
-        $null = Read-Panels 'opened-by-browser' -RequireBoth
+        Wait-Observed {
+            $sample = Read-Panels 'opened-by-browser' -Quiet
+            $sample[0] -ge .035 -and $sample[2] -ge .035
+        } 'both panels after asynchronous preview' 45
         Resize-Product 1480 950
         $null = Wait-EditorTab 'Hierarchy'
         Set-SceneView
         $closed = Read-Panels 'resized' -RequireBoth
         $initialHash = File-Hash $scene
-        $prefab = Join-Path $projectRoot 'Assets/Prefabs/panel.prefab.json'
+        $prefab = Join-Path $projectRoot 'Assets/Prefabs/panel.prefab'
         $prefabHash = File-Hash $prefab
 
         Set-DoorPosition '0.62'
@@ -880,16 +966,14 @@ try {
         Search-Assets 'variant.scene'
         $diagnostics = Wait-Control 'Asset diagnostics' ($searchY + 12)
         $dpi = [InteractiveDesktop]::GetDpiForWindow($window) / 96.0
-        if (Find-Control 'Duplicate asset ID' ($diagnostics.y + 8 * $dpi)) {
+        if (Find-Control '/Game/Scenes/duplicate.scene' ($diagnostics.y + 8 * $dpi)) {
             Click-At $diagnostics.x $diagnostics.y
-            Wait-Observed { !(Find-Control 'Duplicate asset ID' ($diagnostics.y + 8 * $dpi)) } 'asset diagnostics to collapse'
+            Wait-Observed { !(Find-Control '/Game/Scenes/duplicate.scene' ($diagnostics.y + 8 * $dpi)) } 'asset diagnostics to collapse'
         }
-        $currentAsset = Wait-Control 'Scenes/variant.scene' ($diagnostics.y + 9 * $dpi) ($diagnostics.y + 30 * $dpi)
+        $currentAsset = Wait-Control '/Game/Scenes/variant.scene' ($diagnostics.y + 9 * $dpi)
         Click-At $currentAsset.x $currentAsset.y
         Click-Control 'Open scene' ($searchY - 20) ($searchY + 18)
-        $null = Wait-Control 'Duplicate asset ID' 28 210
-        $null = Wait-Control 'Scenes/duplicate.scene.json' 28 210
-        $null = Wait-Control $variantKey 28 210
+        Assert-CurrentConflict
         Assert-Dirty $true
         $null = Save-Picture 'current-scene-duplicate-open'
         Remove-Item -LiteralPath $duplicate
@@ -900,9 +984,7 @@ try {
         Copy-Item -LiteralPath $scene -Destination $duplicate
         Refresh-Assets
         Click-Control 'Play' 0 30 -Word
-        $null = Wait-Control 'Duplicate asset ID' 28 210
-        $null = Wait-Control 'Scenes/duplicate.scene.json' 28 210
-        $null = Wait-Control $variantKey 28 210
+        Assert-CurrentConflict
         Assert-Observed (!(Find-Control 'Stop' 0 30 -Word)) 'current scene duplicate identity blocks Play'
         Assert-Dirty $true
         $null = Save-Picture 'current-scene-duplicate-play'
@@ -931,7 +1013,7 @@ try {
         try {
             Choose-Open 'Discard'
             $null = Wait-Control $variantKey 0 30
-            $null = Wait-Control 'InvalidSyntax' 28 150
+            $null = Wait-Control 'Invalid document' 28 150
             Assert-Dirty $true
             $null = Save-Picture 'damaged-candidate-preserves-author'
             Click-Control 'Undo' 0 30 -Word
@@ -945,7 +1027,7 @@ try {
         Set-DoorPosition '0.62'
         Switch-Scene 'companion.scene'
         Choose-Open 'Discard'
-        $null = Wait-Control 'Scenes/companion.scene.json' 0 30
+        $null = Wait-Control '/Game/Scenes/companion.scene' 0 30
         Switch-Scene 'variant.scene'
         $null = Wait-Control $variantKey 0 30
         Assert-Observed ((File-Hash $scene) -eq $initialHash) 'Discard did not write author bytes'
@@ -953,7 +1035,7 @@ try {
         Set-DoorPosition '0.53'
         Switch-Scene 'companion.scene'
         Choose-Open 'Save'
-        $null = Wait-Control 'Scenes/companion.scene.json' 0 30
+        $null = Wait-Control '/Game/Scenes/companion.scene' 0 30
         Assert-Observed ((Get-DoorPosition $scene) -eq .53) 'successful save-and-open commits edited X'
         Switch-Scene 'variant.scene'
         $null = Wait-Control $variantKey 0 30
@@ -994,16 +1076,18 @@ try {
         Start-Product "$projectArgs --edit-scene $variantKey" 'PanguSceneEditor'
         Resize-Product 1480 950
         $null = Wait-Control $variantKey 0 30
-        $null = Wait-Control 'Textures/tile.png' 20 420
-        $null = Save-Picture 'missing-compiled-texture'
+        Search-Assets 'tile.png'
+        Click-Control 'Asset diagnostics' ($searchY + 12)
+        $null = Wait-Control '/Game/textures/tile.png.meta' ($searchY + 12)
+        $null = Save-Picture 'missing-source-texture'
         Assert-Observed ((File-Hash $scene) -eq (Get-Content (Join-Path $Evidence 'merged-author.sha256'))) 'named reopen kept saved author bytes'
         Assert-SameDock
         Set-DoorPosition '0.62' -Tabbed
         Click-Control 'Save' 0 30 -Word
         Wait-Observed { (Get-DoorPosition $scene) -eq .62 } 'missing-texture scene X to reach disk' 8
-        Assert-Observed ((Get-DoorPosition $scene) -eq .62) 'missing compiled texture permits editing and saving'
+        Assert-Observed ((Get-DoorPosition $scene) -eq .62) 'missing source texture permits editing and saving'
         (File-Hash $scene) | Set-Content (Join-Path $Evidence 'missing-author.sha256')
-        Assert-CompiledFiles $artifacts 'Editor did not rewrite manifest or compiled members'
+        Assert-CompiledFiles $artifacts 'Editor did not rewrite manifest, source textures or shaders'
         Close-Product
     }
     elseif ($Phase -eq 'Reopen') {
@@ -1017,8 +1101,11 @@ try {
         Assert-SameDock
         Assert-Observed ((File-Hash $scene) -eq (Get-Content (Join-Path $Evidence 'missing-author.sha256'))) 'explicit texture build and named reopen preserved author bytes'
         Set-SceneView
-        $null = Read-Panels 'reopened-after-explicit-build' -RequireBoth
-        Assert-Observed (!(Find-Control 'Textures/tile.png' 20 420)) 'recovered texture diagnostic is absent'
+        Wait-Observed {
+            $sample = Read-Panels 'reopened-after-explicit-build' -Quiet
+            $sample[0] -ge .035 -and $sample[2] -ge .035
+        } 'both panels after explicit build and preview' 45
+        Assert-Observed (!(Find-Control '/Game/textures/tile.png.meta' 20 420) -and !(Find-Control 'Asset diagnostics' 400)) 'recovered texture diagnostic is absent'
         Assert-CompiledFiles $artifacts 'reopen after explicit build left deployed resources unchanged'
         Close-Product
     }
@@ -1028,7 +1115,7 @@ try {
         $stop = Join-Path $projectRoot 'stop'
         [IO.File]::WriteAllText($observe, '')
         try {
-            Start-Product '--scene Scenes/origin.scene.json' 'PanguApplication'
+            Start-Product '--scene /Game/Scenes/origin.scene' 'PanguApplication'
             Wait-Observed { $run.Frames -ge 4 } 'standalone Game presents'
             $closed = Read-Panels 'standalone-closed' -RequireBoth
             $open = Exercise-DoorMotion $closed 'standalone' 0x105

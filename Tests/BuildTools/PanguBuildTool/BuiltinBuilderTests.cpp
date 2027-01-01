@@ -375,7 +375,7 @@ TEST_F(BuiltinBuilder, PrivateSceneSchema)
 {
     const auto engine = WorkspaceRoot() / "Engine";
     const auto project = WorkspaceRoot() / "Game";
-    WriteAssetFixture(project / "custom.schema.json",
+    WriteAssetFixture(project / "custom.schema",
                       R"({"version":1,"components":[{"id":"000000000000000000000000000000a1","fields":[
                         {"id":"000000000000000000000000000000b1","type":"000000000000000000000000000000c1",
                          "kind":"value","targetComponent":null,"mustBePresent":true}]}]})");
@@ -397,7 +397,7 @@ TEST_F(BuiltinBuilder, PrivateSceneSchema)
     const AssetDomainInputs domains{.Owners = kOwners};
     const auto files = ScanAssets(mounts);
     ASSERT_TRUE(files.Complete);
-    const auto schemaInput = std::ranges::find(files.Files, "/Game/custom.schema.json", &FileRecord::Key);
+    const auto schemaInput = std::ranges::find(files.Files, "/Game/custom.schema", &FileRecord::Key);
     ASSERT_NE(schemaInput, files.Files.end());
     const scene::FieldSchema schema{
         {

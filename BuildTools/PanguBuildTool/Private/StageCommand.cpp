@@ -6,6 +6,7 @@
 #include "DeploymentManifest.h"
 #include "DesktopPublish.h"
 #include "PathEncoding.h"
+#include "PreviewStage.h"
 #include "StageBatch.h"
 #include "StageRequest.h"
 
@@ -24,6 +25,12 @@
 #include <string_view>
 #include <system_error>
 #include <utility>
+#ifdef _WIN32
+#include <array>
+#include <corecrt_wstdlib.h>
+#else
+#include <cstdlib>
+#endif
 
 namespace pg::build
 {
@@ -164,6 +171,19 @@ using Options = std::map<std::string_view, std::string_view>;
     return IsStageBatchId(options.at("--batch")) ? std::optional{std::move(options)} : std::nullopt;
 }
 
+[[nodiscard]] bool ObserveInputEncodings()
+{
+#ifdef _WIN32
+    std::array<wchar_t, 2> value{};
+    std::size_t length{};
+    return _wgetenv_s(&length, value.data(), value.size(), L"PANGU_TEST_STAGE_COOK_REPORT") == 0 &&
+           length == value.size() && value.front() == L'1';
+#else
+    const auto* value = std::getenv("PANGU_TEST_STAGE_COOK_REPORT");
+    return value != nullptr && std::string_view{value} == "1";
+#endif
+}
+
 int ReportError(const ddc::Error& error)
 {
     std::cerr << error.Key << " " << plugin::PathToUtf8(error.Path) << " " << error.Reason << '\n';
@@ -174,8 +194,11 @@ int ReportError(const ddc::Error& error)
 std::string EncodeStageReceipt(const StageReceipt& receipt) { return ToJson(receipt).dump() + "\n"; }
 ddc::Result<StageReceipt> ReadStageReceipt(const fs::path& path) { return ReadReceipt(path); }
 
-ddc::Result<StageReceipt> RunStageRequest(const fs::path& path, std::string_view batch,
-                                          const DesktopPublishObserver& observe, CookReport* report)
+namespace
+{
+[[nodiscard]] ddc::Result<StageReceipt> RunStageRequest(const fs::path& path, std::string_view batch,
+                                                        const DesktopPublishObserver& observe, CookReport* report,
+                                                        PreviewEvidence* preview)
 {
     StageReceipt receipt;
     const auto staged = WithStageRequest(
@@ -217,12 +240,50 @@ ddc::Result<StageReceipt> RunStageRequest(const fs::path& path, std::string_view
             }
             return {};
         },
-        report);
+        report, preview);
     if (!staged)
     {
         return std::unexpected(staged.error());
     }
     return receipt;
+}
+} // namespace
+
+ddc::Result<StageReceipt> RunStageRequest(const fs::path& path, std::string_view batch,
+                                          const DesktopPublishObserver& observe, CookReport* report)
+{
+    return RunStageRequest(path, batch, observe, report, nullptr);
+}
+
+int RunPreviewStage(std::span<const std::string_view> args)
+{
+    const auto options = ReadOptions(args, {{"--request", {}}, {"--batch", {}}});
+    if (!options || options->at("--batch").find_first_not_of('0') == std::string_view::npos)
+    {
+        std::cerr
+            << "Usage: PanguBuildTool preview-assets --request <json> --batch <32 nonzero lowercase hex digits>\n";
+        return 2;
+    }
+    CookReport report;
+    PreviewEvidence evidence;
+    const auto receipt =
+        RunStageRequest(Utf8Path(options->at("--request")), options->at("--batch"), {}, &report, &evidence);
+    if (!receipt)
+    {
+        return ReportError(receipt.error());
+    }
+    const auto result = EncodePreviewReceipt(*receipt, report, evidence);
+    if (!result)
+    {
+        return ReportError(result.error());
+    }
+    std::cout << *result << std::flush;
+    if (!std::cout)
+    {
+        std::cerr << "无法交付预览回执。\n";
+        return 1;
+    }
+    return 0;
 }
 
 int RunAssetStage(std::span<const std::string_view> args, const DesktopPublishObserver& observe)
@@ -233,7 +294,10 @@ int RunAssetStage(std::span<const std::string_view> args, const DesktopPublishOb
         std::cerr << "Usage: PanguBuildTool stage-assets --request <json> --batch <32 lowercase hex digits>\n";
         return 2;
     }
-    const auto result = RunStageRequest(Utf8Path(options->at("--request")), options->at("--batch"), observe);
+    const bool observeInputs = ObserveInputEncodings();
+    CookReport report;
+    const auto result = RunStageRequest(Utf8Path(options->at("--request")), options->at("--batch"), observe,
+                                        observeInputs ? &report : nullptr);
     if (!result)
     {
         return ReportError(result.error());
@@ -246,7 +310,21 @@ int RunAssetStage(std::span<const std::string_view> args, const DesktopPublishOb
             return ReportError(checked.error());
         }
     }
-    std::cout << EncodeStageReceipt(*result) << std::flush;
+    auto receipt = ToJson(*result);
+    if (observeInputs)
+    {
+        // 只在显式测试观测时报告。已参与任务但未进入 Encode 回调才是本轮命中。
+        auto encodings = Json::object();
+        for (const auto& [task, key] : report.TaskKeys)
+        {
+            if (task.Generator == "builtin.input")
+            {
+                encodings.emplace(task.SourceKey, report.Encoded.contains(task));
+            }
+        }
+        receipt.emplace("inputEncodings", std::move(encodings));
+    }
+    std::cout << receipt.dump() << '\n' << std::flush;
     if (!std::cout)
     {
         std::cerr << "成功回执未交付，提交结果待核对。\n";
@@ -280,7 +358,7 @@ int RunVerifyStage(std::span<const std::string_view> args)
         return 2;
     }
     const auto requestPath = Utf8Path(options->at("--request"));
-    const auto expected = ReadStageRequestIdentity(requestPath);
+    const auto expected = ReadStageRequestIdentity(requestPath, options->at("--batch"));
     if (!expected)
     {
         return ReportError(expected.error());

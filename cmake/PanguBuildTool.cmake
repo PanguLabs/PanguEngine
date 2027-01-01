@@ -1,5 +1,45 @@
 include_guard(GLOBAL)
 
+# 预览工具只由桌面宿主图提供。和 Stage 使用同一组平台名称及架构规范化规则。
+function(pangu_attach_preview_tools frontend)
+    get_property(configured TARGET "${frontend}" PROPERTY PANGU_PREVIEW_CONFIGURED)
+    if(configured)
+        return()
+    endif()
+    pangu_prepare_build_tool(tool "${CMAKE_BINARY_DIR}" ForgeAssetPipelineCmd)
+    get_property(converter GLOBAL PROPERTY PANGU_FORGE_ASSET_PIPELINE_EXECUTABLE)
+    get_property(assetTool GLOBAL PROPERTY PANGU_RENDER_ASSET_TOOL_EXECUTABLE)
+    get_filename_component(engine "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/.." REALPATH)
+    if(CMAKE_HOST_WIN32)
+        set(hostRoot "${engine}/Build/Windows")
+    elseif(CMAKE_HOST_APPLE)
+        set(hostRoot "$ENV{HOME}/PanguEngineBuild/macOS")
+    else()
+        set(hostRoot "$ENV{HOME}/PanguEngineBuild/Linux")
+    endif()
+    set(architecture "${CMAKE_SYSTEM_PROCESSOR}")
+    if(APPLE AND CMAKE_OSX_ARCHITECTURES)
+        set(architecture "${CMAKE_OSX_ARCHITECTURES}")
+    endif()
+    string(TOLOWER "${architecture}" architecture)
+    if(architecture MATCHES "^(amd64|x86_64|x86-64)$")
+        set(architecture x64)
+    elseif(architecture MATCHES "^(aarch64|arm64-v8a)$")
+        set(architecture arm64)
+    endif()
+    string(TOLOWER "${PANGU_TARGET_PLATFORM}-${architecture}-${CMAKE_BUILD_TYPE}-${PANGU_LINK_MODE}" target)
+    if(NOT target MATCHES "^[a-z0-9_]+-[a-z0-9_]+-[a-z0-9_]+-[a-z0-9_]+$")
+        message(FATAL_ERROR "Unsupported preview deployment target: ${target}")
+    endif()
+    target_compile_definitions("${frontend}" PRIVATE
+        PG_PREVIEW_ENGINE="${engine}" PG_PREVIEW_ROOT="${hostRoot}" PG_PREVIEW_TOOL="${tool}"
+        PG_PREVIEW_CONVERTER="${converter}" PG_PREVIEW_ASSET_TOOL="${assetTool}"
+        PG_PREVIEW_PLATFORM="${PANGU_TARGET_PLATFORM}" PG_PREVIEW_ARCH="${architecture}"
+        PG_PREVIEW_CONFIG="${CMAKE_BUILD_TYPE}" PG_PREVIEW_VARIANT="${PANGU_LINK_MODE}"
+        PG_PREVIEW_TARGET="${target}")
+    set_property(TARGET "${frontend}" PROPERTY PANGU_PREVIEW_CONFIGURED ON)
+endfunction()
+
 function(_pangu_build_tool_source_dir output)
     set(source "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../BuildTools/PanguBuildTool")
     if(DEFINED PANGU_BUILD_TOOL_SOURCE_DIR)

@@ -35,7 +35,7 @@ Modular 的每个固定 Query 只返回本 Module。禁止 SHARED 内嵌另一�
 
 ## 4. SHARED Discovery：固定符号定位 + 原生 C++23 Query
 
-`SharedModuleCandidate` 持有 ExpectedId 与拥有型 filesystem::path。Manager 取得真实 OS 持有，在 Windows 用 LoadLibrary/GetProcAddress，在 POSIX 用 dlopen/dlsym 查找 `PanguModuleQueryV1`，转调同一种原生 C++23 Query。C linkage 只用于稳定符号定位，不是 C POD 数据交换或强制 C Bootstrap。
+`SharedModuleCandidate` 持有 ExpectedId 与拥有型 filesystem::path。Manager 取得真实 OS 持有，在 Windows 用 LoadLibrary/GetProcAddress，在 POSIX 用 dlopen/dlsym 查找 `PanguModuleQuery`，转调同一种原生 C++23 Query。C linkage 只用于稳定符号定位，不是 C POD 数据交换或强制 C Bootstrap。
 
 `pangu_export_module_query(TARGET target QUERY function HEADER header)` 仅为 SHARED 编译包装；公共 C++ 符号经生成 export header 显式导出，保留 RTTI。OS 隐式装入导入依赖不等于 Manager 已接纳/注册该依赖，仍须显式候选和运行期声明。Query 只提供定义，不注册、不激活、不递归发现未知模块。
 
@@ -175,9 +175,9 @@ API/布局仍未冻结。当前库的 `std::move_only_function` 可用性不一�
 | --- | --- | --- |
 | 8 项 C++ 状态模型测试 | 身份解析/往返、精确版本与绑定条件、相同 Error 的不同进度、注册/激活失败后清理、Scope 局部回滚与关闭闸门、无句柄装载失败的继续清理 | 生产 ModuleManager、真实线程争用、任务调度、图算法、OOM 或完整报告存储已实现 |
 | 1 项真实动态库测试 | 两个 STATIC 库链接进一个 SHARED，单 Query 可达全部定义，跨动态库原生 C++ 注册，空入口/重复 ID 拒绝，宿主复制元数据；测试账本在记录/Pin 未清空前拒绝释放库，清空后 Windows FreeLibrary / Linux dlclose 成功 | 生产 CodePin/原子计数、预检/TOCTOU、完整 ABI Profile 采集或安全加载外部产物已验证 |
-| 导出表与裁剪构建 | Windows `llvm-readobj --coff-exports` 仅列出 `PanguModuleQueryV1`，启用 `/OPT:REF` 后 STATIC 查询入口可达 | 导出名/Language Linkage 在全部目标平台已冻结 |
+| 导出表与裁剪构建 | Windows `llvm-readobj --coff-exports` 仅列出一个原生查询入口，启用 `/OPT:REF` 后 STATIC 查询入口可达 | 导出名/Language Linkage 在全部目标平台已冻结 |
 
-探针声明、导出定义及宿主符号查找均已按 `.clang-tidy` 的 CamelCase 规则统一为 `PanguModuleQueryV1`，并通过上述重建与复验；精确 Public API/ABI 仍未冻结。
+动态模块使用固定导出名 `PanguModuleQuery`。生成器、加载器和模块须同步重建，不提供带版本后缀的兼容入口。上表记录当时的验证范围，精确 Public API/ABI 仍未冻结。
 
 复现入口：
 

@@ -97,7 +97,7 @@
 
 **文件**　新增 `Source/Programs/ProjectHost/{CMakeLists.txt,Main.cpp,ProjectLaunch.h,ProjectLaunch.cpp}` 和 `EditorActivationTests.cmake`；修改 `cmake/PanguProjects.cmake`、`PanguRuntimeDeployment.cmake`、OriginEditor 模块。
 
-**接口**　通用程序 `PanguEditor [--project <Project.toml>]`、`PanguGame [--project <Project.toml>] [--scene <name>]`。新增按项目、用途、配置生成的 `Project.run.json`，约定键为 `project/gameModuleId/kind/modules/resourceRoot/shaderRoot`，`modules` 各项含 `id/path`。构建端从任务 3 已登记的源码身份取得 32 位十六进制文本（16 字节），与 Query 的 ID 相互核对。交叉配置由宿主工具处理身份，不执行目标平台程序。将可执行文件的用途/配置与项目根映射到任务 2 的项目产物，开发启动只读项目自己的清单。宿主使用原 `HostStartupConfig` 和 `SharedModuleCandidate`；静态装配仍使用 Host Catalog。
+**接口**　通用程序 `PanguEditor [--project <Project.toml>]`、`PanguGame [--project <Project.toml>] [--scene <name>]`。新增按项目、用途、配置生成的 `ProjectRun.json`，约定键为 `project/gameModuleId/kind/modules/resourceRoot/shaderRoot`，`modules` 各项含 `id/path`。构建端从任务 3 已登记的源码身份取得 32 位十六进制文本（16 字节），与 Query 的 ID 相互核对。交叉配置由宿主工具处理身份，不执行目标平台程序。将可执行文件的用途/配置与项目根映射到任务 2 的项目产物，开发启动只读项目自己的清单。宿主使用原 `HostStartupConfig` 和 `SharedModuleCandidate`；静态装配仍使用 Host Catalog。
 
 - [x] 写 `ProjectIntegration.EditorActivation`。同一宿主三次启动：OriginEditor 生命周期事件含 OriginGame，X1 的 Inspector 实际激活，X2 无该事件。另断言不带项目成功退出、缺模块时失败且报告路径。
 - [x] 运行 `Check EditorActivation`，确认程序或可观察事件缺失。
@@ -133,7 +133,7 @@
 
 **文件**　扩展 `Projects/OriginGame/Source/OriginGame/`，从 `Tests/Renderer/Project/{FirstFrame.cpp,FirstTriangle.cpp,IndexedMesh.cpp,MeshTransform.cpp,IndexedQuadFixture.h}` 提取场景；修改 `cmake/PanguTriangleShaders.cmake`、`Source/Runtime/Renderer/Public/RendererTypes.h`、`Private/Backends/ForgeBackend.cpp`、`Tests/Renderer/Acceptance/{RunDesktop.cmake,ObserveWin32.ps1,ObserveWayland.py,ObserveMac.sh}`、`Tests/Renderer/CMakeLists.txt`。新增 `Tests/Renderer/Acceptance/ProjectShaders.cmake`。
 
-**接口**　`--scene clear|triangle|indexed-mesh|mesh-transform`，缺省 `mesh-transform`。Application 在打开 Renderer 前传入由 `Project.run.json` 解析出的项目着色器根；让 Renderer 拥有该路径直到关闭，以供重开复用。该字段只定位 `CompiledShaders/<Forge平台>/`，Forge GPU 配置仍沿用已有路径。
+**接口**　`--scene clear|triangle|indexed-mesh|mesh-transform`，缺省 `mesh-transform`。Application 在打开 Renderer 前传入由 `ProjectRun.json` 解析出的项目着色器根；让 Renderer 拥有该路径直到关闭，以供重开复用。该字段只定位 `CompiledShaders/<Forge平台>/`，Forge GPU 配置仍沿用已有路径。
 
 - [x] 注册 `Renderer.ProjectShaders`，建立两个夹具，提供相同相对路径但输出红/绿的字节码。断言从无关 cwd 得到 A 红、B 绿、直接运行旧 A 仍红；隔离副本删除 A 所需文件后，B 即使有同名文件也应报告 A、后端及相对路径。
 - [x] 准备渲染验收的 shader 工具链，运行 `ctest --preset windows -R '^Renderer[.]ProjectShaders$' --output-on-failure --no-tests=error`，验证当前共享 exe 的查找根导致取色/归属断言失败。
@@ -145,7 +145,7 @@
 
 **文件**　修改 `cmake/PanguRuntimeDeployment.cmake`、`cmake/StageRuntimeFiles.cmake.in`、`cmake/PanguProjects.cmake` 和任务 5 的清单读取；新增 `ProjectDeploymentTests.cmake`，复用 `SharedDeployTests.cmake`、渲染验收中的搬移和库加载观察。
 
-**接口**　显式目标 `<Project>DeployGame`。打包到项目相应配置的 `Deploy/`。复制用途宿主、显式业务模块及运行依赖、配置和已编译资源；写入包内相对路径的 `Project.run.json`。无 `--project` 时，部署 Game 优先使用随包清单；裸开发宿主无清单时走引擎最小生命周期。
+**接口**　显式目标 `<Project>DeployGame`。打包到项目相应配置的 `Deploy/`。复制用途宿主、显式业务模块及运行依赖、配置和已编译资源；写入包内相对路径的 `ProjectRun.json`。无 `--project` 时，部署 Game 优先使用随包清单；裸开发宿主无清单时走引擎最小生命周期。
 
 - [x] 写 `ProjectIntegration.Deployment`：搬移 Mono 与 Modular 两个包，在隔离环境撤掉夹具源码与原业务产物的可见性，从其他 cwd 启动指定场景。断言加载文件均在包内或来自受支持的系统依赖；更新部署移除旧自有模块但保留用户文件。对 Windows 核对精确 DLL/exe 名称。
 - [x] 运行 `Check Deployment`，确认搬移后的动态候选或 shader 路径断言呈红。

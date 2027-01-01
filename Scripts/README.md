@@ -42,7 +42,9 @@ bash Scripts/build.sh build --project ../PanguProjects/RpgGame --kind Game --tar
 bash Scripts/build.sh build --project ../PanguProjects/RpgGame --kind Game --link-mode Monolithic --target RpgGameDeployGame
 ```
 
-每个项目在 `<用途>/<链接模式>/<配置>/` 拥有自己的 CMake/Ninja 图、业务模块和运行清单。兼容的 Modular 项目复用引擎宿主和 Runtime 动态库，Game Monolithic 项目复用引擎静态库并各自链接 Catalog 和可执行文件。`<项目名>DeployGame` 将相应宿主、业务模块和资源写入该配置根的 `Deploy/`。Modular 启动包中的 `PanguGame`，Monolithic 启动以项目名命名的程序。外部项目以完整 `Engine.commit` 选择并校验 checkout。
+每个项目在 `<用途>/<链接模式>/<配置>/` 拥有自己的 CMake/Ninja 图、业务模块和运行清单。兼容的 Modular 项目复用引擎宿主和 Runtime 动态库，Game Monolithic 项目复用引擎静态库并各自链接 Catalog 和可执行文件。外部项目以完整 `Engine.commit` 选择并校验 checkout。
+
+OriginGame 默认使用项目根的 `AssetStage.json`。执行 `OriginGameDeployGame` 后，从配置根 `Generated/AssetStage/Deploy/LatestReceipt.json` 的 `deploymentRoot` 找到本轮包。Modular 启动包内的 `PanguGame`，Monolithic 启动 `OriginGame`，场景参数用 `--scene /Game/Scenes/origin.scene`。请一起保留 `Current.json` 和它指向的版本目录。无资产项目仍可直接部署到 `Deploy/`。项目只支持当前格式，不提供自动升级或运行时回退。
 
 首次直接配置时，带正式顶层的项目用 `cmake -S <项目源码根>`。只提供清单的项目用 `cmake -S <Engine>/cmake/ProjectConsumer` 并设置 `PANGU_PROJECT_MANIFEST` 为绝对路径。两者都可通过 `PANGU_ENGINE_SOURCE_DIR` 选择 Engine，在 `-B` 指定的配置根保存选择，再用 `cmake --build <配置根> --target <项目名>ForEditor` 或 `ForGame` 构建。配置期准备生成工具与目标声明，首次构建刷新所需的引擎库。自定义 CMake 目标也可通过同一 `cmake --build` 入口单独执行。
 

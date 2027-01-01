@@ -1,6 +1,8 @@
 #include "Actions.h"
 #include "Door.h"
 #include "DoorReplay.h"
+#include "OriginDoorWorkspace.h"
+#include "StageRecipe.h"
 #include <ActionSet.h>
 #include <ApplicationModule.h>
 #include <EcsModule.h>
@@ -61,7 +63,6 @@ namespace
 using project::OriginGame::kInteract;
 using namespace scene;
 constexpr AssetId kOrigin{.Low = 0x1000};
-constexpr AssetId kPrefab{.Low = 0x2000};
 const ObjectKey kDoor{.Placements = {}, .Node = {.Low = 0x1003}};
 constexpr auto kDeltaSeconds = 0.25;
 constexpr std::size_t kTranslationX = 12;
@@ -217,16 +218,18 @@ void WithDoorWorlds(Run run)
 {
     const std::filesystem::path assets{PG_DOOR_ASSETS};
     const std::filesystem::path recipes{PG_DOOR_RECIPES};
-    const auto recipe = DecodeRecipe(ReadFile(recipes / "Scenes/origin.scene.recipe"));
-    auto schema = DecodeProjectSceneSchema(ReadFile(assets / "Scenes/origin.schema.json"));
-    ASSERT_TRUE(recipe);
+    SceneRecipe recipe;
+    ASSERT_NO_FATAL_FAILURE(scene::test::ReadStageRecipe(
+        ReadFile(recipes / "Scenes/00000000000000000000000000001000.scene.recipe"), recipe, 4));
+    auto schema = DecodeProjectSceneSchema(ReadFile(assets / "Scenes/Origin.schema"));
     ASSERT_TRUE(schema);
     const input::InputManifest manifest{
-        .Mappings = {{.Id = kMapping, .Path = "Input/Gameplay.input.json"}},
+        .Mappings = {{.Id = kMapping, .Path = "Input/Gameplay.input"}},
         .InitialMappings = {{.Id = kMapping}},
     };
     std::string diagnostic;
-    const auto gameInputs = input::LoadRecipes(manifest, ReadAssets(recipes), diagnostic);
+    const auto gameInputs =
+        input::LoadCookedMappings(std::array{kMapping}, manifest.InitialMappings, ReadAssets(recipes), diagnostic);
     ASSERT_TRUE(gameInputs) << diagnostic;
     const auto playInputs = input::LoadSources(manifest, ReadAssets(assets), diagnostic);
     ASSERT_TRUE(playInputs) << diagnostic;
@@ -249,13 +252,15 @@ void WithDoorWorlds(Run run)
     const auto access = ecs::AcquireWorld(host, *scope);
     ASSERT_TRUE(access);
 
+    EditorAssetIndex index;
     SceneWorkspace workspace(std::move(*schema));
-    ASSERT_TRUE(workspace.Register(kOrigin, assets / "Scenes/origin.scene.json"));
-    ASSERT_TRUE(workspace.Register(kPrefab, assets / "Prefabs/panel.prefab.json"));
+    ASSERT_NO_FATAL_FAILURE(scene::test::RegisterOriginDoor(workspace, index, assets));
     ScenePlaySession play;
     SceneReport scenes;
     ASSERT_TRUE(play.OpenPreview(host, workspace, kOrigin, scenes, kDoorFixture));
-    ASSERT_TRUE(play.RequestPlay());
+    auto composed = workspace.Preview(kOrigin);
+    ASSERT_TRUE(composed.Issues.empty());
+    ASSERT_TRUE(play.RequestPlay(std::move(composed.Recipe), workspace.Revision()));
     ASSERT_TRUE(play.PumpPlay(scenes));
     const auto playDoor = play.FindPlay({.Instance = {}, .Object = kDoor});
     ASSERT_TRUE(playDoor);
@@ -267,7 +272,7 @@ void WithDoorWorlds(Run run)
         ASSERT_TRUE(playWorld);
         auto& graph = (*gameWorld)->Scenes();
         std::vector<InstanceBinding> published;
-        ASSERT_TRUE(LoadSceneRecipe(graph, *recipe, published, scenes));
+        ASSERT_TRUE(LoadSceneRecipe(graph, recipe, published, scenes));
         ASSERT_FALSE(published.empty());
         ASSERT_TRUE(published.front().Placement.empty());
         const auto gameDoor = graph.Find(published.front().Instance, kDoor);

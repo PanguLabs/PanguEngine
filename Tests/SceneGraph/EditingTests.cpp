@@ -1,11 +1,11 @@
 #include "../ECS/EcsHostFixture.h"
 #include "SceneContentFixture.h"
 
+#include <AuthorProject.h>
 #include <EditorAssetIndex.h>
 #include <EngineHost.h>
 #include <HostOperation.h>
 #include <ModuleIdentity.h>
-#include <PanguPlatform.h>
 #include <Result.h>
 #include <SceneBuiltinSchema.h>
 #include <SceneContent.h>
@@ -603,32 +603,22 @@ TEST_F(Editing, SaveFailurePreservesPreviousFileAndMemory)
     ASSERT_TRUE(Workspace().Apply(
         {.Document = kEngineAsset,
          .Operations = {{.Document = kEngineAsset, .Change = SetField{ColorAtSource(), kTargetValue}}}}));
-#if PG_PLATFORM_WINDOWS
-    const auto& savedPath = kEnginePath;
-    std::ifstream locked(kEnginePath, std::ios::binary);
-    ASSERT_TRUE(locked);
-#else
     const std::filesystem::path savedPath = "engine.previous.prefab";
     std::error_code fileError;
     std::filesystem::rename(kEnginePath, savedPath, fileError);
     ASSERT_FALSE(fileError);
     ASSERT_TRUE(std::filesystem::create_directory(kEnginePath, fileError));
-#endif
     const auto savedFailure = Workspace().Save(kEngineAsset);
     ASSERT_FALSE(savedFailure);
-    EXPECT_EQ(savedFailure.error().Reason, EditErrorReason::kSaveFailed);
+    EXPECT_EQ(savedFailure.error().Reason, EditErrorReason::kVersionChanged);
     EXPECT_TRUE(Workspace().IsDirty(kEngineAsset));
     EXPECT_EQ(ColorAt(Workspace().Preview(kEngineAsset), ColorAtSource()), std::get<std::string>(kTargetValue.Data));
     SceneWorkspace previous{kSchema};
     ASSERT_TRUE(previous.Open(kEngineAsset, savedPath));
     EXPECT_EQ(previous.Read(kEngineAsset), saved);
-#if PG_PLATFORM_WINDOWS
-    locked.close();
-#else
     ASSERT_TRUE(std::filesystem::remove(kEnginePath, fileError));
     std::filesystem::rename(savedPath, kEnginePath, fileError);
     ASSERT_FALSE(fileError);
-#endif
     ASSERT_TRUE(Workspace().Save(kEngineAsset));
     EXPECT_FALSE(Workspace().IsDirty(kEngineAsset));
     ASSERT_TRUE(previous.Close(kEngineAsset));
@@ -657,8 +647,9 @@ const ResolvedTarget kPositionReadOnly{.Instance = {}, .Object = {.Placements = 
 constexpr AffineTransform kPositionOriginal{
     .Elements = {0, 2, 0, 0, -3, 0, 0, 0, 0, 0, 4, 0, 1, 2, 3, 1},
 };
-constexpr std::string_view kPositionRoot = "root.scene.json";
-constexpr std::string_view kPositionPrefab = "panel.prefab.json";
+constexpr std::string_view kPositionRoot = "root.scene";
+constexpr std::string_view kPositionKey = "/Game/root.scene";
+constexpr std::string_view kPositionPrefab = "panel.prefab";
 
 // NOLINTBEGIN(bugprone-unchecked-optional-access) 测试先用致命断言检查结果。
 class EditorPosition : public testing::Test
@@ -689,9 +680,13 @@ protected:
                                     .Nodes = {{.Id = kEngine, .Name = "Panel", .Parent = {}, .Components = {spatial}}},
                                     .Placements = {},
                                     .Overrides = {}}));
-        ASSERT_TRUE(Assets.RefreshProject(Project, {}));
+        std::ofstream(Project / "Project.toml") << "[project]\nid='00000000000000000000000000000001'\n";
+        std::ofstream(Project / "AssetStage.json") << R"({
+            "version":1,"mounts":[{"virtualPrefix":"/Game","physicalRoot":"Assets","owner":"game","readOnly":false}],
+            "owners":[{"id":"game","domain":"Project"}],"initialMappings":[],"cook":{"roots":[]}})";
+        ASSERT_NO_FATAL_FAILURE(RefreshDisk());
         Session.emplace(Host, Assets, Project, BuiltinSceneSchema(), module::ModuleId{});
-        ASSERT_EQ(Session->OpenScene(kPositionRoot, DirtyChoice::kAsk).State, EditorOpenState::kOpened);
+        ASSERT_EQ(Session->OpenScene(kPositionKey, DirtyChoice::kAsk).State, EditorOpenState::kOpened);
     }
 
     void TearDown() override
@@ -734,6 +729,14 @@ protected:
             return std::unexpected(world.error());
         }
         return (*world)->Scenes().WorldTransform(*entity);
+    }
+
+    void RefreshDisk()
+    {
+        const auto author =
+            asset_tools::ReadAuthorProject(Project / "Project.toml", Project / "AssetStage.json", "Windows");
+        ASSERT_TRUE(author);
+        ASSERT_TRUE(Assets.RefreshAuthor(*author));
     }
 
     [[nodiscard]] SceneDocumentSession& Documents() { return Session.value(); }
@@ -820,7 +823,8 @@ TEST_F(EditorPosition, UndoSaveReopen)
         EXPECT_NE(failure, nullptr);
         if (failure != nullptr)
         {
-            EXPECT_EQ(failure->Reason, EditErrorReason::kSaveFailed);
+            // v2 在准备临时文件前先核对原文件的身份，目录已移走时应报告版本变化。
+            EXPECT_EQ(failure->Reason, EditErrorReason::kVersionChanged);
         }
     }
     EXPECT_TRUE(workspace.IsDirty(kSceneAsset));
@@ -834,7 +838,8 @@ TEST_F(EditorPosition, UndoSaveReopen)
     EXPECT_FALSE(workspace.IsDirty(kSceneAsset));
     EXPECT_NE(Bytes(kPositionRoot), before);
     ASSERT_TRUE(documents.Close());
-    ASSERT_EQ(documents.OpenScene(kPositionRoot, DirtyChoice::kAsk).State, EditorOpenState::kOpened);
+    ASSERT_NO_FATAL_FAILURE(RefreshDisk());
+    ASSERT_EQ(documents.OpenScene(kPositionKey, DirtyChoice::kAsk).State, EditorOpenState::kOpened);
     EXPECT_EQ(PreviewPose(kPositionRight), expected);
     EXPECT_EQ(PreviewPose(kPositionLeft), kPositionOriginal);
 }

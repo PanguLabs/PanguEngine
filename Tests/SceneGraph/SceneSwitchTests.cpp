@@ -1,4 +1,7 @@
 #include "../ECS/EcsHostFixture.h"
+#include "EditorProjectFixture.h"
+#include <AuthorScene.h>
+#include <ModuleIdentity.h>
 
 #include <EditorAssetIndex.h>
 #include <EngineHost.h>
@@ -38,12 +41,12 @@ constexpr AssetId kSceneA{.Low = 1};
 constexpr AssetId kSceneB{.Low = 2};
 constexpr AssetId kDuplicate{.Low = 3};
 constexpr NodeId kDoor{.Low = 1};
-constexpr std::string_view kFirst = "Scenes/a.scene.json";
-constexpr std::string_view kSecond = "Other/b.scene.json";
-constexpr std::string_view kBroken = "Scenes/broken.scene.json";
-constexpr std::string_view kMissing = "Scenes/missing.scene.json";
-constexpr std::string_view kConflict = "Other/duplicate.scene.json";
-constexpr std::string_view kTexture = "Textures/door.png";
+constexpr std::string_view kFirst = "/Game/scenes/a.scene";
+constexpr std::string_view kSecond = "/Game/other/b.scene";
+constexpr std::string_view kBroken = "/Game/scenes/broken.scene";
+constexpr std::string_view kMissing = "/Game/scenes/missing.scene";
+constexpr std::string_view kConflict = "/Game/other/duplicate.scene";
+constexpr std::string_view kTexture = "/Game/textures/door.png";
 constexpr std::string_view kInitialPosition = "[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]";
 constexpr std::string_view kEditedPosition = "[1,0,0,0,0,1,0,0,0,0,1,0,5,0,0,1]";
 const ObjectKey kDoorPath{.Placements = {}, .Node = kDoor};
@@ -66,12 +69,11 @@ protected:
         ASSERT_NO_FATAL_FAILURE(WriteScene(kFirst, kSceneA));
         ASSERT_NO_FATAL_FAILURE(WriteScene(kSecond, kSceneB, true));
         ASSERT_NO_FATAL_FAILURE(WriteScene(kConflict, kDuplicate));
-        ASSERT_NO_FATAL_FAILURE(WriteScene("Scenes/duplicate.scene.json", kDuplicate));
+        ASSERT_NO_FATAL_FAILURE(WriteScene("/Game/scenes/duplicate.scene", kDuplicate));
         ASSERT_NO_FATAL_FAILURE(Write(kBroken, "{"));
         ASSERT_NO_FATAL_FAILURE(Write(kTexture, "source texture"));
-        const std::array declared{DeclaredAsset{.Key = std::string(kMissing), .Kind = AssetKind::kScene}};
         Session.emplace(Host, Index, ProjectRoot, BuiltinSceneSchema(), module::ModuleId{});
-        ASSERT_TRUE(Index.RefreshProject(ProjectRoot, declared));
+        ASSERT_NO_FATAL_FAILURE(test::PrepareEditorProject(Index, ProjectRoot));
     }
 
     void TearDown() override
@@ -86,7 +88,7 @@ protected:
 
     void Write(std::string_view key, std::string_view text) const
     {
-        const auto path = AuthoredAssets() / key;
+        const auto path = AuthoredAssets() / key.substr(6);
         std::error_code error;
         fs::create_directories(path.parent_path(), error);
         ASSERT_FALSE(error);
@@ -99,29 +101,56 @@ protected:
     void WriteScene(std::string_view key, AssetId id, bool renderable = false,
                     std::vector<DocumentPlacement> placements = {}) const
     {
-        DocumentNode door{.Id = kDoor,
-                          .Name = "Door",
-                          .Parent = {},
-                          .Components = {{
-                              .Id = kSceneSpatialComponent,
-                              .Fields = {{.Id = kSceneLocalTransformField,
-                                          .Value = {.Type = kSceneAffineType, .Data = std::string(kInitialPosition)}}},
-                          }}};
+        DocumentNode door{
+            .Id = kDoor,
+            .Name = "Door",
+            .Parent = {},
+            .Components =
+                {
+                    {
+                        .Id = kSceneSpatialComponent,
+                        .Fields =
+                            {
+                                {
+                                    .Id = kSceneLocalTransformField,
+                                    .Value = {.Type = kSceneAffineType, .Data = std::string(kInitialPosition)},
+                                },
+                            },
+                    },
+                },
+        };
         if (renderable)
         {
             door.Components.push_back({
                 .Id = kSceneRenderableComponent,
-                .Fields = {{.Id = kSceneMeshField,
-                            .Value = {.Type = kSceneResourceKeyType, .Data = "\"Meshes/door.gltf\""}},
-                           {.Id = kSceneMaterialField,
-                            .Value = {.Type = kSceneResourceKeyType, .Data = "\"Textures/door.png\""}}},
+                .Fields =
+                    {
+                        {
+                            .Id = kSceneMeshField,
+                            .Value =
+                                {
+                                    .Type = kSceneResourceKeyType,
+                                    .Data = R"({"asset":"00000000000000000000000000004000"})",
+                                },
+                        },
+                        {
+                            .Id = kSceneMaterialField,
+                            .Value =
+                                {
+                                    .Type = kSceneResourceKeyType,
+                                    .Data = R"({"asset":"00000000000000000000000000006001"})",
+                                },
+                        },
+                    },
             });
         }
-        const auto bytes = EncodeDocument({.Asset = id,
-                                           .Kind = DocumentKind::kScene,
-                                           .Nodes = {door},
-                                           .Placements = std::move(placements),
-                                           .Overrides = {}});
+        const auto bytes = EncodeDocument({
+            .Asset = id,
+            .Kind = DocumentKind::kScene,
+            .Nodes = {door},
+            .Placements = std::move(placements),
+            .Overrides = {},
+        });
         ASSERT_TRUE(bytes);
         ASSERT_NO_FATAL_FAILURE(Write(key, *bytes));
     }
@@ -140,8 +169,8 @@ protected:
     SceneDocumentSession& Documents() noexcept { return *Session; }
     engine::HostOperationReport& HostReport() noexcept { return Report; }
     EditorAssetIndex& Assets() noexcept { return Index; }
-    const fs::path& ConfirmedProject() const noexcept { return ProjectRoot; }
-    fs::path AuthoredAssets() const { return ProjectRoot / "Assets"; }
+    [[nodiscard]] const fs::path& ConfirmedProject() const noexcept { return ProjectRoot; }
+    [[nodiscard]] fs::path AuthoredAssets() const { return ProjectRoot / "Assets"; }
 
 private:
     engine::EngineHost Host;
@@ -150,6 +179,26 @@ private:
     fs::path ProjectRoot;
     std::optional<SceneDocumentSession> Session;
 };
+
+TEST_F(SceneSwitch, RequiresMountedAuthorKey)
+{
+    ASSERT_EQ(Documents().OpenScene(kFirst, DirtyChoice::kAsk).State, EditorOpenState::kOpened);
+    for (const auto* key : {
+             "scenes/a.scene",
+             "/Game/scenes/../other/b.scene",
+             "/Game//other/b.scene",
+             "/Game/other\\b.scene",
+             "/Unknown/other/b.scene",
+         })
+    {
+        SCOPED_TRACE(key);
+        const auto result = Documents().OpenScene(key, DirtyChoice::kAsk);
+        EXPECT_EQ(result.State, EditorOpenState::kRetained);
+        ASSERT_TRUE(result.AssetFailure);
+        EXPECT_EQ(result.AssetFailure->Reason, AssetIssueReason::kInvalidPath);
+        EXPECT_EQ(Documents().Root(), kSceneA);
+    }
+}
 
 TEST_F(SceneSwitch, DiscardIntoBrokenScene)
 {
@@ -188,14 +237,14 @@ TEST_F(SceneSwitch, CancelSaveFailureAndBusyRetirement)
     Documents().Select(kDoorPath);
     auto old = Documents().Play()->PreviewWorld().TryBorrow();
     ASSERT_TRUE(old);
-    EXPECT_EQ(Documents().OpenScene("./Scenes/a.scene.json", DirtyChoice::kAsk).State, EditorOpenState::kFocused);
+    EXPECT_EQ(Documents().OpenScene("/Game/Scenes/a.scene", DirtyChoice::kAsk).State, EditorOpenState::kFocused);
     EXPECT_EQ(Documents().OpenScene(kSecond, DirtyChoice::kCancel).State, EditorOpenState::kRetained);
     ASSERT_TRUE(Documents().Play()->RequestPlay());
     EXPECT_EQ(Documents().OpenScene(kSecond, DirtyChoice::kDiscard).State, EditorOpenState::kStopPlay);
     ASSERT_TRUE(Documents().Play()->StopPlay(HostReport()));
 
     std::error_code error;
-    const auto original = AuthoredAssets() / kFirst;
+    const auto original = AuthoredAssets() / kFirst.substr(6);
     auto backup = original;
     backup += ".backup";
     fs::rename(original, backup, error);
@@ -205,7 +254,7 @@ TEST_F(SceneSwitch, CancelSaveFailureAndBusyRetirement)
     const auto failed = Documents().OpenScene(kSecond, DirtyChoice::kSave);
     EXPECT_EQ(failed.State, EditorOpenState::kRetained);
     ASSERT_TRUE(failed.EditFailure);
-    EXPECT_EQ(failed.EditFailure->Reason, EditErrorReason::kSaveFailed);
+    EXPECT_EQ(failed.EditFailure->Reason, EditErrorReason::kVersionChanged);
     EXPECT_TRUE(Documents().Workspace()->IsDirty(kSceneA));
     EXPECT_EQ(Documents().Selection(), kDoorPath);
     const auto document = Documents().Workspace()->Read(kSceneA);
@@ -220,6 +269,7 @@ TEST_F(SceneSwitch, CancelSaveFailureAndBusyRetirement)
     constexpr PlacementId kPlaced{.Low = 10};
     ASSERT_NO_FATAL_FAILURE(WriteScene(
         kSecond, kSceneB, false, {{.Id = kPlaced, .Asset = kSceneA, .Kind = PlacementKind::kScene, .Parent = {}}}));
+    ASSERT_TRUE(Assets().RefreshAuthor(*Assets().Author()));
     ASSERT_EQ(Documents().OpenScene(kSecond, DirtyChoice::kSave).State, EditorOpenState::kOpened);
     EXPECT_EQ(Documents().Root(), kSceneB);
     EXPECT_FALSE(Documents().Selection());
@@ -252,11 +302,11 @@ TEST_F(SceneSwitch, RefreshedConflictBlocksFocusingCurrentScene)
     ASSERT_NO_FATAL_FAILURE(MoveDoor(kSceneA));
     Documents().Select(kDoorPath);
     const auto preview = Documents().Play()->PreviewReport().World;
-    constexpr std::string_view kCopy = "Scenes/copy.scene.json";
+    constexpr std::string_view kCopy = "/Game/scenes/copy.scene";
     ASSERT_NO_FATAL_FAILURE(WriteScene(kCopy, kSceneA));
-    ASSERT_TRUE(Assets().RefreshProject(ConfirmedProject(), {}));
+    ASSERT_TRUE(Assets().RefreshAuthor(*Assets().Author()));
 
-    const auto result = Documents().OpenScene("./Scenes/a.scene.json", DirtyChoice::kAsk);
+    const auto result = Documents().OpenScene("/Game/Scenes/a.scene", DirtyChoice::kAsk);
     EXPECT_EQ(result.State, EditorOpenState::kRetained);
     ASSERT_TRUE(result.AssetFailure);
     EXPECT_EQ(result.AssetFailure->Reason, AssetIssueReason::kDuplicateIdentity);
@@ -270,6 +320,7 @@ TEST_F(SceneSwitch, RefreshedConflictBlocksFocusingCurrentScene)
 
 TEST_F(SceneSwitch, OpenUnlistedWithMissingTexture)
 {
+    ASSERT_TRUE(Assets().RefreshAuthor(*Assets().Author()));
     ASSERT_EQ(Documents().OpenScene(kSecond, DirtyChoice::kAsk).State, EditorOpenState::kOpened);
     ASSERT_TRUE(Documents().Play()->PreviewReport().Issues.empty());
     const auto door = Documents().Play()->FindPreview({.Instance = {}, .Object = kDoorPath});
@@ -281,13 +332,14 @@ TEST_F(SceneSwitch, OpenUnlistedWithMissingTexture)
     (*world)->Native().component<SceneRenderable>();
     const auto* renderable = entity->try_get<SceneRenderable>();
     ASSERT_NE(renderable, nullptr);
-    const auto missingKey = renderable->Material.Value;
-    EXPECT_EQ(missingKey, "Textures/door.png");
+    ASSERT_TRUE(renderable->Material.Product);
+    EXPECT_EQ(AuthorProduct(*renderable->Material.Product).Asset.Low, 0x6001U);
     world->Release();
     ASSERT_NO_FATAL_FAILURE(MoveDoor(kSceneB));
     ASSERT_TRUE(Documents().Save());
     EXPECT_FALSE(Documents().Workspace()->IsDirty(kSceneB));
     ASSERT_TRUE(Documents().Close());
+    ASSERT_TRUE(Assets().RefreshAuthor(*Assets().Author()));
     ASSERT_EQ(Documents().OpenScene(kSecond, DirtyChoice::kAsk).State, EditorOpenState::kOpened);
     const auto saved = Documents().Workspace()->Read(kSceneB);
     ASSERT_TRUE(saved);
@@ -300,6 +352,7 @@ TEST_F(SceneSwitch, KeepsPartialPreviewForMissingDependency)
     ASSERT_NO_FATAL_FAILURE(
         WriteScene(kSecond, kSceneB, false,
                    {{.Id = {.Low = 1}, .Asset = kMissingPrefab, .Kind = PlacementKind::kPrefab, .Parent = {}}}));
+    ASSERT_TRUE(Assets().RefreshAuthor(*Assets().Author()));
     ASSERT_EQ(Documents().OpenScene(kSecond, DirtyChoice::kAsk).State, EditorOpenState::kOpened);
     const auto& issues = Documents().Play()->PreviewReport().Issues;
     ASSERT_FALSE(issues.empty());
@@ -318,7 +371,7 @@ TEST_F(SceneSwitch, RejectsAssetsRootRedirectBeforeAndAfterRefresh)
     std::error_code error;
     fs::copy(assetRoot, outside, fs::copy_options::recursive, error);
     ASSERT_FALSE(error) << error.message();
-    const auto outsideScene = outside / kFirst;
+    const auto outsideScene = outside / kFirst.substr(6);
     const auto read = [](const fs::path& path)
     {
         std::ifstream input(path, std::ios::binary);
@@ -340,38 +393,30 @@ TEST_F(SceneSwitch, RejectsAssetsRootRedirectBeforeAndAfterRefresh)
     }
     ASSERT_FALSE(error) << error.message();
 
-    const auto expectOutsideRoot = [](const AssetIssue& issue)
-    {
-        EXPECT_EQ(issue.Reason, AssetIssueReason::kOutsideRoot);
-        EXPECT_EQ(issue.Paths, std::vector<std::string>{"Assets"});
-    };
     const auto save = Documents().OpenScene(kSecond, DirtyChoice::kSave);
     EXPECT_EQ(save.State, EditorOpenState::kRetained);
-    ASSERT_TRUE(save.AssetFailure);
-    expectOutsideRoot(*save.AssetFailure);
+    ASSERT_TRUE(save.EditFailure);
+    EXPECT_EQ(save.EditFailure->Reason, EditErrorReason::kVersionChanged);
     const auto directSave = Documents().Save();
     ASSERT_FALSE(directSave);
-    const auto* directIssue = std::get_if<AssetIssue>(&directSave.error());
+    const auto* directIssue = std::get_if<EditError>(&directSave.error());
     ASSERT_NE(directIssue, nullptr);
-    expectOutsideRoot(*directIssue);
+    EXPECT_EQ(directIssue->Reason, EditErrorReason::kVersionChanged);
     EXPECT_EQ(read(outsideScene), externalBefore);
     const auto open = Documents().OpenScene(kSecond, DirtyChoice::kDiscard);
     EXPECT_EQ(open.State, EditorOpenState::kRetained);
-    ASSERT_TRUE(open.AssetFailure);
-    expectOutsideRoot(*open.AssetFailure);
+    ASSERT_TRUE(open.EditFailure);
 
-    const auto refresh = Assets().RefreshProject(ConfirmedProject(), {});
+    const auto refresh = Assets().RefreshAuthor(*Assets().Author());
     ASSERT_FALSE(refresh);
-    expectOutsideRoot(refresh.error());
-    EXPECT_TRUE(Assets().FindScene(kSecond));
-    const auto missing = Assets().FindScene(kMissing);
-    ASSERT_FALSE(missing);
-    EXPECT_EQ(missing.error().Reason, AssetIssueReason::kMissing);
+    EXPECT_TRUE(Assets().Disk().Stale);
+    EXPECT_NE(Assets().FindEntry(kSecond), nullptr);
+    EXPECT_EQ(Assets().FindEntry(kMissing), nullptr);
     EXPECT_TRUE(Assets().Search("outside-only.png").empty());
     const auto afterRefresh = Documents().OpenScene(kSecond, DirtyChoice::kDiscard);
     EXPECT_EQ(afterRefresh.State, EditorOpenState::kRetained);
     ASSERT_TRUE(afterRefresh.AssetFailure);
-    expectOutsideRoot(*afterRefresh.AssetFailure);
+    EXPECT_EQ(afterRefresh.AssetFailure->Reason, AssetIssueReason::kInvalidPath);
     EXPECT_EQ(Documents().Root(), kSceneA);
     EXPECT_EQ(Documents().Selection(), kDoorPath);
     EXPECT_TRUE(Documents().Workspace()->IsDirty(kSceneA));
@@ -385,19 +430,23 @@ TEST_F(SceneSwitch, RejectsAssetsRootRedirectBeforeAndAfterRefresh)
     ASSERT_FALSE(error) << error.message();
     fs::rename(parked, assetRoot, error);
     ASSERT_FALSE(error) << error.message();
+    ASSERT_TRUE(Assets().RefreshAuthor(*Assets().Author()));
     ASSERT_TRUE(Documents().Save());
-    EXPECT_NE(read(assetRoot / kFirst), externalBefore);
+    EXPECT_NE(read(assetRoot / kFirst.substr(6)), externalBefore);
     EXPECT_EQ(read(outsideScene), externalBefore);
 
-    // 项目内部的 Assets 别名仍可作为新会话的来源。
+    // 挂载根必须保持同一实体，项目内的目录链接也不能扩大写入授权。
     ASSERT_TRUE(Documents().Close());
     fs::rename(assetRoot, parked, error);
     ASSERT_FALSE(error) << error.message();
     fs::create_directory_symlink(parked.filename(), assetRoot, error);
     ASSERT_FALSE(error) << error.message();
-    ASSERT_TRUE(Assets().RefreshProject(ConfirmedProject(), {}));
-    EXPECT_EQ(Documents().OpenScene(kFirst, DirtyChoice::kAsk).State, EditorOpenState::kOpened);
-    EXPECT_TRUE(Documents().Save());
+    EXPECT_FALSE(Assets().RefreshAuthor(*Assets().Author()));
+    EXPECT_EQ(Documents().OpenScene(kFirst, DirtyChoice::kAsk).State, EditorOpenState::kRetained);
+    // 重新读取策略后允许浏览项目内部别名，写入仍只授权实体 Assets。
+    ASSERT_NO_FATAL_FAILURE(test::PrepareEditorProject(Assets(), ConfirmedProject()));
+    ASSERT_EQ(Documents().OpenScene(kFirst, DirtyChoice::kAsk).State, EditorOpenState::kOpened);
+    EXPECT_FALSE(Documents().Save());
 }
 // NOLINTEND(bugprone-unchecked-optional-access)
 } // namespace

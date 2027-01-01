@@ -63,7 +63,7 @@ Result<QueryModuleFn> NativeModuleLibrary::ResolveQuery(FailureContext* failure)
         return std::unexpected(MakeModuleError(ModuleError::kInvalidState));
     }
     dlerror();
-    auto* symbol = dlsym(Handle, "PanguModuleQueryV1");
+    auto* symbol = dlsym(Handle, "PanguModuleQuery");
     const auto* text = dlerror();
     if (text != nullptr || symbol == nullptr)
     {

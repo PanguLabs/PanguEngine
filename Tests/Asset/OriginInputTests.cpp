@@ -95,7 +95,7 @@ TEST(AssetOrigin, Interact)
 {
     const DeploymentRequest request{
         .Identity = {.ProjectId = "a7820e5409314f2b92de6f077a2e18c3", .Target = "windows-x64-debug"},
-        .Entry = "current.json",
+        .Entry = "Current.json",
     };
     std::string diagnostic;
     auto view = OpenStageView("Published", request, deployment::Layout::kBundle, diagnostic);
@@ -105,7 +105,7 @@ TEST(AssetOrigin, Interact)
     ASSERT_EQ(startup.InitialMappings.size(), 1U);
     EXPECT_EQ(startup.InitialMappings.front().Priority, 0);
     const input::InputManifest manifest{
-        .Mappings = {{.Id = startup.Mappings.front(), .Path = "Input/Gameplay.input.json"}},
+        .Mappings = {{.Id = startup.Mappings.front(), .Path = "Input/Gameplay.input"}},
         .InitialMappings = startup.InitialMappings,
     };
     const auto author = input::LoadSources(
@@ -130,7 +130,7 @@ TEST(AssetOrigin, Interact)
     ObservationCount() = 0;
     ASSERT_TRUE(StartProjectHost(host, {}, queries));
     {
-        auto stage = StartStageSession(host, std::move(*view), "Scenes/origin.scene.json", "Published", diagnostic);
+        auto stage = StartStageSession(host, std::move(*view), "/Game/Scenes/origin.scene", "Published", diagnostic);
         ASSERT_TRUE(stage) << diagnostic;
         const auto& cooked = stage->Loaded.Mappings;
         ASSERT_TRUE(stage->Loaded.Recipe);

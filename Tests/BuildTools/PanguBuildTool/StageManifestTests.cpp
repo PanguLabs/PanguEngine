@@ -334,17 +334,17 @@ TEST_F(StageManifest, WritesThroughFixedDirectory)
     ASSERT_TRUE(fixed->Write("Deep/member.txt", Bytes("fixed")));
     EXPECT_EQ(ReadCookFile(retained / "Deep/member.txt"), "fixed");
     ASSERT_TRUE(fixed->Write("temporary.json", Bytes("main")));
-    ASSERT_TRUE(fixed->Rename("temporary.json", "current.json"));
+    ASSERT_TRUE(fixed->Rename("temporary.json", "Current.json"));
     ASSERT_TRUE(fixed->Write("other.json", Bytes("next")));
-    EXPECT_FALSE(fixed->Rename("other.json", "current.json"));
-    EXPECT_EQ(ReadCookFile(retained / "current.json"), "main");
-    ASSERT_TRUE(fixed->Rename("other.json", "current.json", StageRenameMode::kReplace));
-    EXPECT_EQ(ReadCookFile(retained / "current.json"), "next");
-    const std::array<std::string_view, 2> names{"Deep/member.txt", "current.json"};
+    EXPECT_FALSE(fixed->Rename("other.json", "Current.json"));
+    EXPECT_EQ(ReadCookFile(retained / "Current.json"), "main");
+    ASSERT_TRUE(fixed->Rename("other.json", "Current.json", StageRenameMode::kReplace));
+    EXPECT_EQ(ReadCookFile(retained / "Current.json"), "next");
+    const std::array<std::string_view, 2> names{"Deep/member.txt", "Current.json"};
     EXPECT_TRUE(fixed->MatchFiles(names));
 #ifndef _WIN32
     EXPECT_FALSE(fs::exists(root / "Deep"));
-    EXPECT_FALSE(fs::exists(root / "current.json"));
+    EXPECT_FALSE(fs::exists(root / "Current.json"));
 #endif
 }
 
@@ -471,11 +471,11 @@ TEST_F(StageManifest, DesktopBindsSeparateDomainsAndExplicitSupport)
     ASSERT_TRUE(opened) << Explain(opened.error());
     ASSERT_EQ(opened->Entry.Catalogs.size(), 2U);
     EXPECT_EQ(opened->Entry.Root, "Versions/desktop-9/CompiledAssets");
-    EXPECT_EQ(opened->Entry.Catalogs.front().Path, "Domains/0/catalog.json");
+    EXPECT_EQ(opened->Entry.Catalogs.front().Path, "Domains/0/Catalog.json");
     EXPECT_NE(opened->Manifest.CatalogSetHash, opened->Entry.Catalogs.front().Sha256);
     EXPECT_TRUE(opened->Payload.Read("Shaders/cover.vert", 6));
     EXPECT_TRUE(opened->Payload.Read("Native/resource", 6));
-    EXPECT_FALSE(opened->Payload.Read("current.json", 4096));
+    EXPECT_FALSE(opened->Payload.Read("Current.json", 4096));
     const auto native = std::ranges::find(opened->Manifest.Members, "Native/resource", &DeploymentMember::Path);
     ASSERT_NE(native, opened->Manifest.Members.end());
     EXPECT_TRUE(native->Native);

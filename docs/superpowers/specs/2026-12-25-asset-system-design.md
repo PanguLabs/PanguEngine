@@ -24,7 +24,7 @@
 ```toml
 [assets]
 catalogVersion = 1
-sceneSchema = "Scenes/origin.schema.json"
+sceneSchema = "Scenes/Origin.schema"
 
 [input]
 initialMappings = [{ id = "00000000000000000000000000003000", priority = 0 }]
@@ -319,7 +319,7 @@ excludeTags = ["EditorOnly"]
 
 #### Catalog v1
 
-根内 `catalog.json` 使用 UTF-8。下面是独立调色板夹具的最小目录，产品字节依次为十六进制 `FF 00 00 00 FF 00`，对应红、绿两个 RGB8 色值。为便于阅读保留缩进。
+根内 `Catalog.json` 使用 UTF-8。下面是独立调色板夹具的最小目录，产品字节依次为十六进制 `FF 00 00 00 FF 00`，对应红、绿两个 RGB8 色值。为便于阅读保留缩进。
 
 ```json
 {

@@ -18,6 +18,7 @@
 #include <World.h>
 #include <WorldAccess.h>
 #include <algorithm>
+#include <cstdint>
 #include <expected>
 #include <memory>
 #include <optional>
@@ -292,6 +293,8 @@ struct ScenePlaySession::State
     scene::SceneReport LastPreview;
     std::uint64_t PreviewVersion{};
     std::optional<scene::AssetId> Pending;
+    std::optional<scene::SceneRecipe> Prepared;
+    std::uint64_t Revision{};
     bool Refreshing{};
 };
 
@@ -366,6 +369,14 @@ pg::Status ScenePlaySession::RefreshPreview(scene::SceneReport& report)
     Data->Refreshing = true;
     auto composition = Data->Workspace->Preview(Data->Root);
     report.Issues = std::move(composition.Issues);
+    // 作者根无法投影时保留最后一次可用的实例，不能将失败解释为删除全部节点。
+    if (Data->Workspace->AuthorIndex != nullptr && composition.Recipe.Instances.empty() && !report.Issues.empty())
+    {
+        Data->LastPreview = report;
+        Data->Refreshing = false;
+        ++Data->PreviewVersion;
+        return {};
+    }
     const auto bindings = ResolveSceneBindings(*Data->Host, Data->Project, report.World, composition.Recipe);
     const auto updated = bindings
                              ? ReconcilePreview((*edit)->Scenes(), Data->Preview, composition.Recipe, report, *bindings)
@@ -423,6 +434,30 @@ pg::Status ScenePlaySession::RequestPlay()
     return {};
 }
 
+SceneWorkspace* ScenePlaySession::Workspace() const noexcept { return Data->Workspace; }
+scene::AssetId ScenePlaySession::Root() const noexcept { return Data->Root; }
+const EditorAssetIndex* ScenePlaySession::AuthorIndex() const noexcept
+{
+    return Data->Workspace != nullptr ? Data->Workspace->AuthorIndex : nullptr;
+}
+
+pg::Status ScenePlaySession::RequestPlay(scene::SceneRecipe recipe, std::uint64_t revision)
+{
+    if (Data->Workspace == nullptr || Data->Workspace->Revision() != revision || recipe.Instances.empty() ||
+        !std::ranges::any_of(recipe.Instances, [&](const auto& instance)
+                             { return instance.Placement.empty() && instance.Asset == Data->Root; }))
+    {
+        return InvalidState();
+    }
+    if (auto pending = RequestPlay(); !pending)
+    {
+        return pending;
+    }
+    Data->Prepared = std::move(recipe);
+    Data->Revision = revision;
+    return {};
+}
+
 pg::Status ScenePlaySession::PumpPlay(scene::SceneReport& report)
 {
     report = {};
@@ -433,7 +468,20 @@ pg::Status ScenePlaySession::PumpPlay(scene::SceneReport& report)
     const auto root = *Data->Pending;
     Data->Pending.reset();
     report.Asset = root;
-    const auto composition = Data->Workspace->Preview(root);
+    auto prepared = std::exchange(Data->Prepared, std::nullopt);
+    if (prepared && Data->Revision != Data->Workspace->Revision())
+    {
+        return Fail(report, InvalidState().error());
+    }
+    scene::Composition composition;
+    if (prepared)
+    {
+        composition.Recipe = std::move(*prepared);
+    }
+    else
+    {
+        composition = Data->Workspace->Preview(root);
+    }
     if (!composition.Issues.empty() || composition.Recipe.Instances.empty())
     {
         report.Issues = composition.Issues;
@@ -487,6 +535,7 @@ pg::Status ScenePlaySession::PumpPlay(scene::SceneReport& report)
 pg::Status ScenePlaySession::StopPlay(engine::HostOperationReport& report)
 {
     Data->Pending.reset();
+    Data->Prepared.reset();
     return Data->Host == nullptr ? pg::Status{} : Data->Play.Close(*Data->Host, report);
 }
 

@@ -22,6 +22,7 @@ set(originToolGraph "${root}/Tools")
 set(project "${PANGU_TEST_ROOT}/Copy")
 set(policy "${project}/AssetStage.json")
 _pangu_prepare_origin_copy("${project}" "${PANGU_TEST_ROOT}" "${policy}")
+_pangu_origin_control_bundle("${project}" "${PANGU_TEST_ROOT}/Control")
 
 foreach(mode IN ITEMS Monolithic Modular)
     set(producer "${buildRoot}/Game/${mode}/Release")
@@ -37,23 +38,16 @@ foreach(mode IN ITEMS Monolithic Modular)
         -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
         "-DPANGU_ENGINE_SOURCE_DIR=${engine}" "-DPANGU_ENGINE_BUILD_ROOT=${producer}"
         -DPANGU_ENGINE_ALLOW_LOCAL_OVERRIDE=OFF "-DPANGU_PROJECT_MANIFEST=${project}/Project.toml"
-        -DPANGU_TARGET_KIND=Game "-DPANGU_LINK_MODE=${mode}" "-DPANGU_ASSET_STAGE_REQUEST:FILEPATH=${policy}")
+        -DPANGU_TARGET_KIND=Game "-DPANGU_LINK_MODE=${mode}" -UPANGU_ASSET_STAGE_REQUEST)
     set(shaderStatus required)
     if(commandOutput MATCHES "native build continues without bytecode")
         set(shaderStatus unavailable)
     endif()
     _pangu_build_project_fixture(OriginGameForGame)
     load_cache("${binary}" READ_WITH_PREFIX native_ PANGU_REAL_NINJA)
-    if(mode STREQUAL Modular)
-        set(expectedLibrary "libPanguGame-OriginGame.dylib")
-    else()
-        set(expectedLibrary "libOriginGame.a")
-    endif()
-    _pangu_run_project_command(PASS "${expectedLibrary}" "${native_PANGU_REAL_NINJA}"
-        -C "${binary}" -t commands -s Generated/AssetStage/Native/Bin/OriginGame.app/OriginGame)
-    foreach(hostTool IN ITEMS PanguAssetTools PanguDerivedDataCache PanguBuiltinCook PanguBuildTool PanguRenderAssetTool ForgeAssetPipelineCmd)
-        _pangu_reject_test_text("${commandOutput}" "${hostTool}")
-    endforeach()
+    set(links "${PANGU_TEST_ROOT}/${mode}-commands.json")
+    execute_process(COMMAND "${native_PANGU_REAL_NINJA}" -C "${binary}" -t compdb -x
+        OUTPUT_FILE "${links}" COMMAND_ERROR_IS_FATAL ANY)
     set(latest "${binary}/Generated/AssetStage/LatestReceipt.json")
     file(READ "${latest}" handoff)
     foreach(field IN ITEMS appRoot receipt batch request tool)
@@ -66,7 +60,12 @@ foreach(mode IN ITEMS Monolithic Modular)
     _pangu_run_project_command(PASS "iOS asset stage verified" "${CMAKE_COMMAND}"
         "-DappRoot=${appRoot}" "-DstageReceipt=${receipt}" "-DexpectedBatch=${batch}"
         "-DstageRequest=${request}" "-Dtool=${tool}" -P "${engine}/Tests/Window/CheckIOSBundle.cmake")
+    set(inventory "${PANGU_TEST_ROOT}/${mode}-inventory.json")
     _pangu_run_project_command(PASS "verified" "${python}" -B "${CMAKE_CURRENT_LIST_DIR}/../VerifyMobileOrigin.py"
-        "${latest}" "${originProjectId}" iOS "${mode}" "${project}/Build/StageReceipt.json" "${shaderStatus}")
+        "${latest}" "${originProjectId}" iOS "${mode}" "${PANGU_TEST_ROOT}/Control/receipt.json"
+        "${shaderStatus}" "${links}" "${inventory}")
+    message(STATUS "${mode} ${commandStdout}")
+    _pangu_run_project_command(PASS "verified" "${python}" -B "${CMAKE_CURRENT_LIST_DIR}/../VerifyAssetBoundary.py"
+        --receipt "${receipt}" --inventory "${inventory}")
     message(STATUS "${mode} ${commandStdout}")
 endforeach()

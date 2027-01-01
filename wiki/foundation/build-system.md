@@ -1,12 +1,12 @@
 # Pangu 构建系统
 
-> 2026-12-26 设计增补，尚未实现。新模式由 [资产域](../runtime/assets.md#资产域与引用权限) 解释 Plugin.toml 的内容权限，CMake 仍独占构建依赖。项目自有与 Engine 共享的[派生数据缓存](derived-data-cache.md)独立于现有工具构建树。[Shipping](shipping.md) 与编译配置 Release 正交。以下配置和命令描述现有实现。
+> 2026-12-31 实施更新。由 [资产域](../runtime/assets.md#资产域与引用权限) 解释 Plugin.toml 的内容权限，CMake 仍独占构建依赖。项目自有与 Engine 共享的[派生数据缓存](derived-data-cache.md)独立于现有工具构建树。[Shipping](shipping.md) 与编译配置 Release 正交。以下配置和命令描述现有实现。
 
-Windows 图形宿主通过 `pangu_attach_desktop_adapter` 私有接入 [Window](../runtime/window.md)。Game 的 Modular 入口依赖 Window DLL，Monolithic 通过宿主支持对象和静态库完成链接，Editor 仅在 Modular 接入。每个最终二进制只编一份桌面适配器。HEADLESS、Cook、纯输入目标不链接 Window 或引入其图形依赖。项目窗口设置和输入映射写入部署描述，独立 Game 仅读取部署的 Recipe，PIE 在 Play 时重新读取源。
+Windows 图形宿主通过 `pangu_attach_desktop_adapter` 私有接入 [Window](../runtime/window.md)。Game 的 Modular 入口依赖 Window DLL，Monolithic 通过宿主支持对象和静态库完成链接，Editor 仅在 Modular 接入。每个最终二进制只编一份桌面适配器。HEADLESS、Cook、纯输入目标不链接 Window 或引入其图形依赖。项目窗口设置和输入映射写入部署描述，独立 Game 仅读取部署的 Recipe，PIE 在 Play 时绑定工作区快照。
 
 测试构建目标与累计运行集合的契约见[测试分类与运行契约](testing.md)；实际命令和维护要求见 [Tests](../../Tests/README.md)。普通 ALL 与测试专用准备目标是不同入口。
 
-Project 通过 `[assets].inputMappings` 登记源映射，通过 `[input].initialMappings` 指定初始激活顺序与优先级。每个登记 ID 独立调用宿主 `PanguBuildTool input-cook`，再由 `input-index` 汇总 Recipe 摘要。部署将索引及成员发布到 `CompiledAssets/Input/`，从普通 Assets 复制集合排除已登记的源。清退旧成员只处理有归属记录且内容仍相符的副本，用户修改会阻止发布。桌面无窗口 Project 可以显式链接 `Pangu::Input`，通用无窗口工具按自身依赖构建。[输入格式与加载契约](../runtime/input.md)
+内容项目默认选用项目根的 `AssetStage.json`。`Project.toml` 仅负责项目、模块等配置。策略给出挂载、Cook 根、场景 Schema 和初始映射。宿主工具生成产品、Catalog 及输入索引，运行时不链接转换器。没有作者源和策略的项目仍可使用窗口配置、Shader、手写绘制及普通资源，不生成空的资产入口。详见[输入格式与加载契约](../runtime/input.md)。
 
 本机终端可使用 `Scripts/build.ps1`（Windows/Android）或 `bash Scripts/build.sh`（Linux/macOS/iOS）。无参数显示中文构建清单，支持普通/纯引擎构建、三档桌面测试、基准和移动最终链接验证；前置条件、参数、五平台示例和产物目录见 [本机构建脚本](../../Scripts/README.md)。两个入口只调用现有 Preset/正式验证，不改变 CMake/Ninja 的构建职责。
 
@@ -213,7 +213,7 @@ Android/iOS Preset 默认 `BUILD_TESTING=OFF`，因此默认构建仅包含正�
 
 ThirdParty 由各自适配器决定链接类型，生产 `ThirdParty::Flecs` 跟随 `PANGU_LINK_MODE`，保证 Modular 的 ECS、App 及业务 Module 共用同一 SHARED flecs。[ECS 最终验收](../../docs/superpowers/plans/2026-11-18-ecs-world.md#ecs-交付验收)
 
-`pangu_configure_module(target EXPORT_MACRO macro)` 验证目标类型并生成 PUBLIC 构建包含目录中的 `<Target>Export.h`；Foundation/Module 分别使用 `PG_FOUNDATION_API`、`PG_MODULE_API`，显式标注所需符号，不使用自动导出全部符号。`pangu_export_module_query(TARGET target ID id_symbol ID_HEADER identity_header QUERY function HEADER query_header)` 在两种模式均登记 Module 身份与 Query binding，供 Meta 描述和 Host Catalog 消费；仅 SHARED Target 发射并编译固定 `PanguModuleQueryV1` 包装。ID 引用 C++ 公共 ModuleId 常量，ID_HEADER 声明该常量，HEADER 声明 Query；两者可为同一头文件。ModuleManager 已消费真实 Loader，当前阶段证据与最终平台矩阵分别记录于[正式验收](../../docs/superpowers/plans/2026-11-06-module-manager-link-modes-validation.md)。
+`pangu_configure_module(target EXPORT_MACRO macro)` 验证目标类型并生成 PUBLIC 构建包含目录中的 `<Target>Export.h`；Foundation/Module 分别使用 `PG_FOUNDATION_API`、`PG_MODULE_API`，显式标注所需符号，不使用自动导出全部符号。`pangu_export_module_query(TARGET target ID id_symbol ID_HEADER identity_header QUERY function HEADER query_header)` 在两种模式均登记 Module 身份与 Query binding，供 Meta 描述和 Host Catalog 消费；仅 SHARED Target 发射并编译固定 `PanguModuleQuery` 包装。ID 引用 C++ 公共 ModuleId 常量，ID_HEADER 声明该常量，HEADER 声明 Query；两者可为同一头文件。ModuleManager 已消费真实 Loader，当前阶段证据与最终平台矩阵分别记录于[正式验收](../../docs/superpowers/plans/2026-11-06-module-manager-link-modes-validation.md)。
 
 **尚未冻结/实现**：`pangu_configure_module` 的长期包装 API、完整工具链锁定（Windows SDK/MSVC STL、Linux libc++ ABI 配置、各平台 SDK 的精确 Profile）、PanguMetaTool 长期 API、完整安装/分发和多配置产物政策。源码 Plugin/独立 Project 已提供最小构建接线，不将测试夹具提升为完整发布链路或跨平台 ABI 安全证明。
 

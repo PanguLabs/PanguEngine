@@ -44,7 +44,7 @@
 
 ### SHARED Module
 
-1. Module 加载器通过一个版本化稳定 `extern "C"` 导出名定位**原生 C++23 ModuleDefinition Query**（候选 `PanguModuleQueryV1`），该 C Language Linkage 仅用于**按名找符号**，不是 C POD 交换协议或全引擎 C Bootstrap。同树、同配置的源码插件不需要 AbiProfile；ADR-0014 不支持向既有宿主独立交付 Pangu 原生二进制插件。
+1. Module 加载器通过固定的 `extern "C"` 导出名定位**原生 C++23 ModuleDefinition Query**（`PanguModuleQuery`），该 C Language Linkage 仅用于**按名找符号**，不是 C POD 交换协议或全引擎 C Bootstrap。同树、同配置的源码插件不需要 AbiProfile；ADR-0014 不支持向既有宿主独立交付 Pangu 原生二进制插件。
 2. STATIC 和 SHARED 使用同一种原生 C++23 `ModuleDefinition`、Descriptor 和 `RegistrationContext`，SHARED **不再要求窄 C POD Discovery、数值 C 状态码转换或 `void*` 注册桥**。装载后仍须复核协议、ModuleId、依赖与入口有效性，再执行统一 C++ 注册事务；源码交付不取消 CodePin 和安全卸载要求。
 3. `LoadLibrary`/`dlopen` 可能在取得导出入口之前运行 DLL 初始化器/全局构造，因此运行时符号校验**不能**宣称不可信插件代码已在执行前受到安全隔离。历史 ABI Profile v1 不再是活动格式，独立 Pangu 插件 Preflight 路线已取消。禁止依赖全局构造产生业务注册副作用。
 4. 动态导出入口由 CMake/PanguMetaTool 等生成，不要求业务 Module 手写导出符号或注册桥。查询函数返回的 C++ Descriptor/依赖字符串等数据在 CodePin 有效期内借用并由 Host 复制；精确符号名称、C++ Public API 布局/契约和平台调用约定仍待验证。此技术路线依 [ADR-0010](../decisions/0010-unified-cpp-module-entry.md)、[ADR-0013](../decisions/0013-native-build-abi-boundary.md) 与 [ADR-0014](../decisions/0014-source-plugins-project-build.md) 修订。

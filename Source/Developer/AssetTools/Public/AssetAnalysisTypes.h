@@ -171,6 +171,8 @@ struct SourceAnalysis
     std::vector<std::string> Tags;
     std::string Importer;
     ImportSettings EffectiveSettings;
+    // 按求值顺序保留当前目标的有效输入，包括后来被覆盖的层。
+    std::vector<TextureSizeSetting> SettingsTrace;
     std::optional<PresetObservation> Preset;
     std::optional<std::uint64_t> NextSubId;
     std::vector<ProductDeclaration> Products;

@@ -79,6 +79,7 @@ endif()
 _pangu_run_project_command(PASS "" "${CMAKE_COMMAND}" --build "${CMAKE_MATCH_1}" --target PanguMetaToolHost)
 set(policy "${PANGU_TEST_ROOT}/Stage.json")
 _pangu_write_stage_policy("${policy}" "${project}")
+_pangu_write_stage_policy("${project}/AssetStage.json" "${project}")
 set(aar)
 if(DEFINED ENV{PANGU_SWAPPY_AAR})
     list(APPEND aar "-PpanguSwappyAar=$ENV{PANGU_SWAPPY_AAR}")
@@ -88,7 +89,7 @@ function(run_gradle mode result diagnostic)
     _pangu_run_project_command("${result}" "${diagnostic}" "${template}/gradlew.bat" -p "${template}"
         -I "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/NativeStaging.init.gradle"
         "-DpanguIntegrationNativeRoot=${PANGU_TEST_ROOT}/Native/${mode}"
-        "-PpanguProject=${project}" "-PpanguLinkMode=${mode}" "-PpanguAssetStageRequest=${policy}"
+        "-PpanguProject=${project}" "-PpanguLinkMode=${mode}" ${policyArgs}
         ${aar} ${ARGN})
 endfunction()
 
@@ -117,15 +118,15 @@ function(check_package mode phase catalogs)
     list(FILTER entries EXCLUDE REGEX "^$")
     set(unique "${entries}")
     list(REMOVE_DUPLICATES unique)
-    if(NOT unique STREQUAL entries OR NOT "assets/current.json" IN_LIST entries)
+    if(NOT unique STREQUAL entries OR NOT "assets/Current.json" IN_LIST entries)
         message(FATAL_ERROR "Missing Stage entry or duplicate ZIP members: ${apk}")
     endif()
     set(catalogEntries "${entries}")
-    list(FILTER catalogEntries INCLUDE REGEX "^assets/CompiledAssets/(Domains/[0-9]+/)?catalog[.]json$")
+    list(FILTER catalogEntries INCLUDE REGEX "^assets/CompiledAssets/(Domains/[0-9]+/)?Catalog[.]json$")
     list(LENGTH catalogEntries foundCatalogs)
     if(NOT foundCatalogs EQUAL catalogs OR
-       (catalogs EQUAL 1 AND NOT "assets/CompiledAssets/catalog.json" IN_LIST catalogEntries) OR
-       (catalogs GREATER 1 AND "assets/CompiledAssets/catalog.json" IN_LIST catalogEntries) OR
+       (catalogs EQUAL 1 AND NOT "assets/CompiledAssets/Catalog.json" IN_LIST catalogEntries) OR
+       (catalogs GREATER 1 AND "assets/CompiledAssets/Catalog.json" IN_LIST catalogEntries) OR
        entries MATCHES "assets/CompiledAssets/(CompiledAssets|/)|assets/(inputs|deployment)[.]json")
         message(FATAL_ERROR "Incorrect APK catalog placement: ${entries}")
     endif()
@@ -194,11 +195,19 @@ function(check_package mode phase catalogs)
 endfunction()
 
 assemble(Monolithic PASS "Android asset stage verified")
+check_package(Monolithic Automatic 1)
+_pangu_stage_products(automatic "${PANGU_TEST_ROOT}/Extract/Monolithic/Automatic/assets")
+set(policyArgs "-PpanguAssetStageRequest=${policy}")
+assemble(Monolithic PASS "Android asset stage verified")
 check_package(Monolithic Initial 1)
+_pangu_stage_products(explicit "${PANGU_TEST_ROOT}/Extract/Monolithic/Initial/assets")
+if(NOT automatic STREQUAL explicit)
+    message(FATAL_ERROR "Automatic and explicit Android products differ")
+endif()
 file(READ "${policy}" initialPolicy)
 set(initialBatch "${batch}")
 set(initialReceipt "${receipt}")
-foreach(member IN ITEMS assets/Assets/Readme.txt assets/Assets/Retired.txt assets/CompiledAssets/Input/index.json)
+foreach(member IN ITEMS assets/Assets/Readme.txt assets/Assets/Retired.txt assets/CompiledAssets/Input/Index.json)
     if(NOT member IN_LIST entries)
         message(FATAL_ERROR "Missing selected single-domain member: ${member}")
     endif()
@@ -275,7 +284,7 @@ with ZipFile(original) as source, ZipFile(damaged, "w") as target:
     if mode in ("extra", "platformExtra"):
         target.writestr("assets/Unexpected.txt", b"unexpected")
     elif mode == "duplicate":
-        target.writestr("assets/current.json", source.read("assets/current.json"))
+        target.writestr("assets/Current.json", source.read("assets/Current.json"))
     elif mode == "escaping":
         target.writestr("assets/../Unexpected.txt", b"unexpected")
 ]=])

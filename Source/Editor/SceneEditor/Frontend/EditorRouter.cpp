@@ -1,4 +1,5 @@
 #include "EditorRouter.h"
+#include "AssetBrowser.h"
 #include "DesktopEvents.h"
 #include "EditorInput.h"
 #include "EditorPlatform.h"
@@ -12,6 +13,7 @@
 #include <Window.h>
 #include <algorithm>
 #include <expected>
+#include <imgui.h>
 #include <optional>
 #include <variant>
 namespace pg::editor
@@ -118,9 +120,13 @@ InputRoute EditorRouter::Route(const input::Event& event, UiHit hit)
     }
     else if (button != nullptr)
     {
-        const bool dragging = std::ranges::any_of(
-            Held, [](const auto& entry)
-            { return entry.second == kEditor && std::holds_alternative<input::MouseButton>(entry.first.second); });
+        // 鼠标释放和下一次 ImGui 帧之间仍可能有待交付的资产，期间不能把焦点交给 PIE。
+        const auto* payload = ImGui::GetCurrentContext() != nullptr ? ImGui::GetDragDropPayload() : nullptr;
+        const bool dragging =
+            (payload != nullptr && payload->IsDataType(kAssetPayload)) ||
+            std::ranges::any_of(
+                Held, [](const auto& entry)
+                { return entry.second == kEditor && std::holds_alternative<input::MouseButton>(entry.first.second); });
         if (hit == UiHit::kEditor && route == kGame)
         {
             ChangeFocus(InputFocus::kEditor);

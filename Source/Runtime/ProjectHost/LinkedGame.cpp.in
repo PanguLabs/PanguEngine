@@ -15,8 +15,6 @@ ProjectSelection LinkedGameSelection()
         .ModuleText = "@projectGameModule@",
         .ShaderRoot = {},
         .ShaderFiles =@shaderInitializers@,
-        .AssetRoot = {},
-        .AssetFiles = {},
         .Owner = @projectGameModule@::kModuleId,
         @projectDeploymentInitializer@
     };
@@ -24,9 +22,6 @@ ProjectSelection LinkedGameSelection()
     {
         return selection;
     }
-    // 开发模式与旧部署清单使用相同的逻辑键和 Cook 成员映射。
-    selection.AssetRoot = "CompiledAssets";
-    selection.AssetFiles = {@assetInitializers@};
 #ifdef PG_PROJECT_DESKTOP_SETTINGS
     static constexpr std::array<unsigned char, @desktopSize@> kDesktopBytes{@desktopBytes@};
     const std::string json(kDesktopBytes.begin(), kDesktopBytes.end());

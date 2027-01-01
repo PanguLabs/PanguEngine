@@ -56,6 +56,7 @@ private:
     void Admit(const std::shared_ptr<LoadRequest>& request);
     void Progress(ProductId id, Waiters waiting);
     void Fail(const Waiters& waiting, const LoadReport& report);
+    void FinishFailureLocked(LoadRequest& request, LoadReport report);
     void Prune();
     [[nodiscard]] Status DriveTarget();
     [[nodiscard]] Status WaitForInput(LoadAttempt& attempt);
@@ -68,7 +69,13 @@ private:
     std::vector<std::unique_ptr<LoadAttempt>> Retiring;
     // Worker 仅在 RecordGate 下登记提交、校验故障，实际接纳和消费故障由宿主执行。
     Waiters Pending;
-    std::map<ProductId, LoadReport> Failed;
+    struct CachedFailure
+    {
+        LoadReport Original;
+        // 同一物理失败可被多个入口观察。每个入口只保留最后一条实际请求，不累积重复通知。
+        std::map<ProductId, LoadReport> Paths;
+    };
+    std::map<ProductId, CachedFailure> Failed;
     std::uint64_t Sequence{};
 };
 } // namespace pg::asset::detail

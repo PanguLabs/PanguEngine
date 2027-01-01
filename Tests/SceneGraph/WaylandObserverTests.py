@@ -46,6 +46,32 @@ class CandidateWindow(unittest.TestCase):
         self.assertFalse(candidate_visible(pixels, width, (12, 24, 1, 14)))
 
 
+class AssetWindows(unittest.TestCase):
+    def test_keeps_nested_keyboard(self):
+        import ObserveEditorAssets as assets
+        with (tempfile.TemporaryDirectory() as directory,
+              patch.dict(os.environ, XDG_RUNTIME_DIR=directory),
+              patch.object(assets.sys, "platform", "linux"),
+              patch.object(assets, "Run"),
+              patch.object(assets, "nested_sway", return_value=nullcontext({})) as nested):
+            assets.observe(Path(directory), None, None, None, None, None)
+            self.assertTrue(nested.call_args.kwargs.get("input_tools"))
+
+    def test_captures_ppm_with_binary_line_breaks(self):
+        from ObserveWaylandEditor import capture_asset
+        from EditorAssetEvidence import image_pixels
+
+        observer = Mock()
+        rgb = b"\x0a\x23\xff" * 9
+        ppm = b"P6\n3 3\n255\n" + rgb
+        observer.photograph.return_value = (view(), ppm, rgb)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.assertEqual(capture_asset(observer, root, "test"), (23, 42))
+            width, height, sample = image_pixels(root / "test.ppm")
+            self.assertEqual((width, height, sample(1, 1)), (3, 3, rgb[:3]))
+
+
 class Ownership(unittest.TestCase):
     def setUp(self):
         self.owned = Mock(pid=23, args=["editor"], returncode=1)
@@ -179,7 +205,7 @@ class Evidence(unittest.TestCase):
     def test_current_save_error_is_required(self):
         with tempfile.TemporaryDirectory(dir=".") as directory:
             log = Path(directory) / "editor.log"
-            expected = b"Scene save failed [Scenes/origin.scene.json]: Could not save the current scene.\n"
+            expected = b"Scene save failed [/Game/scenes/origin.scene]: Could not save the current scene.\n"
             log.write_bytes(expected)
             offset = log.stat().st_size
             with self.assertRaises(TimeoutError):

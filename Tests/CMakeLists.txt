@@ -147,12 +147,12 @@ pangu_add_build_tools_tests(
 pangu_add_build_tools_tests(
     TOOL_NAME PanguBuildTool
     SOURCE_DIR "${PROJECT_SOURCE_DIR}/BuildTools/PanguBuildTool"
-    GROUP SceneCook
+    GROUP PackageResources
     BOUNDARY system
     TIER precommit
     BUILD_TARGETS
         PanguBuildTool
-    TEST_REGEX "^SceneCook$"
+    TEST_REGEX "^PackageResources$"
 )
 
 pangu_add_build_tools_tests(

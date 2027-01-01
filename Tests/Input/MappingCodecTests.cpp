@@ -22,7 +22,7 @@ using Json = nlohmann::json;
 constexpr MappingId kId{{1}};
 static_assert(sizeof(MappingId) == 16);
 constexpr std::string_view kSource =
-    R"({"version":1,"block":false,"bindings":[{"action":"OriginGame.Interact","type":"Digital","behavior":"State","device":"Keyboard","control":"Keyboard.E","consume":true}]})";
+    R"({"version":2,"asset":"01000000000000000000000000000000","block":false,"bindings":[{"action":"OriginGame.Interact","type":"Digital","behavior":"State","device":"Keyboard","control":"Keyboard.E","consume":true}]})";
 
 TEST(InputCodec, SourceContract)
 {
@@ -100,8 +100,8 @@ TEST(InputCodec, RequiresKnownFieldsAndVersion)
         ExpectError(changed.dump(), std::string("bindings[0].") + key, 0, "missing");
     }
     auto changed = source;
-    changed.update(Json{{"version", 2}});
-    ExpectError(changed.dump(), "version", {}, "version 1");
+    changed.update(Json{{"version", 3}});
+    ExpectError(changed.dump(), "version", {}, "version 2");
     changed = source;
     changed.update(Json{{"other", true}});
     ExpectError(changed.dump(), "other", {}, "unknown");
@@ -110,8 +110,9 @@ TEST(InputCodec, RequiresKnownFieldsAndVersion)
 
 TEST(InputCodec, RejectsDuplicateFieldsBeforeDomOverwritesThem)
 {
-    ExpectError(R"({"version":2,"version":1,"block":false,"bindings":[]})", "version", {});
-    ExpectError(R"({"block":false,"bindings":[{},{"convert":"DigitalToAxis","convert":"AxisToDigital"}],"version":1})",
+    ExpectError(R"({"version":2,"version":2,"asset":"01000000000000000000000000000000","block":false,"bindings":[]})",
+                "version", {});
+    ExpectError(R"({"block":false,"bindings":[{},{"convert":"DigitalToAxis","convert":"AxisToDigital"}],"version":2})",
                 "bindings[1].convert", 1);
     ExpectError(R"({"bindings":[{"scale":1e999}]})", "bindings[0].scale", 0);
 }
@@ -271,16 +272,15 @@ TEST(InputCodec, TypedMappingsUseTheSameValidation)
     ExpectError(source.dump(), "bindings[0].outputComponent", 0);
 }
 
-TEST(InputCodec, PreservesDesktopAndMobileOrder)
+TEST(InputCodec, FormalMappingRequiresMatchingIdentity)
 {
-    std::ifstream fixture(PG_INPUT_FIXTURE_DIR "/Gameplay.input.json");
+    std::ifstream fixture(PG_INPUT_FIXTURE_DIR "/InputProject/Assets/game.input");
     ASSERT_TRUE(fixture);
     const std::string source{std::istreambuf_iterator<char>(fixture), {}};
-    const auto result = content::DecodeSource(kId, source);
-    ASSERT_TRUE(result);
-    ASSERT_EQ(result->Bindings.size(), 3U);
-    EXPECT_EQ(result->Bindings.at(0).Device, DeviceKind::kKeyboard);
-    EXPECT_EQ(result->Bindings.at(1).Device, DeviceKind::kGamepad);
-    EXPECT_EQ(result->Bindings.at(2).Device, DeviceKind::kTouch);
+    const auto mapping = content::DecodeSource(kId, source);
+    ASSERT_TRUE(mapping);
+    EXPECT_EQ(mapping->Id, kId);
+    EXPECT_EQ(mapping->Bindings.size(), 9U);
+    EXPECT_FALSE(content::DecodeSource(MappingId{{2}}, source));
 }
 } // namespace

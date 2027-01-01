@@ -1,4 +1,5 @@
 #include "../ECS/EcsHostFixture.h"
+#include "../SceneGraph/EditorProjectFixture.h"
 #include "Clipboard.h"
 #include "Dialogs.h"
 #include "EditorPlay.h"
@@ -206,14 +207,15 @@ TEST_F(WaylandClipboard, NativeClosePreservesDocumentOnFailure)
     });
     ASSERT_TRUE(bytes);
     {
-        std::ofstream source(root / "Assets/test.scene.json");
+        std::ofstream source(root / "Assets/test.scene");
         source << *bytes;
         ASSERT_TRUE(source);
     }
     editor::EditorAssetIndex assets;
-    ASSERT_TRUE(assets.RefreshProject(root, {}));
+    ASSERT_NO_FATAL_FAILURE(editor::test::PrepareEditorProject(assets, root));
     editor::SceneDocumentSession document(Engine(), assets, root, scene::BuiltinSceneSchema(), module::ModuleId{});
-    ASSERT_EQ(document.OpenScene("test.scene.json", editor::DirtyChoice::kAsk).State, editor::EditorOpenState::kOpened);
+    ASSERT_EQ(document.OpenScene("/Game/test.scene", editor::DirtyChoice::kAsk).State,
+              editor::EditorOpenState::kOpened);
     auto* workspace = document.Workspace();
     ASSERT_NE(workspace, nullptr);
     const auto edit = [workspace, kScene](scene::NodeId id)

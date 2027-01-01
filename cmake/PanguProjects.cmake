@@ -69,16 +69,19 @@ function(_pangu_add_projects engineRoot selectedProject)
     else()
         file(GLOB manifests CONFIGURE_DEPENDS "${engineRoot}/Projects/*/Project.toml")
     endif()
-    pangu_prepare_build_tool(tool)
-    execute_process(
-        COMMAND
-            "${tool}" projects --engine-root "${engineRoot}" ${selection} ${projectAssetModeArgs}
-        OUTPUT_VARIABLE projects
-        ERROR_VARIABLE error
-        RESULT_VARIABLE status
-    )
-    if(NOT status EQUAL 0)
-        message(FATAL_ERROR "Cannot load projects: ${error}")
+    # 生产图和项目图必须消费同一次选择，避免配置中途切换策略。
+    if(NOT PANGU_PROJECT_CONSUMER)
+        pangu_prepare_build_tool(tool)
+        execute_process(
+            COMMAND
+                "${tool}" projects --engine-root "${engineRoot}" ${selection} ${projectAssetModeArgs}
+            OUTPUT_VARIABLE projects
+            ERROR_VARIABLE error
+            RESULT_VARIABLE status
+        )
+        if(NOT status EQUAL 0)
+            message(FATAL_ERROR "Cannot load projects: ${error}")
+        endif()
     endif()
     get_property(PANGU_TARGET_KIND GLOBAL PROPERTY PANGU_LAYOUT_KIND)
     add_custom_target("Pangu${PANGU_TARGET_KIND}" ALL)

@@ -13,9 +13,14 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $engine = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../../..')).Path
 $build = Join-Path $engine "Projects/OriginGame/Build/Android/Gradle/$Mode"
 $outputs = Join-Path $build 'app/outputs/apk/agdk/debug'
-$stage = (Get-Content -Raw -LiteralPath (Join-Path $build 'NativeShaders/agdkDebug/AssetRoot.txt')).Trim()
+$latest = Get-Content -Raw -LiteralPath (Join-Path $build 'Verified/agdkDebug/LatestReceipt.json') | ConvertFrom-Json
+& $latest.tool verify-stage --receipt $latest.receipt --batch $latest.batch --request $latest.request
+if ($LASTEXITCODE) { throw 'Invalid Android Stage receipt' }
+$receipt = Get-Content -Raw -LiteralPath $latest.receipt | ConvertFrom-Json
+$manifest = Get-Content -Raw -LiteralPath $receipt.manifestPath | ConvertFrom-Json
+$stage = Join-Path $manifest.payload 'CompiledAssets'
 $inputRecipe = 'Input/00000000000000000000000000003000.input.recipe'
-$required = @('Input/index.json', $inputRecipe, 'Scenes/origin.scene.recipe')
+$required = @('Input/Index.json', $inputRecipe, 'Scenes/00000000000000000000000000001000.scene.recipe')
 $assetPrefix = 'assets/CompiledAssets/'
 
 function Test-PackageMembers([string]$ArchivePath) {
@@ -40,7 +45,7 @@ function Test-PackageMembers([string]$ArchivePath) {
                 $stream.Dispose()
             }
         }
-        $sources = @($archive.Entries | Where-Object FullName -Like '*.input.json')
+        $sources = @($archive.Entries | Where-Object FullName -Match '\.input(\.json)?$')
         if ($sources.Count -ne 0) {
             throw "APK contains input mapping sources $($sources.FullName -join ', ')"
         }
@@ -69,6 +74,7 @@ if ($metadata.variantName -cne 'agdkDebug' -or $metadata.applicationId -cne 'org
 $apk = (Resolve-Path -LiteralPath (Join-Path $outputs $elements[0].outputFile)).Path
 Test-PackageMembers $apk
 $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $apk).Hash
+if ($digest -ne $latest.apkSha256) { throw 'APK differs from the verified Stage batch' }
 Write-Output "SHA256 $digest $apk"
 
 $testRoot = Join-Path $build "Tests/Window.CheckPackage/$([guid]::NewGuid())"

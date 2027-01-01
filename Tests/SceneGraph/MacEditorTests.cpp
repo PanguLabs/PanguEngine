@@ -35,10 +35,10 @@ protected:
     {
         ASSERT_NO_FATAL_FAILURE(PlayInput::SetUp());
         ASSERT_TRUE(Platform.Open(Window, {}));
-        ASSERT_TRUE(Assets.RefreshProject(Project.Directory, {}));
+        ASSERT_TRUE(Assets.RefreshAuthor(*Index.Author()));
         Documents = std::make_unique<editor::SceneDocumentSession>(Host, Assets, Project.Directory,
                                                                    BuiltinSceneSchema(), module::ModuleId{});
-        ASSERT_EQ(Documents->OpenScene("test.scene.json", editor::DirtyChoice::kAsk).State,
+        ASSERT_EQ(Documents->OpenScene("/Game/test.scene", editor::DirtyChoice::kAsk).State,
                   editor::EditorOpenState::kOpened);
     }
 
@@ -129,6 +129,7 @@ TEST_F(MacEditor, FocusTransfer)
 
     auto& scene = *Documents->Play();
     ASSERT_TRUE(Router.StartPlay(scene, Report, Now));
+    ASSERT_TRUE(Play.ConfirmStartup(scene, true, {}));
     ASSERT_EQ(Router.Focus(), InputFocus::kGame);
     PressInteract(UiHit::kScene);
     CheckStep(1, false, &scene);
@@ -155,6 +156,7 @@ TEST_F(MacEditor, CancelClose)
     auto& scene = *Documents->Play();
     auto& play = Play.Play();
     ASSERT_TRUE(Router.StartPlay(scene, Report, Now));
+    ASSERT_TRUE(Play.ConfirmStartup(scene, true, {}));
     {
         const auto trial = scene.PlayWorld().TryBorrow();
         ASSERT_TRUE(trial);
@@ -188,6 +190,7 @@ TEST_F(MacEditor, SaveFailure)
     auto& scene = *Documents->Play();
     auto& play = Play.Play();
     ASSERT_TRUE(Router.StartPlay(scene, Report, Now));
+    ASSERT_TRUE(Play.ConfirmStartup(scene, true, {}));
     play.RequestClose(*Documents);
     ASSERT_TRUE(play.ConfirmingClose());
 

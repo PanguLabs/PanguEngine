@@ -139,7 +139,7 @@ protected:
             Json::array({Edge(kTexture, "Texture", false)}));
         std::ranges::sort(members,
                           [](const auto& left, const auto& right) { return left.at("name") < right.at("name"); });
-        Files.AddCatalog("Project", "catalog.json", products, members);
+        Files.AddCatalog("Project", "Catalog.json", products, members);
         auto view = Files.Open();
         ASSERT_TRUE(view) << view.error().Field;
         auto source = deployment::MakeAssetSource(std::make_shared<deployment::DeploymentView>(std::move(*view)));

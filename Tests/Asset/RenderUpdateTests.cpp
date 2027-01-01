@@ -14,7 +14,9 @@
 #include <AssetManager.h>
 #include <AssetModule.h>
 #include <AssetRef.h>
+#include <AssetSource.h>
 #include <AssetUpdate.h>
+#include <CpuAssetLoader.h>
 #include <Deployment/AssetSourceAdapter.h>
 #include <Deployment/Catalog.h>
 #include <EcsModule.h>
@@ -24,6 +26,9 @@
 #include <HostStartupConfig.h>
 #include <InputModule.h>
 #include <LogTypes.h>
+#include <ModuleDeclaration.h>
+#include <ModuleDescriptor.h>
+#include <RegistrationContext.h>
 #include <RenderAssets.h>
 #include <RenderScene.h>
 #include <RendererAccess.h>
@@ -70,8 +75,55 @@ struct SoftPair
     char Pixel{'z'};
 };
 
-Bundle Stage(char pixel, bool rebind = false, bool changeMesh = false, std::string_view optional = kTile,
-             const SoftPair* pair = nullptr, std::string_view optionalMaterial = kOptional)
+// 仅测试提供 Shader 产品。一个字节对应反射出的资源槽位，正式 FSL 继续独立交付。
+struct InterfaceCodec
+{
+    static Result<Footprint> Estimate(const ProductInfo& /*product*/)
+    {
+        return Footprint{.ResidentBytes = sizeof(app::ShaderInterface), .ScratchBytes = sizeof(app::ShaderInterface)};
+    }
+    static Result<app::ShaderInterface> Read(const DecodeInput& input)
+    {
+        const auto bytes = input.Block().View();
+        if (bytes.size() != 1U)
+        {
+            return std::unexpected(MakeAssetError(AssetError::kInvalidSource));
+        }
+        return app::ShaderInterface{.RequiredBindings = std::to_integer<unsigned>(bytes.front())};
+    }
+    static std::uint64_t Size(const app::ShaderInterface& value) { return sizeof(value); }
+};
+
+const module::ModuleDefinition* QueryShaderProvider() noexcept
+{
+    static constexpr module::ModuleDefinition kDefinition{
+        .Descriptor =
+            {
+                .Id = {.Bytes = {std::byte{0xd8}, std::byte{0x17}}},
+                .Version = {.Major = 1},
+                .Dependencies = {},
+                .DisplayName = "Shader test",
+                .BuildIdentity = {},
+            },
+        .RegisterModule =
+            [](module::RegistrationContext& context) noexcept
+        {
+            return DeclareCpuLoader<app::ShaderInterface, InterfaceCodec>(
+                context, module::DeclarationId{.Bytes = {std::byte{0xd8}, std::byte{0x19}}}, "test-interface");
+        },
+    };
+    return &kDefinition;
+}
+
+struct ShaderSet
+{
+    char Vertex;
+    char Fragment;
+};
+
+Bundle Stage(char pixel, bool rebind = false, bool changeMesh = false, std::string_view softTarget = kTile,
+             const SoftPair* pair = nullptr, std::string_view softParent = kOptional, bool wide = false,
+             const ShaderSet* shaders = nullptr)
 {
     Bundle files;
     files.Entry.Catalogs.clear();
@@ -100,6 +152,13 @@ Bundle Stage(char pixel, bool rebind = false, bool changeMesh = false, std::stri
     }
     auto wall = Dds();
     wall.at(148) = pixel;
+    if (wide)
+    {
+        wall.resize(156);
+        Word(wall, 8, 0x21005);
+        Word(wall, 16, 2);
+        Word(wall, 132, 2);
+    }
     auto tile = Dds();
     tile.at(148) = 't';
     const auto material = [&](std::string_view id, std::string_view texture, const std::string& member)
@@ -107,14 +166,24 @@ Bundle Stage(char pixel, bool rebind = false, bool changeMesh = false, std::stri
         add(id, "Material", "material-recipe", member, Cbor({"PGMATERIAL", 1U, id, {texture, 0U, 7U, 0U, 0U, 0U}}),
             Json::array({Edge(texture, "Texture", true)}));
     };
-    add(optionalMaterial, "Material", "material-recipe", "Optional.recipe",
-        Cbor({"PGMATERIAL", 1U, optionalMaterial, {optional, 0U, 7U, 1U, 0U, 0U}}),
-        Json::array({Edge(optional, "Texture", false)}));
+    add(softParent, "Material", "material-recipe", "Optional.recipe",
+        Cbor({"PGMATERIAL", 1U, softParent, {softTarget, 0U, 7U, 1U, 0U, 0U}}),
+        Json::array({Edge(softTarget, "Texture", false)}));
     add(kMesh, "Mesh", "geometry-tf", "Panel.bin", mesh);
     material(kTileMaterial, kTile, "Tile.recipe");
     add(kTile, "Texture", "dds", "Tile.tex", tile);
     material(kMaterial, rebind ? kTile : kTexture, "Wall.recipe");
     add(kTexture, "Texture", "dds", "Wall.tex", wall);
+    if (shaders != nullptr)
+    {
+        constexpr std::string_view kVertex = "10000000000000000000000000000000";
+        constexpr std::string_view kFragment = "11000000000000000000000000000000";
+        constexpr std::string_view kOther = "12000000000000000000000000000000";
+        add(kVertex, "Shader", "test-interface", "Main.vert", std::string(1, shaders->Vertex));
+        add(kFragment, "Shader", "test-interface", "Main.frag", std::string(1, shaders->Fragment),
+            Json::array({Edge(kVertex, "Shader", true)}));
+        add(kOther, "Shader", "test-interface", "Other.comp", std::string(1, 1));
+    }
     if (pair != nullptr)
     {
         // 就绪目标未变时，两个 Soft 父分别成组，按产品顺序先于各自的旧纹理和共享目标提交。
@@ -138,7 +207,9 @@ Bundle Stage(char pixel, bool rebind = false, bool changeMesh = false, std::stri
     }
     std::ranges::sort(products.get_ref<Json::array_t&>(),
                       [](const auto& left, const auto& right) { return left.at("asset") < right.at("asset"); });
-    files.AddCatalog("Project", "catalog.json", products, members);
+    std::ranges::sort(members.get_ref<Json::array_t&>(),
+                      [](const auto& left, const auto& right) { return left.at("name") < right.at("name"); });
+    files.AddCatalog("Project", "Catalog.json", products, members);
     return files;
 }
 
@@ -183,6 +254,7 @@ protected:
             renderer::test::QueryTestRenderer,
             app::QueryApplicationModule,
             renderer::test::QueryTestBridge,
+            QueryShaderProvider,
         };
         engine::HostStartupConfig config;
         config.AdditionalResidentQueries = queries;
@@ -307,6 +379,160 @@ protected:
         return Manager().PrepareUpdate(std::move(*source), UpdateReason::kRefresh);
     }
 };
+
+TEST_F(RenderUpdate, PartialAcceptance)
+{
+    auto texture = AssetRef<app::TextureAsset>(Id(6)).Get(Manager());
+    ASSERT_TRUE(texture && *texture);
+    const auto oldRevision = texture->Revision();
+    const auto prior = Manager().Inspect().InitialBatch;
+    const auto next = Stage('b', false, true);
+    Backend().Controls().FailReplacement = Resources(Second).Texture;
+    auto ticket = Prepare(next);
+    ASSERT_TRUE(ticket);
+    UpdateReport report;
+    const auto status = Manager().CommitUpdate(*ticket, report);
+    ASSERT_FALSE(status);
+    EXPECT_NE(report.ProposedBatch, prior);
+    unsigned acceptedGroups{};
+    unsigned rejectedGroups{};
+    unsigned migrations{};
+    for (const auto& group : report.Groups)
+    {
+        if (!group.Accepted)
+        {
+            ++rejectedGroups;
+            EXPECT_EQ(group.Products, (std::vector{Id(5), Id(6)}));
+            EXPECT_EQ(group.Sources.at(Id(5)), prior);
+            EXPECT_EQ(group.Sources.at(Id(6)), prior);
+            EXPECT_TRUE(group.Changes.empty());
+            ASSERT_EQ(group.Failures.size(), 1U);
+            const auto& failure = group.Failures.front();
+            EXPECT_EQ(failure.Cause, status.error());
+            EXPECT_EQ(failure.Stage, UpdateStage::kPrepare);
+            EXPECT_EQ(failure.Chain, (std::vector{Id(5), Id(6)}));
+        }
+        else if (!group.Changes.empty())
+        {
+            ++acceptedGroups;
+            EXPECT_EQ(group.Products, std::vector{Id(4)});
+            EXPECT_EQ(group.Sources.at(Id(4)), report.ProposedBatch);
+        }
+        else
+        {
+            ++migrations;
+            for (const auto id : group.Products)
+            {
+                EXPECT_EQ(group.Sources.at(id), report.ProposedBatch);
+            }
+        }
+    }
+    EXPECT_EQ(acceptedGroups, 1U);
+    EXPECT_EQ(rejectedGroups, 1U);
+    EXPECT_EQ(migrations, 2U);
+    EXPECT_EQ(texture->Revision(), oldRevision);
+    Files.Pack->Files.erase(kMeshPath);
+    next.Pack->Files.erase(kWallPath);
+    Backend().Controls().FailReplacement.reset();
+    ASSERT_TRUE(Session->Reopen({}));
+    const auto reopened = std::array{Files.Pack->Reads[kWallPath], next.Pack->Reads[kMeshPath]};
+    const decltype(reopened) expectedMixedSources{3U, 3U};
+    EXPECT_EQ(reopened, expectedMixedSources);
+}
+
+TEST_F(RenderUpdate, TextureLayout)
+{
+    const auto handles = Both();
+    UpdateReport report;
+    {
+        auto ticket = Prepare(Stage('b', false, false, kTile, nullptr, kOptional, true));
+        ASSERT_TRUE(ticket);
+        ASSERT_TRUE(Manager().CommitUpdate(*ticket, report));
+    }
+    EXPECT_EQ(Both(), handles);
+    const auto changed = std::ranges::find_if(report.Groups, [](const auto& group) { return !group.Changes.empty(); });
+    ASSERT_NE(changed, report.Groups.end());
+    ASSERT_EQ(changed->Changes.size(), 2U);
+    const auto& texture = changed->Changes.front();
+    EXPECT_EQ(texture.Id, Id(6));
+    EXPECT_TRUE(texture.Has(ChangeFlag::kContent));
+    EXPECT_TRUE(texture.Has(ChangeFlag::kLayout));
+    EXPECT_EQ(texture.Details.Encoding, "dds");
+    EXPECT_EQ(texture.Details.Width, 2U);
+    EXPECT_EQ(texture.Details.Height, 1U);
+    const auto& material = changed->Changes.back();
+    EXPECT_EQ(material.Id, Id(5));
+    EXPECT_TRUE(material.Has(ChangeFlag::kDependencies));
+    ASSERT_EQ(material.Details.Dependencies.size(), 1U);
+    EXPECT_EQ(material.Details.Dependencies.front().Id, texture.Id);
+}
+
+TEST_F(RenderUpdate, ShaderInterface)
+{
+    const auto package = [](ShaderSet shaders)
+    { return Stage('a', false, false, kTile, nullptr, kOptional, false, &shaders); };
+    const std::array main{Id(0x10), Id(0x11)};
+    const std::array other{Id(0x12)};
+    const auto initial = package({.Vertex = 1, .Fragment = 2});
+    auto first = Prepare(initial);
+    ASSERT_TRUE(first);
+    ASSERT_TRUE(Manager().CommitUpdate(*first));
+    EXPECT_EQ(initial.Pack->Reads["CompiledAssets/Main.vert"], 0U);
+    auto graphics = Current->Assets->BindShaderPipeline(main, 7);
+    auto compute = Current->Assets->BindShaderPipeline(other, 1);
+    ASSERT_TRUE(graphics && compute);
+    const auto checks = (*graphics)->InterfaceChecks;
+    const auto unrelated = (*compute)->InterfaceChecks;
+    auto vertex = AssetRef<app::ShaderInterface>(main.front()).Get(Manager());
+    ASSERT_TRUE(vertex && *vertex);
+    EXPECT_EQ((*vertex->Borrow())->RequiredBindings, 1U);
+    const auto compatible = package({.Vertex = 3, .Fragment = 4});
+    auto update = Prepare(compatible);
+    ASSERT_TRUE(update);
+    EXPECT_EQ((*vertex->Borrow())->RequiredBindings, 1U);
+    UpdateReport report;
+    ASSERT_TRUE(Manager().CommitUpdate(*update, report));
+    const auto acceptedBatch = report.ProposedBatch;
+    EXPECT_EQ((*graphics)->InterfaceChecks, checks + 1);
+    EXPECT_EQ((*compute)->InterfaceChecks, unrelated);
+    EXPECT_EQ((*vertex->Borrow())->RequiredBindings, 3U);
+    EXPECT_EQ(vertex->Revision(), 2U);
+    const auto changed = std::ranges::find_if(report.Groups, [](const auto& group) { return !group.Changes.empty(); });
+    ASSERT_NE(changed, report.Groups.end());
+    ASSERT_EQ(changed->Changes.size(), 2U);
+    for (const auto& change : changed->Changes)
+    {
+        EXPECT_TRUE(change.Has(ChangeFlag::kLayout));
+    }
+    auto rejected = Prepare(package({.Vertex = 1, .Fragment = 8}));
+    ASSERT_TRUE(rejected);
+    EXPECT_FALSE(Manager().CommitUpdate(*rejected, report));
+    const auto failed = std::ranges::find(report.Groups, false, &UpdateGroupReport::Accepted);
+    ASSERT_NE(failed, report.Groups.end());
+    ASSERT_EQ(failed->Failures.size(), 1U);
+    EXPECT_EQ(failed->Failures.front().Stage, UpdateStage::kPrepare);
+    EXPECT_EQ(failed->Failures.front().Cause, MakeAssetError(AssetError::kTypeMismatch));
+    EXPECT_EQ(failed->Sources.at(main.front()), acceptedBatch);
+    EXPECT_EQ(failed->Sources.at(main.back()), acceptedBatch);
+    EXPECT_EQ((*graphics)->InterfaceChecks, checks + 2);
+    EXPECT_EQ((*compute)->InterfaceChecks, unrelated);
+    EXPECT_EQ((*vertex->Borrow())->RequiredBindings, 3U);
+    EXPECT_EQ(vertex->Revision(), 2U);
+    auto late = Prepare(package({.Vertex = 7, .Fragment = 4}));
+    ASSERT_TRUE(late);
+    {
+        const std::array vertexOnly{main.front()};
+        const auto added = Current->Assets->BindShaderPipeline(vertexOnly, 3);
+        ASSERT_TRUE(added);
+        EXPECT_FALSE(Manager().CommitUpdate(*late, report));
+        EXPECT_EQ(vertex->Revision(), 2U);
+    }
+    auto retry = Prepare(package({.Vertex = 7, .Fragment = 4}));
+    ASSERT_TRUE(retry);
+    ASSERT_TRUE(Manager().CommitUpdate(*retry, report));
+    EXPECT_EQ(vertex->Revision(), 3U);
+    EXPECT_EQ((*compute)->InterfaceChecks, unrelated);
+}
 
 TEST_F(RenderUpdate, SecondSceneRejects)
 {

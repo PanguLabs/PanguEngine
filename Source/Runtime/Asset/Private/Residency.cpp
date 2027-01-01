@@ -2,7 +2,9 @@
 #include "BudgetLedger.h"
 #include "Payload.h"
 #include "RecordTable.h"
+#include "RequestTable.h"
 #include <AssetBudget.h>
+#include <AssetIdentityTypes.h>
 #include <AssetLoader.h>
 #include <Result.h>
 #include <algorithm>
@@ -34,10 +36,26 @@ bool Available(const Record& record)
 }
 } // namespace
 
-Residency::Residency(const RecordTable& table)
+Residency::Residency(const RecordTable& table, bool inspect)
     : Stats(table.Ledger.State->Stats)
 {
     // 记录的总依赖数还包含指向旧版本的具体父边。快照按实际被引用的版本归属。
+    const auto children = [inspect](const PayloadVersion* version)
+    {
+        std::vector<ProductId> result;
+        if (inspect && version != nullptr)
+        {
+            for (const auto& child : version->Children.Identities)
+            {
+                result.push_back(child->Key.Id);
+            }
+            for (const auto& child : version->Children.Pins)
+            {
+                result.push_back(child->Id);
+            }
+        }
+        return result;
+    };
     std::map<const Record*, std::uint64_t> oldParents;
     for (const auto& retired : table.Retired)
     {
@@ -61,6 +79,10 @@ Residency::Residency(const RecordTable& table)
             .Dependencies = counts.Dependencies - (old == oldParents.end() ? 0 : old->second),
             .Borrows = borrows,
             .InFlight = record.InFlight,
+            .State = counts.State,
+            .Generation = counts.Generation,
+            .Revision = counts.Revision,
+            .Children = children(record.Current.get()),
         });
         Accumulate(Stats.External, counts.External);
         Accumulate(Stats.Requests, counts.Requests);
@@ -102,6 +124,8 @@ Residency::Residency(const RecordTable& table)
             .Dependencies = retired->Parents,
             .Borrows = retired->Borrows,
             .Retired = true,
+            .State = RecordState::kRetiring,
+            .Children = children(retired.get()),
         });
         Stats.Categories[Category(retired->Kind, table.Config.Limits)] += bytes;
         Accumulate(Stats.Retiring);
@@ -170,7 +194,35 @@ Record* Residency::Candidate(const BudgetLimits& limits) const
 AssetStats RecordTable::Inspect() const
 {
     const std::scoped_lock lock(Gate->Mutex);
-    return Residency(*this).Stats;
+    return Residency(*this, true).Stats;
+}
+
+AssetStats RequestTable::Inspect() const
+{
+    const std::scoped_lock lock(Records.Gate->Mutex);
+    auto stats = Residency(Records, true).Stats;
+    for (const auto& [id, cached] : Graph.Failed)
+    {
+        const auto& report = cached.Original;
+        const auto* record = Records.Find(id);
+        if (record != nullptr && record->Counts.State == RecordState::kFailed &&
+            record->Key.Generation == report.Generation && record->PendingAttempt == report.Attempt)
+        {
+            const auto previous = stats.Failures.size();
+            for (const auto& [_, path] : cached.Paths)
+            {
+                if (Graph.MatchesFailureLocked(path))
+                {
+                    stats.Failures.push_back(path);
+                }
+            }
+            if (stats.Failures.size() == previous)
+            {
+                stats.Failures.push_back(report);
+            }
+        }
+    }
+    return stats;
 }
 
 Result<std::uint64_t> RecordTable::TrimIdle(std::uint64_t target)

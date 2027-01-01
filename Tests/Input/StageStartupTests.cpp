@@ -24,7 +24,6 @@
 #include "Deployment/FileSource.h"
 #include <ContentSha256.h>
 #include <InputAssets.h>
-#include <InputManifest.h>
 #include <InputMapping.h>
 #include <Result.h>
 #include <SceneBuiltinSchema.h>
@@ -230,10 +229,10 @@ protected:
                      std::move(pluginMembers));
         auto bytes = EncodeEntry(entry);
         ASSERT_TRUE(bytes) << bytes.error().Field << ' ' << bytes.error().Member;
-        Files["current.json"] = std::move(*bytes);
+        Files["Current.json"] = std::move(*bytes);
     }
 
-    [[nodiscard]] Checked<DeploymentView> Open()
+    [[nodiscard]] Checked<DeploymentView> Open(Layout layout = Layout::kBundle)
     {
         return OpenDeployment(Source{[this](std::string_view name, std::uint64_t limit) -> Checked<Bytes>
                                      {
@@ -249,7 +248,7 @@ protected:
                                          }
                                          return found->second;
                                      }},
-                              kIdentity, Layout::kBundle);
+                              kIdentity, layout);
     }
 
     enum class SceneCase : std::uint8_t
@@ -366,7 +365,7 @@ TEST_F(StageStartup, HandwrittenGameKeys)
     StoreCatalog(entry, "ProjectPlugin/example.overlay", "example.overlay", kPluginDir, Json::array(), {});
     auto bytes = EncodeEntry(entry);
     ASSERT_TRUE(bytes);
-    Files["current.json"] = std::move(*bytes);
+    Files["Current.json"] = std::move(*bytes);
     auto view = Open();
     ASSERT_TRUE(view) << view.error().Field;
     const auto loaded = ReadStageStartup(std::move(*view), "retained-scene", Diagnostic);
@@ -386,7 +385,7 @@ TEST_F(StageStartup, HandwrittenGameKeys)
                  {kMeshMember});
     bytes = EncodeEntry(entry);
     ASSERT_TRUE(bytes);
-    Files["current.json"] = std::move(*bytes);
+    Files["Current.json"] = std::move(*bytes);
     EXPECT_FALSE(Open());
 }
 
@@ -634,9 +633,9 @@ TEST_F(StageStartup, SoftMaterialIsVerifiedOnlyForForge)
         EXPECT_EQ(assets.Manager().Inspect().Decodes, 1U);
         EXPECT_FALSE(Reads.contains(std::string{kPluginDir} + std::string{kTextureMember}));
 
-        auto legacy = Open();
-        ASSERT_TRUE(legacy);
-        const auto checked = ReadStageStartup(std::move(*legacy), "Scenes/game.scene", Diagnostic);
+        auto materialView = Open();
+        ASSERT_TRUE(materialView);
+        const auto checked = ReadStageStartup(std::move(*materialView), "Scenes/game.scene", Diagnostic);
         EXPECT_EQ(checked.has_value(), test == Case::kValid);
         if (!checked)
         {
@@ -778,20 +777,13 @@ TEST_F(StageStartup, SceneSelection)
         return;
     }
     EXPECT_EQ(found.AssetRoot, kBundleRoot);
-    EXPECT_EQ(found.AssetFiles.at("scenes/game.scene"), "Domains/0/Scenes/game.scene.recipe");
-    EXPECT_EQ(found.AssetFiles.at("/Game/scenes/game.scene"), "Domains/0/Scenes/game.scene.recipe");
-    EXPECT_TRUE(found.AssetFiles.contains("scenes/game.scene.json"));
+    EXPECT_FALSE(found.AssetFiles.contains("scenes/game.scene"));
+    EXPECT_FALSE(found.AssetFiles.contains("/Game/scenes/game.scene"));
     EXPECT_EQ(found.AssetFiles.at("/Plugins/example.overlay/meshes/cube.gltf"), "Domains/1/Meshes/cube.bin");
     EXPECT_EQ(found.AssetFiles.at("/Plugins/example.overlay/textures/albedo.png"), "Domains/1/Textures/albedo.tex");
     const auto& fields = found.Recipe.value().Instances.at(0).Nodes.at(0).Components.at(0).Fields;
     EXPECT_EQ(std::get<scene::ResourceKey>(fields.at(0).Data).Value, "/Plugins/example.overlay/meshes/cube.gltf");
     EXPECT_EQ(std::get<scene::ResourceKey>(fields.at(1).Data).Value, "/Plugins/example.overlay/textures/albedo.png");
-
-    view = Open();
-    ASSERT_TRUE(view);
-    const auto legacy = ReadStageStartup(std::move(*view), "Scenes/game.scene.json", Diagnostic);
-    ASSERT_TRUE(legacy) << Diagnostic;
-    EXPECT_EQ(legacy->Recipe, found.Recipe);
 
     view = Open();
     ASSERT_TRUE(view);
@@ -804,10 +796,8 @@ TEST_F(StageStartup, SceneSelection)
     Reads.clear();
     view = Open();
     ASSERT_TRUE(view);
-    EXPECT_FALSE(ReadStageStartup(std::move(*view), "Scenes/game.scene.json", Diagnostic));
+    EXPECT_FALSE(ReadStageStartup(std::move(*view), "Scenes/game.scene", Diagnostic));
     EXPECT_NE(Diagnostic.find(kSceneMember), std::string::npos) << Diagnostic;
-    const auto legacyReadsOnCorruption = Reads["CompiledAssets/Scenes/game.scene.recipe"];
-    EXPECT_EQ(legacyReadsOnCorruption, 0U);
 }
 
 TEST_F(StageStartup, SceneRootAndBuiltinResourceFields)
@@ -826,26 +816,20 @@ TEST_F(StageStartup, SceneRootAndBuiltinResourceFields)
     }
 }
 
-TEST_F(StageStartup, LegacyManifest)
+TEST_F(StageStartup, MissingEntryStopsStartup)
 {
-    input::InputManifest manifest{
-        .Mappings = {{.Id = kOverlay, .Path = "overlay.input.json"}, {.Id = kGame, .Path = "game.input.json"}},
-        .InitialMappings = {{.Id = kGame, .Priority = 0}},
-    };
-    unsigned reads{};
-    const input::ReadAsset read = [&](std::string_view path) -> Result<Bytes>
+    ASSERT_NO_FATAL_FAILURE(StoreScene());
+    ASSERT_NO_FATAL_FAILURE(Publish(true, true));
+    ASSERT_EQ(Files.erase("Current.json"), 1U);
+    for (const auto layout : {Layout::kDesktop, Layout::kBundle})
     {
-        ++reads;
-        return ToBytes(Fixture(path));
-    };
-    const auto legacy = input::LoadRecipes(manifest, read, Diagnostic);
-    ASSERT_TRUE(legacy) << Diagnostic;
-    EXPECT_EQ(reads, 3U);
-    EXPECT_EQ(legacy->Mappings.front().Id, kOverlay);
-    manifest.Mappings.front().Path = std::string{kOverlayMember};
-    EXPECT_FALSE(input::LoadRecipes(manifest, read, Diagnostic));
-    EXPECT_EQ(reads, 3U);
-    EXPECT_NE(Diagnostic.find("Invalid relative input source path"), std::string::npos) << Diagnostic;
+        Reads.clear();
+        const auto opened = Open(layout);
+        ASSERT_FALSE(opened);
+        EXPECT_EQ(opened.error().Member, "Current.json");
+        EXPECT_TRUE(Reads.contains("Current.json"));
+        EXPECT_EQ(Reads.size(), 1U);
+    }
 }
 } // namespace
 } // namespace pg::project::test

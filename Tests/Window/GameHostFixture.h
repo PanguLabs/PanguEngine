@@ -6,7 +6,6 @@
 #include "DesktopSurface.h"
 #include "Error.h"
 #include "GameEntry.h"
-#include "GameInputAssets.h"
 #include "GamepadSource.h"
 #include "InputAssets.h"
 #include "InputEvent.h"
@@ -16,7 +15,6 @@
 #include "ModuleIdentity.h"
 #include "NativeSurface.h"
 #include "PanguApplication.h"
-#include "ProjectSelection.h"
 #include "RendererTypes.h"
 #include "Result.h"
 #include "ScopeIdentity.h"
@@ -29,6 +27,7 @@
 #include <EngineHost.h>
 #include <HostOperation.h>
 #include <HostStartupConfig.h>
+#include <InputMapping.h>
 #include <ModuleError.h>
 #include <RegistrationContext.h>
 #include <RendererModule.h>
@@ -47,6 +46,7 @@
 #include <fstream>
 #include <gtest/gtest.h>
 #include <ios>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -284,15 +284,30 @@ struct Driver final : GameWindowDriver, GamepadSource
         return PadSample{};
     }
 };
-inline project::ProjectSelection Selection(const fs::path& root)
+inline Result<input::MappingBundle> ReadParityInput(const fs::path& root, std::string& error,
+                                                    std::vector<std::string>* reads = nullptr)
 {
-    project::ProjectSelection selection;
-    selection.AssetRoot = root.generic_string();
-    selection.Input = {
-        .Mappings = {{.Id = {{1}}, .Path = "game.input.json"}, {.Id = {{2}}, .Path = "overlay.input.json"}},
-        .InitialMappings = {{.Id = {{1}}}},
+    constexpr std::array kSelected{input::MappingId{{1}}, input::MappingId{{2}}};
+    constexpr std::array kInitial{input::MappingActivation{.Id = {{1}}}};
+    const auto read = [&](std::string_view member) -> Result<std::vector<std::byte>>
+    {
+        if (reads != nullptr)
+        {
+            reads->emplace_back(member);
+        }
+        std::ifstream stream(root / member, std::ios::binary);
+        if (!stream)
+        {
+            return std::unexpected(module::MakeModuleError(module::ModuleError::kInvalidState));
+        }
+        const std::string bytes{std::istreambuf_iterator<char>{stream}, {}};
+        std::vector<std::byte> result;
+        result.reserve(bytes.size());
+        std::ranges::transform(bytes, std::back_inserter(result),
+                               [](char value) { return static_cast<std::byte>(value); });
+        return result;
     };
-    return selection;
+    return input::LoadCookedMappings(kSelected, kInitial, read, error);
 }
 struct HostFixture
 {

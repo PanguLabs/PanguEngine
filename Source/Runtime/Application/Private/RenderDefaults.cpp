@@ -67,10 +67,20 @@ Status RenderDefaults::Acquire(asset::AssetManager& manager, const DefaultSelect
     return {};
 }
 
-std::optional<asset::ProductId> RenderDefaults::Substitute(asset::ProductId failed) const
+std::optional<asset::ProductId> RenderDefaults::PreviewMesh(asset::ProductId failed) const
 {
-    if (!Selection.BaseColor || *Selection.BaseColor == failed || !Selection.OptionalTextures.contains(failed) ||
-        !Textures.contains(*Selection.BaseColor))
+    return Geometry && Selection.Geometry != failed ? Selection.Geometry : std::nullopt;
+}
+
+std::optional<asset::ProductId> RenderDefaults::PreviewMaterial(asset::ProductId failed) const
+{
+    return ErrorMaterial && Selection.ErrorMaterial != failed ? Selection.ErrorMaterial : std::nullopt;
+}
+
+std::optional<asset::ProductId> RenderDefaults::Substitute(asset::ProductId failed, bool preview) const
+{
+    if (!Selection.BaseColor || *Selection.BaseColor == failed ||
+        (!preview && !Selection.OptionalTextures.contains(failed)) || !Textures.contains(*Selection.BaseColor))
     {
         return {};
     }

@@ -16,6 +16,7 @@
 #include <EngineHost.h>
 #include <Error.h>
 #include <HostOperation.h>
+#include <HostServiceAccess.h>
 #include <HostStartupConfig.h>
 #include <InputModule.h>
 #include <LoaderRegistry.h>
@@ -85,6 +86,7 @@ struct Edition
     Bundle Files;
     Json Products = Json::array();
     Json Members = Json::array();
+    char SecondaryColor{'B'};
 
     void Add(std::string_view id, std::string_view name, const std::string& bytes, Json dependencies = Json::array())
     {
@@ -101,16 +103,16 @@ struct Edition
         Members.push_back(Member(name, bytes));
         Files.Pack->Files["CompiledAssets/" + std::string(name)] = AsBytes(bytes);
     }
-    void Material(std::string_view id, std::string_view name, std::string_view child)
+    void Material(std::string_view id, std::string_view name, std::string_view child, bool soft = false)
     {
-        auto bytes = Json::to_cbor(Json{"PGMATERIAL", 1U, id, {child, 0U, 7U, 0U, 0U, 0U}});
+        auto bytes = Json::to_cbor(Json{"PGMATERIAL", 1U, id, {child, 0U, 7U, soft ? 1U : 0U, 0U, 0U}});
         Add(id, name, {bytes.begin(), bytes.end()},
             Json::array({
                 Json{
                     {"asset", child},
                     {"subId", 0},
                     {"kind", "Texture"},
-                    {"load", "Hard"},
+                    {"load", soft ? "Soft" : "Hard"},
                     {"location", "Local"},
                     {"scope", "Runtime"},
                 },
@@ -123,7 +125,7 @@ struct Edition
         Files.Entry.Install = {};
         Material(kMaterial, "Material.recipe", child);
         Add(kA, "A.tex", Texture(color));
-        Add(kB, "B.tex", Texture('B'));
+        Add(kB, "B.tex", Texture(SecondaryColor));
         if (other)
         {
             Add(kOther, "Other.tex", Texture(*other));
@@ -132,7 +134,7 @@ struct Edition
                           [](const Json& left, const Json& right) { return left.at("asset") < right.at("asset"); });
         std::ranges::sort(Members.get_ref<Json::array_t&>(),
                           [](const Json& left, const Json& right) { return left.at("name") < right.at("name"); });
-        Files.AddCatalog("Project", "catalog.json", Products, Members);
+        Files.AddCatalog("Project", "Catalog.json", Products, Members);
         auto view = Files.Open();
         if (!view)
         {
@@ -164,6 +166,12 @@ struct World final : UpdateParticipant
     unsigned Aborts{};
     unsigned Notices{};
     unsigned NoticeErrors{};
+    std::vector<ProductChange> Changes;
+    Status NotifyChanges(std::span<const ProductChange> changes) noexcept override
+    {
+        Changes.assign(changes.begin(), changes.end());
+        return Notify();
+    }
     void OnNotifyFailure(Error failure) noexcept override
     {
         EXPECT_EQ(failure, MakeAssetError(AssetError::kBusy));
@@ -329,6 +337,268 @@ struct HostGroups final : GroupParticipant
     }
 };
 
+TEST_F(AssetUpdate, EditorSourceParity)
+{
+    auto original = Edition{}.Open();
+    auto competing = Edition{}.Open(kA, 'V');
+    auto editor = Edition{}.Open(kA, 'Z');
+    ControlledSource backend;
+    auto second = Edition{}.Open(kA, 'Z', 'X', &backend, true);
+    ASSERT_TRUE(original && competing && editor && second);
+    ASSERT_NO_FATAL_FAILURE(Start(*original));
+    auto material = Material.LoadSynchronous(*Manager);
+    ASSERT_TRUE(material);
+    const auto weak = material->Weak();
+    const auto world = std::make_shared<World>();
+    ASSERT_TRUE(Manager->AddUpdateParticipant(Id(5), world));
+    const auto& records = detail::RecordTable::Of(*Manager);
+    const auto check = [](const auto& handle, char color)
+    {
+        ASSERT_TRUE(handle && *handle);
+        const auto value = handle->Borrow();
+        ASSERT_TRUE(value);
+        EXPECT_EQ((*value)->BoundTexture->Pixels().front(), static_cast<std::byte>(color));
+    };
+    for (const auto* source : {&*editor, &*second})
+    {
+        const auto before = records.Inspect(Id(5));
+        const auto notices = world->Notices;
+        auto frozen = material->Borrow();
+        ASSERT_TRUE(frozen);
+        const auto oldBytes = (*frozen)->BoundTexture->Pixels().front();
+        world->Reject = true;
+        auto rejected = Manager->PrepareUpdate(*source, UpdateReason::kRefresh);
+        ASSERT_TRUE(rejected);
+        UpdateReport report;
+        EXPECT_FALSE(Manager->CommitUpdate(*rejected, report));
+        const auto failure = std::ranges::find(report.Groups, false, &UpdateGroupReport::Accepted);
+        ASSERT_NE(failure, report.Groups.end());
+        EXPECT_EQ(failure->Sources.at(Id(5)), detail::AssetSourceAccess::Batch(*original).Value);
+        ASSERT_EQ(failure->Failures.size(), 1U);
+        EXPECT_EQ(failure->Failures.front().Stage, UpdateStage::kPrepare);
+        EXPECT_EQ(material->Revision(), before.Revision);
+        EXPECT_EQ(world->Notices, notices);
+        world->Reject = false;
+        auto stale = Manager->PrepareUpdate(*competing, UpdateReason::kRefresh);
+        auto ticket = Manager->PrepareUpdate(*source, UpdateReason::kRefresh);
+        ASSERT_TRUE(stale && ticket);
+        check(material, 'A');
+        check(weak.Lock(), 'A');
+        check(Material.LoadSynchronous(*Manager), 'A');
+        check(Material.Get(*Manager), 'A');
+        ASSERT_TRUE(Manager->CommitUpdate(*ticket, report));
+        EXPECT_FALSE(Manager->CommitUpdate(*stale));
+        EXPECT_EQ(report.ProposedBatch, detail::AssetSourceAccess::Batch(*source).Value);
+        unsigned accepted{};
+        for (const auto& group : report.Groups)
+        {
+            if (!group.Accepted || group.Changes.empty())
+            {
+                continue;
+            }
+            ++accepted;
+            EXPECT_EQ(group.Sources.at(Id(5)), report.ProposedBatch);
+            ASSERT_EQ(group.Failures.size(), 1U);
+            EXPECT_EQ(group.Failures.front().Stage, UpdateStage::kNotify);
+            EXPECT_EQ(group.Failures.front().Cause, MakeAssetError(AssetError::kBusy));
+            ASSERT_EQ(group.Changes.size(), 2U);
+            const auto& change = group.Changes.back();
+            EXPECT_EQ(change.Id, Id(5));
+            EXPECT_EQ(change.Generation, before.Generation);
+            EXPECT_EQ(change.OldRevision, before.Revision);
+            EXPECT_EQ(change.NewRevision, before.Revision + 1);
+            EXPECT_TRUE(change.Has(ChangeFlag::kDependencies));
+        }
+        EXPECT_EQ(accepted, 1U);
+        EXPECT_EQ(world->Notices - notices, 1U);
+        EXPECT_EQ(material->Revision(), before.Revision + 1);
+        EXPECT_EQ(records.Inspect(Id(5)).Generation, before.Generation);
+        EXPECT_EQ(oldBytes, (*frozen)->BoundTexture->Pixels().front());
+        check(material, 'Z');
+        check(weak.Lock(), 'Z');
+        check(Material.LoadSynchronous(*Manager), 'Z');
+        check(Material.Get(*Manager), 'Z');
+        frozen = {};
+        ASSERT_TRUE(Manager->Pump(0));
+        EXPECT_EQ(Manager->Inspect().Retiring, 0U);
+        auto rollback = Manager->PrepareUpdate(*original, UpdateReason::kRollback);
+        ASSERT_TRUE(rollback);
+        ASSERT_TRUE(Manager->CommitUpdate(*rollback));
+        EXPECT_EQ(material->Revision(), before.Revision + 2);
+    }
+}
+
+TEST_F(AssetUpdate, NotifyScope)
+{
+    Edition original;
+    original.Material(kNew, "Soft.recipe", kOther, true);
+    auto a = original.Open();
+    Edition tagged;
+    tagged.Material(kNew, "Soft.recipe", kOther, true);
+    tagged.Products.back().emplace("tags", Json::array({"preview"}));
+    tagged.Products.back().emplace("key", "/Game/Renamed");
+    auto b = tagged.Open();
+    Edition next;
+    next.Material(kNew, "Soft.recipe", kOther, true);
+    auto c = next.Open(kA, 'Z', 'Y');
+    ASSERT_TRUE(a && b && c);
+    ASSERT_NO_FATAL_FAILURE(Start(*a));
+    const auto soft = AssetRef<app::MaterialAsset>(Id(9)).LoadSynchronous(*Manager);
+    const auto material = Material.LoadSynchronous(*Manager);
+    ASSERT_TRUE(soft && material);
+    const auto prior = soft->Revision();
+    const auto world = std::make_shared<World>();
+    const auto unrelated = std::make_shared<World>();
+    ASSERT_TRUE(Manager->AddUpdateParticipant(Id(5), world));
+    ASSERT_TRUE(Manager->AddUpdateParticipant(Id(5), world));
+    ASSERT_TRUE(Manager->AddUpdateParticipant(Id(9), unrelated));
+    auto metadata = Manager->PrepareUpdate(*b, UpdateReason::kMigration);
+    ASSERT_TRUE(metadata);
+    UpdateReport report;
+    ASSERT_TRUE(Manager->CommitUpdate(*metadata, report));
+    unsigned events{};
+    for (const auto& group : report.Groups)
+    {
+        for (const auto& change : group.Changes)
+        {
+            ++events;
+            EXPECT_EQ(change.Id, Id(9));
+            EXPECT_EQ(change.OldRevision, change.NewRevision);
+            EXPECT_TRUE(change.Has(ChangeFlag::kMetadata));
+            EXPECT_TRUE(change.Has(ChangeFlag::kLocation));
+            EXPECT_FALSE(change.Has(ChangeFlag::kContent));
+        }
+    }
+    EXPECT_EQ(events, 1U);
+    EXPECT_EQ(soft->Revision(), prior);
+    auto ticket = Manager->PrepareUpdate(*c, UpdateReason::kRefresh);
+    ASSERT_TRUE(ticket);
+    EXPECT_FALSE(Manager->RemoveUpdateParticipant(Id(5), world));
+    world->Callback = [&] { EXPECT_FALSE(Manager->CommitUpdate(*ticket)); };
+    ASSERT_TRUE(Manager->CommitUpdate(*ticket, report));
+    EXPECT_EQ(world->Notices, 1U);
+    ASSERT_EQ(world->Changes.size(), 2U);
+    EXPECT_TRUE(world->Changes.front().Has(ChangeFlag::kContent));
+    EXPECT_TRUE(world->Changes.back().Has(ChangeFlag::kDependencies));
+    EXPECT_EQ(unrelated->Notices, 0U);
+    ASSERT_TRUE(Manager->RemoveUpdateParticipant(Id(5), world));
+    unsigned callbacksAfterRevoke{};
+    world->Callback = [&] { ++callbacksAfterRevoke; };
+    auto rollback = Manager->PrepareUpdate(*a, UpdateReason::kRollback);
+    ASSERT_TRUE(rollback);
+    ASSERT_TRUE(Manager->CommitUpdate(*rollback, report));
+    EXPECT_EQ(callbacksAfterRevoke, 0U);
+    EXPECT_EQ(world->Commits, 1U);
+    EXPECT_EQ(material->Revision(), 3U);
+    const auto coldReads = original.Files.Pack->Reads["CompiledAssets/Other.tex"] +
+                           tagged.Files.Pack->Reads["CompiledAssets/Other.tex"] +
+                           next.Files.Pack->Reads["CompiledAssets/Other.tex"];
+    EXPECT_EQ(coldReads, 0U);
+}
+
+TEST_F(AssetUpdate, DrainSubscription)
+{
+    auto prior = Edition{}.Open();
+    auto next = Edition{}.Open(kA, 'Z');
+    ASSERT_TRUE(prior && next);
+    ASSERT_NO_FATAL_FAILURE(Start(*prior));
+    const auto material = Material.LoadSynchronous(*Manager);
+    ASSERT_TRUE(material);
+    auto pin = engine::detail::HostResourceAccess::TryPin(Primary.Host, input::kInputModuleId);
+    ASSERT_TRUE(pin);
+    const auto world = std::make_shared<World>();
+    ASSERT_TRUE(Manager->AddUpdateParticipant(Id(5), world, std::move(*pin)));
+    DrainReport report;
+    world->Callback = [&]
+    {
+        EXPECT_EQ(Manager->DrainLoader(input::kInputModuleId, report),
+                  std::unexpected(task::MakeTaskError(task::TaskError::kReentrant)));
+    };
+    auto first = Manager->PrepareUpdate(*next, UpdateReason::kRefresh);
+    ASSERT_TRUE(first);
+    ASSERT_TRUE(Manager->CommitUpdate(*first));
+    EXPECT_EQ(world->Notices, 1U);
+    auto pending = Manager->PrepareUpdate(*prior, UpdateReason::kRollback);
+    ASSERT_TRUE(pending);
+    ASSERT_TRUE(Manager->DrainLoader(input::kInputModuleId, report));
+    EXPECT_EQ(world->Aborts, 1U);
+    EXPECT_FALSE(Manager->CommitUpdate(*pending));
+    auto retry = Manager->PrepareUpdate(*prior, UpdateReason::kRollback);
+    ASSERT_TRUE(retry);
+    ASSERT_TRUE(Manager->CommitUpdate(*retry));
+    EXPECT_EQ(world->Notices, 1U);
+    EXPECT_EQ(material->Revision(), 3U);
+}
+
+TEST_F(AssetUpdate, AllRejected)
+{
+    auto original = Edition{}.Open(kA, 'A', std::nullopt);
+    auto next = Edition{}.Open(kB, 'A', std::nullopt);
+    ASSERT_TRUE(original && next);
+    ASSERT_NO_FATAL_FAILURE(Start(*original));
+    const auto prior = Manager->Inspect().InitialBatch;
+    auto material = Material.LoadSynchronous(*Manager);
+    ASSERT_TRUE(material);
+    const auto world = std::make_shared<World>();
+    world->Reject = true;
+    ASSERT_TRUE(Manager->AddUpdateParticipant(Id(5), world));
+    UpdateReport report;
+    const auto single = Manager->PrepareUpdate(*next, UpdateReason::kRefresh, report);
+    ASSERT_FALSE(single);
+    EXPECT_EQ(report.ProposedBatch, detail::AssetSourceAccess::Batch(*next).Value);
+    ASSERT_EQ(report.Groups.size(), 1U);
+    const auto& group = report.Groups.front();
+    EXPECT_FALSE(group.Accepted);
+    EXPECT_EQ(group.Products, (std::vector{Id(5), Id(6), Id(7)}));
+    EXPECT_EQ(group.Sources.at(Id(7)), prior);
+    EXPECT_TRUE(group.Changes.empty());
+    ASSERT_EQ(group.Failures.size(), 1U);
+    EXPECT_EQ(group.Failures.front().Stage, UpdateStage::kPrepare);
+    EXPECT_EQ(group.Failures.front().Cause, single.error());
+    EXPECT_EQ(group.Failures.front().Chain, std::vector{Id(5)});
+    EXPECT_EQ(Manager->Inspect().ReservedBytes, 0U);
+
+    // 保留两道独立的硬边，组内读取损坏的目标，逐条核对各自的失败路径。
+    Edition changed;
+    changed.Material(kNew, "Other.recipe", kB);
+    auto added = changed.Open(kA, 'A', std::nullopt);
+    ASSERT_TRUE(added);
+    world->Reject = false;
+    auto ticket = Manager->PrepareUpdate(*added, UpdateReason::kRefresh, report);
+    ASSERT_TRUE(ticket);
+    EXPECT_TRUE(report.Groups.empty());
+    ASSERT_TRUE(Manager->CommitUpdate(*ticket, report));
+    const auto other = AssetRef<app::MaterialAsset>(Id(9)).LoadSynchronous(*Manager);
+    ASSERT_TRUE(other);
+    Edition corrupt;
+    corrupt.SecondaryColor = 'Y';
+    corrupt.Material(kNew, "Other.recipe", kB);
+    auto broken = corrupt.Open(kA, 'Z', std::nullopt);
+    ASSERT_TRUE(broken);
+    corrupt.Files.Pack->Files.erase("CompiledAssets/A.tex");
+    corrupt.Files.Pack->Files.erase("CompiledAssets/B.tex");
+    const auto multiple = Manager->PrepareUpdate(*broken, UpdateReason::kRefresh, report);
+    ASSERT_FALSE(multiple);
+    ASSERT_EQ(report.Groups.size(), 2U);
+    for (const auto& refused : report.Groups)
+    {
+        EXPECT_FALSE(refused.Accepted);
+        ASSERT_EQ(refused.Failures.size(), 1U);
+        const auto& failure = refused.Failures.front();
+        EXPECT_EQ(failure.Stage, UpdateStage::kPrepare);
+        EXPECT_EQ(failure.Cause, MakeAssetError(AssetError::kReadFailed));
+        EXPECT_EQ(failure.Chain,
+                  refused.Products.front() == Id(5) ? (std::vector{Id(5), Id(6)}) : (std::vector{Id(9), Id(7)}));
+        for (const auto id : refused.Products)
+        {
+            EXPECT_EQ(refused.Sources.at(id), detail::AssetSourceAccess::Batch(*added).Value);
+        }
+    }
+    EXPECT_EQ(Manager->Inspect().ReservedBytes, 0U);
+    EXPECT_EQ(material->Revision(), 1U);
+    EXPECT_EQ(other->Revision(), 1U);
+}
+
 TEST_F(AssetUpdate, SourceOnlyGroup)
 {
     auto a = Edition{}.Open();
@@ -441,7 +711,11 @@ TEST_F(AssetUpdate, StalePreparedGroup)
         EXPECT_EQ(material->Revision(), 1U);
         return std::unexpected(MakeAssetError(AssetError::kInvalidHandle));
     };
-    EXPECT_EQ(Manager->CommitUpdate(*ticket), std::unexpected(MakeAssetError(AssetError::kInvalidHandle)));
+    UpdateReport report;
+    EXPECT_EQ(Manager->CommitUpdate(*ticket, report), std::unexpected(MakeAssetError(AssetError::kInvalidHandle)));
+    ASSERT_EQ(report.Groups.size(), 1U);
+    ASSERT_EQ(report.Groups.front().Failures.size(), 1U);
+    EXPECT_EQ(report.Groups.front().Failures.front().Stage, UpdateStage::kValidate);
     EXPECT_FALSE(Manager->AbortUpdate(*ticket));
     EXPECT_EQ(stale.Commits, 0U);
     EXPECT_EQ(stale.Aborts, 1U);
@@ -656,7 +930,11 @@ TEST_F(AssetUpdate, RejectMixedBatch)
     ASSERT_TRUE(Manager->AddUpdateParticipant(Id(5), world));
     auto update = Manager->PrepareUpdate(*b, UpdateReason::kRefresh);
     ASSERT_TRUE(update);
-    EXPECT_FALSE(Manager->CommitUpdate(*update));
+    UpdateReport report;
+    EXPECT_FALSE(Manager->CommitUpdate(*update, report));
+    const auto rejected = std::ranges::find(report.Groups, false, &UpdateGroupReport::Accepted);
+    ASSERT_NE(rejected, report.Groups.end());
+    EXPECT_EQ(rejected->Sources.at(Id(9)), 0U);
     EXPECT_EQ(left->Revision(), 1U);
     EXPECT_EQ(other->Revision(), 2U);
     EXPECT_EQ((*other->Borrow())->Pixels().front(), std::byte{'Y'});
@@ -872,10 +1150,13 @@ TEST_F(AssetUpdate, OldReadFinishesLast)
     ASSERT_NO_FATAL_FAILURE(Start(*a));
     auto client = Manager->OpenClient();
     ASSERT_TRUE(client);
-    auto earlier = Other.LoadAsync(*Manager, {.Client = *client});
-    ASSERT_TRUE(earlier);
+    unsigned delivered{};
+    auto earlier = Other.LoadAsync(*Manager, {.Client = *client, .Completion = [&] noexcept { ++delivered; }});
+    auto cancelled = Other.LoadAsync(*Manager, {.Client = *client});
+    ASSERT_TRUE(earlier && cancelled);
     ASSERT_TRUE(Manager->Pump(0));
     ASSERT_TRUE(old.Arrived(1));
+    ASSERT_TRUE(cancelled->Cancel());
     auto refresh = Manager->PrepareUpdate(*b, UpdateReason::kRefresh);
     ASSERT_TRUE(refresh);
     ASSERT_TRUE(Manager->CommitUpdate(*refresh));
@@ -883,8 +1164,14 @@ TEST_F(AssetUpdate, OldReadFinishesLast)
     ASSERT_TRUE(current);
     EXPECT_EQ((*current->Borrow())->Pixels().front(), std::byte{'Y'});
     ASSERT_TRUE(earlier->IsComplete());
-    EXPECT_EQ(earlier->InspectItem(0)->Failure, MakeAssetError(AssetError::kCancelled));
-    EXPECT_FALSE(earlier->Get<app::TextureAsset>());
+    EXPECT_EQ(earlier->InspectItem(0)->Batch, detail::AssetSourceAccess::Batch(*b).Value);
+    const auto transferred = earlier->Get<app::TextureAsset>();
+    ASSERT_TRUE(transferred);
+    EXPECT_EQ((*transferred->Borrow())->Pixels().front(), std::byte{'Y'});
+    ASSERT_TRUE(Manager->Pump(4));
+    EXPECT_EQ(delivered, 1U);
+    EXPECT_EQ(cancelled->InspectItem(0)->Failure, MakeAssetError(AssetError::kCancelled));
+    EXPECT_FALSE(cancelled->Get<app::TextureAsset>());
     EXPECT_GT(Manager->Inspect().ReservedBytes, 0U);
     // 新批次与仍在读取的首轮路径和字节相同，仍须独立读取。
     Edition latest;
@@ -905,6 +1192,7 @@ TEST_F(AssetUpdate, OldReadFinishesLast)
     EXPECT_EQ(Manager->Inspect().ReservedBytes, 0U);
     EXPECT_EQ((*current->Borrow())->Pixels().front(), std::byte{'X'});
     EXPECT_EQ(current->Revision(), 2U);
+    EXPECT_EQ(delivered, 1U);
 }
 
 TEST_F(AssetUpdate, ReusedSlotRejectsPreparedVersion)
@@ -959,7 +1247,17 @@ TEST_F(AssetUpdate, LateBorrowRejectsWholeGroup)
             late = std::move(*held);
         });
     worker.join();
-    auto failed = Manager->CommitUpdate(*ticket);
+    UpdateReport report;
+    auto failed = Manager->CommitUpdate(*ticket, report);
+    ASSERT_EQ(report.Groups.size(), 2U);
+    const auto rejected = std::ranges::find(report.Groups, false, &UpdateGroupReport::Accepted);
+    ASSERT_NE(rejected, report.Groups.end());
+    ASSERT_EQ(rejected->Failures.size(), 1U);
+    EXPECT_EQ(rejected->Failures.front().Stage, UpdateStage::kCommit);
+    const auto migration = std::ranges::find(report.Groups, true, &UpdateGroupReport::Accepted);
+    ASSERT_NE(migration, report.Groups.end());
+    EXPECT_TRUE(migration->Changes.empty());
+    EXPECT_EQ(migration->Sources.at(Id(8)), report.ProposedBatch);
     ASSERT_FALSE(failed);
     EXPECT_EQ(failed.error(), MakeAssetError(AssetError::kLimitExceeded));
     EXPECT_EQ(material->Revision(), 8U);

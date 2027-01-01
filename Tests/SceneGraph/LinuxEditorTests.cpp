@@ -133,14 +133,14 @@ TEST_F(LinuxEditor, LayoutAndText)
     }
 
     editor::EditorAssetIndex assets;
-    ASSERT_TRUE(assets.RefreshProject(Project.Directory, {}));
+    ASSERT_TRUE(assets.RefreshAuthor(*Index.Author()));
     editor::SceneDocumentSession documents(Host, assets, Project.Directory, BuiltinSceneSchema(), {});
-    ASSERT_EQ(documents.OpenScene("test.scene.json", editor::DirtyChoice::kAsk).State,
+    ASSERT_EQ(documents.OpenScene("/Game/test.scene", editor::DirtyChoice::kAsk).State,
               editor::EditorOpenState::kOpened);
     MarkUnsaved(*documents.Workspace());
     const auto readScene = [&]
     {
-        std::ifstream file(root / "Assets/test.scene.json");
+        std::ifstream file(root / "Assets/test.scene");
         return std::string(std::istreambuf_iterator<char>{file}, {});
     };
     const auto onDisk = readScene();
@@ -240,6 +240,7 @@ TEST_F(LinuxEditor, LayoutAndText)
     EXPECT_NE(readScene(), onDisk);
 
     ASSERT_TRUE(router.StartPlay(scene, Report, Now));
+    ASSERT_TRUE(Play.ConfirmStartup(scene, true, {}));
     ASSERT_EQ(router.Focus(), editor::InputFocus::kGame);
     const auto pressDoor = [&](bool down, bool consumed)
     {
@@ -266,14 +267,15 @@ TEST_F(LinuxEditor, PlayFocus)
     editor::EditorPlatform platform;
     ASSERT_TRUE(platform.Open(native, {}));
     editor::EditorAssetIndex assets;
-    ASSERT_TRUE(assets.RefreshProject(Project.Directory, {}));
+    ASSERT_TRUE(assets.RefreshAuthor(*Index.Author()));
     editor::SceneDocumentSession documents(Host, assets, Project.Directory, BuiltinSceneSchema(), {});
-    ASSERT_EQ(documents.OpenScene("test.scene.json", editor::DirtyChoice::kAsk).State,
+    ASSERT_EQ(documents.OpenScene("/Game/test.scene", editor::DirtyChoice::kAsk).State,
               editor::EditorOpenState::kOpened);
     MarkUnsaved(*documents.Workspace());
     auto& scene = *documents.Play();
     editor::EditorRouter router(Desktop, platform, Play);
     ASSERT_TRUE(router.StartPlay(scene, Report, Now));
+    ASSERT_TRUE(Play.ConfirmStartup(scene, true, {}));
     const auto dispatch = [&](EventPayload payload, UiHit hit)
     {
         ASSERT_TRUE(
@@ -315,6 +317,7 @@ TEST_F(LinuxEditor, PlayFocus)
     Play.RequestStop();
     ASSERT_TRUE(Play.FinishStop(scene, Operation));
     ASSERT_TRUE(router.StartPlay(scene, Report, Now));
+    ASSERT_TRUE(Play.ConfirmStartup(scene, true, {}));
     const auto title = Play.Requests().Submit(app::SetTitle{"Rejected"});
     const auto exit = Play.Requests().Submit(app::ExitGame{});
     ASSERT_TRUE(title);

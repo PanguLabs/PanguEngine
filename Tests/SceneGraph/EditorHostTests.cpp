@@ -1,3 +1,4 @@
+#include "EditorProjectFixture.h"
 #include <PanguPlatform.h>
 #if PG_PLATFORM_WINDOWS
 #include "NativeView.h"
@@ -159,13 +160,13 @@ TEST(EditorHost, ProjectPathCanBeginWithDashes)
 
 TEST(EditorHost, PlayScenePathCanBeginWithDashes)
 {
-    const auto play = ParseDesktopEditorArguments({"--project", "Project.toml", "--play-scene", "--intro.scene.json"});
+    const auto play = ParseDesktopEditorArguments({"--project", "Project.toml", "--play-scene", "--intro.scene"});
     if (!play)
     {
         FAIL() << "Expected a required play scene path beginning with two dashes";
     }
     EXPECT_EQ(play->Mode, DesktopEditorMode::kPlay);
-    EXPECT_EQ(play->Scene, std::filesystem::path{"--intro.scene.json"});
+    EXPECT_EQ(play->Scene, std::filesystem::path{"--intro.scene"});
 }
 
 class EditorImGuiContext
@@ -226,7 +227,7 @@ TEST(EditorHost, OneWindowDockLayout)
         static_cast<unsigned>(center->MergedFlags) & static_cast<unsigned>(ImGuiDockNodeFlags_PassthruCentralNode), 0U);
     const auto* hierarchy = ImGui::FindWindowByName("Hierarchy");
     const auto* inspector = ImGui::FindWindowByName("Inspector");
-    const auto* browser = ImGui::FindWindowByName("Assets");
+    auto* browser = ImGui::FindWindowByName("Assets");
     ASSERT_NE(hierarchy, nullptr);
     ASSERT_NE(inspector, nullptr);
     ASSERT_NE(browser, nullptr);
@@ -272,10 +273,10 @@ TEST(EditorHost, FocusRoundTripCancelsPositionDraft)
     const auto project = std::filesystem::absolute("FocusDraft-" + std::to_string(stamp), error);
     ASSERT_FALSE(error);
     ASSERT_TRUE(std::filesystem::create_directories(project / "Assets", error)) << error.message();
-    constexpr std::string_view kScene = "focus.scene.json";
-    std::ofstream authored(project / "Assets" / kScene);
+    constexpr std::string_view kScene = "/Game/focus.scene";
+    std::ofstream authored(project / "Assets" / kScene.substr(6));
     authored << R"({
-        "version":1, "kind":"scene", "asset":"00000000000000000000000000000001",
+        "version":2, "kind":"scene", "asset":"00000000000000000000000000000001",
         "nodes":[{"id":"00000000000000000000000000000002", "name":"Node", "parent":null,
           "components":[{"id":"70672e7363656e650000000000000001",
             "fields":[{"id":"00000000000000000000000000000001",
@@ -290,7 +291,7 @@ TEST(EditorHost, FocusRoundTripCancelsPositionDraft)
     pg::engine::HostOperationReport report;
     ASSERT_TRUE(pg::ecs::test::StartEcsHost(host, report));
     pg::editor::EditorAssetIndex assets;
-    ASSERT_TRUE(assets.RefreshProject(project, {}));
+    ASSERT_NO_FATAL_FAILURE(pg::editor::test::PrepareEditorProject(assets, project));
     pg::editor::SceneDocumentSession documents(host, assets, project, pg::scene::BuiltinSceneSchema(), {});
     ASSERT_EQ(documents.OpenScene(kScene, pg::editor::DirtyChoice::kAsk).State, pg::editor::EditorOpenState::kOpened);
     documents.Select(pg::scene::ObjectKey{.Placements = {}, .Node = {.Low = 2}});
@@ -368,6 +369,7 @@ protected:
         ASSERT_NO_FATAL_FAILURE(PlayInput::SetUp());
         ASSERT_TRUE(Session.OpenPreview(Host, Workspace, pg::input::test::play_fixture::kRoot, Report));
         ASSERT_TRUE(Router.StartPlay(Session, Report, Now));
+        ASSERT_TRUE(Play.ConfirmStartup(Session, true, {}));
     }
 };
 TEST_F(EditorRoutingHost, EscapeAndToolbar)
@@ -545,7 +547,7 @@ private:
     pg::app::detail::NativeWindowDriver Driver{Native};
     pg::app::detail::DesktopInput Desktop;
     pg::editor::EditorProject Project{};
-    pg::editor::PlayInput Play{Host, Desktop, Project, {}};
+    pg::editor::PlayInput Play{Host, Desktop, Project};
     pg::editor::EditorPlatform Platform;
     pg::editor::EditorRouter Router{Desktop, Platform, Play};
     HWND Other{};
@@ -747,13 +749,14 @@ protected:
     void SetUp() override
     {
         ASSERT_TRUE(StartHost());
+        Settings.AssetAccess = &Access;
         ASSERT_TRUE(Input.BindDriver(Driver));
         Project = std::filesystem::absolute("PlayProject");
         const auto& project = Project;
         std::filesystem::create_directories(project / "Assets");
-        std::ofstream authored(project / "Assets" / kScene);
+        std::ofstream authored(project / "Assets" / kScene.substr(6));
         authored << R"({
-            "version":1, "kind":"scene", "asset":"00000000000000000000000000000001",
+            "version":2, "kind":"scene", "asset":"00000000000000000000000000000001",
             "nodes":[{"id":"00000000000000000000000000000002", "name":"Door", "parent":null,
               "components":[{"id":"70672e7363656e650000000000000001",
                 "fields":[{"id":"00000000000000000000000000000001",
@@ -763,7 +766,7 @@ protected:
         })";
         authored.close();
         ASSERT_TRUE(authored);
-        ASSERT_TRUE(Assets.RefreshProject(project, {}));
+        ASSERT_NO_FATAL_FAILURE(pg::editor::test::PrepareEditorProject(Assets, project));
         Documents = std::make_unique<pg::editor::SceneDocumentSession>(
             Host, Assets, project, pg::scene::BuiltinSceneSchema(), pg::module::ModuleId{});
         ASSERT_EQ(Documents->OpenScene(kScene, pg::editor::DirtyChoice::kAsk).State,
@@ -786,7 +789,7 @@ protected:
     }
 
 public:
-    static constexpr std::string_view kScene = "play.scene.json";
+    static constexpr std::string_view kScene = "/Game/play.scene";
     const pg::scene::ResolvedTarget Door{.Instance = {}, .Object = {.Placements = {}, .Node = {.Low = 2}}};
     pg::engine::EngineHost Host;
     pg::engine::HostOperationReport HostReport;
@@ -795,8 +798,9 @@ public:
     std::filesystem::path Project;
     pg::input::test::play_fixture::Driver Driver;
     pg::app::detail::DesktopInput Desktop;
+    pg::asset_tools::test::Access Access;
     pg::editor::EditorProject Settings{};
-    pg::editor::PlayInput Input{Host, Desktop, Settings, {}};
+    pg::editor::PlayInput Input{Host, Desktop, Settings};
     pg::editor::EditorPlatform Platform;
     pg::editor::EditorRouter Router{Desktop, Platform, Input};
 };
@@ -858,15 +862,19 @@ TEST_F(EditorPlay, DoubleClickRollbackRestoresInspector)
     using pg::editor::AssetEntry;
     using pg::editor::DirtyChoice;
     using pg::editor::EditorOpenState;
-    constexpr std::string_view kCandidate = "candidate.scene.json";
-    constexpr std::string_view kTexture = "p.png";
+    constexpr std::string_view kCandidate = "/Game/candidate.scene";
+    constexpr std::string_view kTexture = "/Game/p.png";
     const auto folder = Project / "Assets";
-    const auto candidate = folder / kCandidate;
-    std::ofstream(candidate) << R"({"version":1,"kind":"scene","asset":"00000000000000000000000000000003",
+    const auto candidate = folder / kCandidate.substr(6);
+    std::ofstream(candidate) << R"({"version":2,"kind":"scene","asset":"00000000000000000000000000000003",
                                     "nodes":[],"placements":[],"overrides":[]})";
-    std::ofstream(folder / kTexture) << "texture";
-    ASSERT_TRUE(Assets.RefreshProject(Project, {}));
-    ASSERT_TRUE(Assets.Issues().empty());
+    const auto texture = folder / kTexture.substr(6);
+    const auto metadata = folder / "p.png.meta";
+    std::ofstream(texture) << "texture";
+    std::ofstream(metadata)
+        << R"({"version":1,"asset":"00000000000000000000000000007000","importer":"BaseColorTexture","settings":{}})";
+    ASSERT_TRUE(Assets.RefreshAuthor(*Assets.Author()));
+    ASSERT_TRUE(Assets.Disk().GlobalIssues.empty()) << Assets.Disk().GlobalIssues.front().Reason;
     ASSERT_TRUE(Documents->SetLocalPosition(Door, {2.0, 0.0, 0.0}));
 
     const auto entries = Assets.Entries();
@@ -891,17 +899,17 @@ TEST_F(EditorPlay, DoubleClickRollbackRestoresInspector)
         };
         frame();
         frame();
-        const auto* browser = ImGui::FindWindowByName("Assets");
+        auto* browser = ImGui::FindWindowByName("Assets");
         const auto* inspector = ImGui::FindWindowByName("Inspector");
         ASSERT_NE(browser, nullptr);
         ASSERT_NE(inspector, nullptr);
+        const auto* table = ImGui::TableFindByID(browser->GetID("Author assets"));
+        ASSERT_NE(table, nullptr);
         const auto rowAt = [&](std::ptrdiff_t index)
         {
-            const auto start = browser->DC.CursorStartPos;
-            return ImVec2{start.x + 10.0F,
-                          start.y + ImGui::GetFrameHeightWithSpacing() +
-                              (1.0F + static_cast<float>(index)) * ImGui::GetTextLineHeightWithSpacing() +
-                              0.5F * ImGui::GetTextLineHeight()};
+            const auto height = table->RowPosY2 - table->RowPosY1;
+            const auto fromEnd = static_cast<float>(entries.size() - static_cast<std::size_t>(index)) - 0.5F;
+            return ImVec2{table->OuterRect.Min.x + 10.F, table->OuterRect.Max.y - (fromEnd * height)};
         };
         const auto click = [&](ImVec2 point)
         {
@@ -943,7 +951,7 @@ TEST_F(EditorPlay, DoubleClickRollbackRestoresInspector)
         EXPECT_EQ(open->Choice, DirtyChoice::kAsk);
         EXPECT_EQ(Documents->OpenScene(open->Key, open->Choice).State, EditorOpenState::kNeedsDecision);
 
-        const auto authored = folder / kScene;
+        const auto authored = folder / kScene.substr(6);
         auto backup = authored;
         backup += ".backup";
         if (choice == DirtyChoice::kSave)
@@ -976,8 +984,10 @@ TEST_F(EditorPlay, DoubleClickRollbackRestoresInspector)
         if (choice == DirtyChoice::kDiscard)
         {
             click(rowAt(textureEntry - entries.begin()));
-            ASSERT_TRUE(std::filesystem::remove(folder / kTexture));
-            panels.ShowRefreshResult(Assets.RefreshProject(Project, {}));
+            ASSERT_TRUE(std::filesystem::remove(texture));
+            ASSERT_TRUE(std::filesystem::remove(metadata));
+            ASSERT_TRUE(Assets.RefreshAuthor(*Assets.Author()));
+            panels.ShowRefreshResult();
             frame();
             EXPECT_FALSE(Documents->Selection());
         }
@@ -989,6 +999,7 @@ TEST_F(EditorPlay, SimulationSlotSurvivesTableMigration)
     auto& session = *Documents->Play();
     pg::scene::SceneReport report;
     ASSERT_TRUE(Router.StartPlay(session, report, {}));
+    ASSERT_TRUE(Input.ConfirmStartup(session, true, {}));
     const auto world = session.PlayWorld().TryBorrow();
     ASSERT_TRUE(world);
     const auto& native = (*world)->Native();
@@ -1016,6 +1027,7 @@ TEST_F(EditorPlay, MouseTransitionsReachSimulationInOrder)
     auto& session = *Documents->Play();
     pg::scene::SceneReport report;
     ASSERT_TRUE(Router.StartPlay(session, report, start));
+    ASSERT_TRUE(Input.ConfirmStartup(session, true, {}));
     const auto world = session.PlayWorld().TryBorrow();
     ASSERT_TRUE(world);
     std::vector<pg::input::MouseButtonEvent> observed;
@@ -1137,6 +1149,7 @@ TEST_F(EditorRecovery, DeviceLossAndFailedOpenPreserveBothWorlds)
     const pg::editor::EditorPlay::Clock::time_point start{};
     pg::scene::SceneReport report;
     ASSERT_TRUE(Router.StartPlay(scene, report, start));
+    ASSERT_TRUE(Input.ConfirmStartup(scene, true, {}));
     const auto renderer = AcquireRenderer(Host);
     ASSERT_TRUE(renderer);
     const auto borrow = renderer->TryBorrow();
@@ -1264,6 +1277,7 @@ TEST_F(EditorPlay, CloseCancelPreservesWorld)
     pg::scene::SceneReport report;
     const pg::editor::EditorPlay::Clock::time_point start{};
     ASSERT_TRUE(Router.StartPlay(session, report, start));
+    ASSERT_TRUE(Input.ConfirmStartup(session, true, {}));
     const auto node = session.FindPlay(Door);
     ASSERT_TRUE(node);
     double progressed{};
@@ -1324,6 +1338,7 @@ TEST_F(EditorPlay, SkippedCloseFrameUsesNativeDecision)
     pg::scene::SceneReport report;
     const pg::editor::EditorPlay::Clock::time_point start{};
     ASSERT_TRUE(Router.StartPlay(session, report, start));
+    ASSERT_TRUE(Input.ConfirmStartup(session, true, {}));
     const auto node = session.FindPlay(Door);
     ASSERT_TRUE(node);
     play.RequestClose(*Documents);
@@ -1368,6 +1383,7 @@ TEST_F(EditorPlay, BusyStopRetainsStateAndRestarts)
     auto& play = Input.Play();
     pg::scene::SceneReport report;
     ASSERT_TRUE(Router.StartPlay(session, report, {}));
+    ASSERT_TRUE(Input.ConfirmStartup(session, true, {}));
     const auto first = session.FindPlay(Door);
     ASSERT_TRUE(first);
     {
@@ -1380,6 +1396,7 @@ TEST_F(EditorPlay, BusyStopRetainsStateAndRestarts)
     ASSERT_TRUE(play.FinishStop(session, HostReport));
     EXPECT_EQ(play.Mode(), EditorPlay::State::kEditing);
     ASSERT_TRUE(Router.StartPlay(session, report, {}));
+    ASSERT_TRUE(Input.ConfirmStartup(session, true, {}));
     const auto second = session.FindPlay(Door);
     ASSERT_TRUE(second);
     EXPECT_NE(first->World, second->World);
@@ -1398,6 +1415,7 @@ TEST_F(EditorPlay, SaveFailureResumesAndSaveWritesAuthoringPose)
     pg::scene::SceneReport report;
     const pg::editor::EditorPlay::Clock::time_point start{};
     ASSERT_TRUE(Router.StartPlay(session, report, start));
+    ASSERT_TRUE(Input.ConfirmStartup(session, true, {}));
     const auto node = session.FindPlay(Door);
     ASSERT_TRUE(node);
     {
@@ -1430,6 +1448,7 @@ TEST_F(EditorPlay, SaveFailureResumesAndSaveWritesAuthoringPose)
     EXPECT_FALSE(Documents->Workspace()->IsDirty(Documents->Root()));
     ASSERT_TRUE(Input.FinishStop(session, HostReport));
     ASSERT_TRUE(Documents->Close());
+    ASSERT_TRUE(Assets.RefreshAuthor(*Assets.Author()));
     ASSERT_EQ(Documents->OpenScene(kScene, DirtyChoice::kAsk).State, pg::editor::EditorOpenState::kOpened);
     const auto& recipe = Documents->AuthoringScene()->Recipe;
     ASSERT_EQ(recipe.Instances.size(), 1U);
@@ -1447,6 +1466,7 @@ TEST_F(EditorPlay, WorldExitRequestsStop)
     pg::scene::SceneReport report;
     const pg::editor::EditorPlay::Clock::time_point start{};
     ASSERT_TRUE(Router.StartPlay(session, report, start));
+    ASSERT_TRUE(Input.ConfirmStartup(session, true, {}));
     {
         const auto world = session.PlayWorld().TryBorrow();
         ASSERT_TRUE(world);

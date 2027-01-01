@@ -3,10 +3,10 @@
 #include "Catalog.h"
 #include "CatalogSet.h"
 #include "FileSource.h"
+#include "RenderRoles.h" // IWYU pragma: export
 
 #include <InputMapping.h>
 #include <WindowTypes.h>
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -20,7 +20,7 @@
 
 namespace pg::deployment
 {
-inline constexpr std::string_view kEntryName = "current.json";
+inline constexpr std::string_view kEntryName = "Current.json";
 inline constexpr std::string_view kBundleRoot = "CompiledAssets";
 inline constexpr std::size_t kMaxEntryBytes = std::size_t{4} * 1024U * 1024U;
 inline constexpr std::uint32_t kEntryVersion = 1;
@@ -39,21 +39,6 @@ struct CatalogBinding
     std::string Path;
     std::uint64_t Size{};
     std::string Sha256;
-};
-
-struct RenderRole
-{
-    std::string_view Name;
-    std::string_view Kind;
-    std::string_view EngineAsset;
-};
-
-// 解析策略和打开包共用角色身份，项目覆盖只能指向 Project 产品。
-inline constexpr std::array kRenderRoles{
-    RenderRole{.Name = "baseColor", .Kind = "Texture", .EngineAsset = "9afee9856c9c45409061417447c418b0"},
-    RenderRole{.Name = "normal", .Kind = "Texture", .EngineAsset = "9afee9856c9c45409061417447c418b1"},
-    RenderRole{.Name = "geometry", .Kind = "Mesh", .EngineAsset = "9afee9856c9c45409061417447c418b2"},
-    RenderRole{.Name = "errorMaterial", .Kind = "Material", .EngineAsset = "9afee9856c9c45409061417447c418b3"},
 };
 
 struct RenderDefaults

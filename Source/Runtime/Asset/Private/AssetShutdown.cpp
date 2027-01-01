@@ -139,7 +139,7 @@ Status RequestTable::Drain(module::ModuleId provider, DrainReport& report)
             Graph.InvalidateLocked(affected);
         }
         // 完整目录票据不可在解除 Loader 访问入口后继续提交。
-        PendingUpdate.reset();
+        StopUpdates(provider);
         revoked.clear();
     }
     // 析构或撤销可能重入并复用调用者的报告。内部判断只依赖本轮私有快照。

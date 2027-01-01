@@ -1,6 +1,8 @@
 # 桌面场景编辑器验收
 
-`PanguSceneEditorCoreTests.AssetRegistryParity.DiskView` 在每个桌面的 Engine 测试图中实际链接并调用只读 `AssetRegistryView`。用例在独立目录写出 OriginGame 同构的新版场景、Prefab、材质、纹理和输入映射，对照与宿主组共用的文件、身份、产品、边及错误位置预期，覆盖搬移、删除、错误覆盖与恢复，并核对每轮作者源及缓存目录。它可无 GPU 和无窗口运行。先构建对应的 `<platform>-full`，然后以 `-R '^PanguSceneEditorCoreTests[.]AssetRegistryParity[.]' --no-tests=error` 单独执行。原有 `AssetIndex` 用例继续验证旧格式。
+多根作者索引以 `AssetStage.json` 声明的挂载为准。用 `AssetIndex[.]|AssetRegistryParity[.]` 检查未登记文档、重复身份、越界链接和受损来源。正式项目联调使用 `cmake -P Tests/SceneGraph/EditorAssetFlow.cmake`。
+
+`PanguSceneEditorCoreTests.AssetRegistryParity.DiskView` 在每个桌面的 Engine 测试图中实际链接并调用只读 `AssetRegistryView`。用例在独立目录写出 OriginGame 同构的新版场景、Prefab、材质、纹理和输入映射，对照与宿主组共用的文件、身份、产品、边及错误位置预期，覆盖搬移、删除、错误覆盖与恢复，并核对每轮作者源及缓存目录。它可无 GPU 和无窗口运行。先构建对应的 `<platform>-full`，然后以 `-R '^PanguSceneEditorCoreTests[.]AssetRegistryParity[.]' --no-tests=error` 单独执行。
 
 交互验收和 Wayland GPU 恢复均由 `cmake -P` 显式运行，不注册到 CTest，也不随 Full 执行。在已提交且干净的工作区设置 `LLVM_ROOT`，准备 CMake 4、Ninja 和对应平台工具链。两个入口各自复制 OriginGame、锁定当前提交并构建，无需预先运行 CTest。请与共享相同构建目录或桌面的其他任务串行执行。可在 `-P` 前传 `-DPANGU_TEST_BUILD_JOBS=4` 指定并行度，Windows 默认 4，Linux 默认 8。重复运行会刷新各自目录，请先备份要保留的证据。
 
@@ -104,3 +106,17 @@ Linux 测试根的 `SceneGraph.WaylandRecovery/Gpu/Recovery/` 保存编辑器日
 在 `macos-tests` 的 Editor Modular 图中构建 `PanguSceneEditorFrontendTests`、`PanguEditorAcceptanceObserver` 及编辑器。用 `ctest --preset macos --no-tests=error -R 'MacEditor[.]|DoorParity[.]|^SceneGraph[.]InteractiveEditorProcessOwnership$'` 核对关闭、保存、焦点、固定步门轨迹和观察器所有权。DoorParity 对照生产项目门逻辑、作者输入映射与 Cook Recipe。
 
 在登录的 AppKit 会话单独运行 `cmake -P Tests/SceneGraph/InteractiveEditor.cmake`，记录用时及部署版本。预检要求 Metal 编译器、可呈现设备、辅助功能和屏幕录制权限。保留两档缩放、真实中文候选与提交、跨应用粘贴、拖拽、保存重开、PIE、关闭取消及实体手柄记录。预检失败保留证据，并登记缺失条件。[第四阶段验收记录](../../docs/superpowers/plans/2026-12-23-macos-metal.md#第四阶段验收记录)
+
+## 正式项目副本实窗验收
+
+干净提交且本地覆盖关闭时从根目录执行 `cmake -P Tests/SceneGraph/EditorAssetFlow.cmake`。Windows 使用 PowerShell，Linux 使用既有私有嵌套 Sway，macOS 需要已授权的活跃 AppKit 会话和 Metal 工具。Python 3.10+，Windows 与 macOS 的原生 PNG 读取还需 Pillow。所有构建和观察均归属平台 BuildRoot 下的 Tests/SceneGraph.EditorAssetFlow。预览开发包按项目与批次保存在 EditorPreview。
+
+`python -B Tests/SceneGraph/EditorAssetEvidence.py --self-test` 执行反例。保留该轮 Run、重定位交付物及对应预览包后，运行 `python -B Tests/SceneGraph/EditorAssetEvidence.py --check <Run/Observe>` 离线重验。
+
+作者会话保存后先对照 inputs.json 的场景源摘要、产品接纳批次与 GPU 同步状态，再从同一进程启动 PIE。保存重开另行验证。恢复组从未打开过的 Recovery-<随机值> 工程及专用 HOME 启动，使用独立消费图，按物理项目路径核对 DDC 与分析数据库。保留两份原始工程、各自缓存目录与 Game 的 Stage 清单。
+
+Editor 截图底部编码该次呈现帧号。截图请求期间逐帧记录状态，重试须使用图中对应的帧回执。独立 Game 先预热 120 帧，白帧实际可见后收取截图摘要，继续呈现一次场景并保持到观察器交回场景图摘要。离线校验核对两个摘要、两次确认间的唯一场景帧和正常关停。
+
+Game 消费图与部署入口位于当轮受管目录 `Run/Game`。重跑时只复用 `Graph/EditorEngine` 和 `Graph/GameEngine` 两个 Producer。旧 `Graph/Game` 中断现场不再参与构建，支持文件的身份保护保持不变。
+
+观察器仅在隔离图编入控件定位和 ImGui 合成输入、并排观察、受控重开及 Forge 第二场景失败。Editor 截图通过子进程、窗口号、图中实际呈现帧号和该帧回执关联。Linux 沿用 InteractiveEditor 的私有 Sway 和虚拟键盘，使用 1 倍输出及原生 PPM 取图。E 和 FaceSouth 使用两次独立 PIE 的固定步回放，实体设备需单列验收。原生路由及项目编辑交互执行 InteractiveEditor.cmake，双模式搬移及 Game 轨迹仍执行 OriginAssetTests.cmake 的 verifyGraphics 专项。

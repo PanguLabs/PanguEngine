@@ -66,4 +66,4 @@ Android 项目支持单个 NativeActivity 的启动、暂停、恢复和退出�
 
 iOS 项目 App 的 `main` 调用 `UIApplicationMain`。应用委托在主线程创建窗口和 Metal 视图、启动宿主和 GameEntry，再由 `CADisplayLink` 驱动 Application 的单帧逻辑。应用失活时暂停显示回调并解除绘制表面的挂接，恢复后在后续帧重新挂接。游戏请求结束、发生错误或收到应用终止回调时，依次关闭图形会话、停止 GameEntry、释放借用并关闭宿主。验证范围见[Apple 工具链](../foundation/apple-toolchain.md)。
 
-Modular 桌面产品 `PanguEditor` 与 `PanguGame` 从 `--project <Project.toml>` 选择项目，搬移后的 Game 包从程序旁的 `Project.run.json` 读取部署内容。Editor 激活项目游戏模块以及清单声明的编辑器模块；Game 仅激活游戏侧集合。项目的 GameEntry 在宿主作用域创建，Start 收到所选项目和场景，Frame 驱动图形会话，退出后宿主关闭。单体产品绑定链接时的静态 Catalog，直接运行项目可执行文件即可。
+Modular 桌面产品 `PanguEditor` 与 `PanguGame` 从 `--project <Project.toml>` 选择项目，搬移后的 Game 包从程序旁的 `ProjectRun.json` 读取部署内容。Editor 激活项目游戏模块以及清单声明的编辑器模块；Game 仅激活游戏侧集合。项目的 GameEntry 在宿主作用域创建，Start 收到所选项目和场景，Frame 驱动图形会话，退出后宿主关闭。单体产品绑定链接时的静态 Catalog，直接运行项目可执行文件即可。

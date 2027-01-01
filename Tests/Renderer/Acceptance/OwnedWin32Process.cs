@@ -91,6 +91,99 @@ namespace ObserverNative
             }
         }
 
+        // 只有正式编辑器预览允许派生工具。按映像绝对路径核实每个 PID，并与 Job 历史总数核对。
+        private System.Threading.Thread previewObserver;
+        private string previewFailure;
+        // 短命工具可能在两次枚举之间启动并退出。只订阅本次 Job，按新增通知逐个核验映像。
+        private SafeFileHandle port;
+        private uint verified;
+
+        public void ObservePreviewTools(string directory)
+        {
+            const int associateCompletionPort = 7;
+            const int newProcess = 6;
+            var allowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string file in new[] { "PanguBuildTool.exe", "PanguRenderAssetTool.exe", "ForgeAssetPipelineCmd.exe" })
+                allowed.Add(Path.GetFullPath(Path.Combine(directory, file)));
+            allowed.Add(Path.Combine(Environment.SystemDirectory, "conhost.exe"));
+            port = CreateIoCompletionPort(new IntPtr(-1), IntPtr.Zero, IntPtr.Zero, 1);
+            if (port.IsInvalid) throw NativeError("CreateIoCompletionPort");
+            var link = new JobNotifications { Key = new IntPtr(1), Port = port.DangerousGetHandle() };
+            if (!SetInformationJobObject(job, associateCompletionPort, ref link, Marshal.SizeOf(typeof(JobNotifications))))
+                throw NativeError("SetInformationJobObject");
+            int root = App.Id;
+            previewObserver = new System.Threading.Thread(delegate()
+            {
+                try
+                {
+                    while (true)
+                    {
+                        uint message;
+                        IntPtr key, data;
+                        if (!GetQueuedCompletionStatus(port, out message, out key, out data, UInt32.MaxValue))
+                            throw NativeError("GetQueuedCompletionStatus");
+                        if (key == IntPtr.Zero) return;
+                        if (message != newProcess) continue;
+                        int pid = data.ToInt32();
+                        if (pid != root)
+                        {
+                            using (var process = OpenProcess(QueryLimitedInformation, false, pid))
+                            {
+                                var path = new StringBuilder(1024);
+                                int size = path.Capacity;
+                                if (process.IsInvalid || !QueryFullProcessImageName(process, 0, path, ref size)
+                                    || !allowed.Contains(path.ToString()))
+                                    throw new InvalidOperationException("Unexpected preview process: " + pid + " " + path);
+                            }
+                        }
+                        ++verified;
+                    }
+                }
+                catch (Exception error) { previewFailure = error.Message; }
+            });
+            previewObserver.IsBackground = true;
+            previewObserver.Start();
+        }
+
+        private void StopObserving()
+        {
+            if (port == null) return;
+            try
+            {
+                if (previewObserver != null && previewObserver.IsAlive)
+                {
+                    if (!PostQueuedCompletionStatus(port, 0, IntPtr.Zero, IntPtr.Zero))
+                        throw NativeError("PostQueuedCompletionStatus");
+                    previewObserver.Join();
+                }
+            }
+            finally
+            {
+                port.Dispose();
+                port = null;
+            }
+        }
+
+        public void VerifyPreviewTools()
+        {
+            StopObserving();
+            if (previewFailure != null || verified != ProcessCount)
+                throw new InvalidOperationException("Preview job validation failed: " + previewFailure
+                    + " verified=" + verified + " total=" + ProcessCount);
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct JobNotifications { public IntPtr Key, Port; }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool SetInformationJobObject(SafeFileHandle job, int type, ref JobNotifications link, int length);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern SafeFileHandle CreateIoCompletionPort(IntPtr file, IntPtr existing, IntPtr key, uint threads);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetQueuedCompletionStatus(SafeFileHandle port, out uint message, out IntPtr key, out IntPtr data, uint timeout);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool PostQueuedCompletionStatus(SafeFileHandle port, uint message, IntPtr key, IntPtr data);
+
         public uint ValidateStartupMembers()
         {
             int[] ids = MemberIds();
@@ -249,7 +342,8 @@ namespace ObserverNative
 
         public void CloseJob()
         {
-            if (job != null) job.Dispose();
+            try { StopObserving(); }
+            finally { if (job != null) job.Dispose(); }
             if (App != null && !App.WaitForExit(15000))
                 throw new TimeoutException("Owned product did not exit after closing its job");
         }

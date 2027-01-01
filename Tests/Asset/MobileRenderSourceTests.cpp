@@ -82,7 +82,7 @@ Bundle MobileBundle(char pixel)
         Cbor({"PGMATERIAL", 1U, kMaterial, {kTexture, 0U, 7U, 0U, 0U, 0U}}),
         Json::array({Edge(kTexture, "Texture", true)}));
     add(kTexture, "Texture", "dds", "Wall.tex", texture);
-    files.AddCatalog("Project", "catalog.json", products, members);
+    files.AddCatalog("Project", "Catalog.json", products, members);
     return files;
 }
 

@@ -1,9 +1,29 @@
-#include "EditorPanels.h"
+#ifdef PG_EDITOR_ASSET_OBSERVATION
+#include <EditorAssetObservation.h>
+#else
+namespace pg::editor::observation
+{
+inline void Item(const auto&) {}
+} // namespace pg::editor::observation
+
+#endif
+#include "AssetBrowser.h"
+#include "AssetInspector.h"
 #include "EditorInput.h"
+#include "EditorPanels.h"
 #include "EditorPlatform.h"
 #include "EditorPlay.h"
+#include <AssetAnalysisTypes.h>
+#include <AssetEdits.h>
+#include <AssetIdentity.h>
+#include <AssetPath.h>
+#include <AssetRegistry.h>
+#include <AuthorProject.h>
+#include <AuthorReferences.h>
+#include <AuthorScene.h>
 #include <EditorAssetIndex.h>
 #include <PanguPlatform.h>
+#include <SceneBuiltinSchema.h>
 #include <SceneContent.h>
 #include <SceneContentTypes.h>
 #include <SceneDocumentSession.h>
@@ -13,8 +33,11 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <expected>
+#include <filesystem>
 #include <format>
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -29,6 +52,7 @@
 #include <optional>
 #include <print>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -123,6 +147,14 @@ void DrawMutedText(const char* text)
         return "Mesh";
     case AssetKind::kTexture:
         return "Texture";
+    case AssetKind::kInputMapping:
+        return "Input Mapping";
+    case AssetKind::kMaterial:
+        return "Material";
+    case AssetKind::kImportPreset:
+        return "Import Preset";
+    case AssetKind::kUnknown:
+        return "Unknown";
     }
     return "";
 }
@@ -150,7 +182,8 @@ void DrawMutedText(const char* text)
 }
 
 // ImGui 将 ### 解释为 ID 分隔符，资源键用可逆编码入栈，文本按原样绘制。
-[[nodiscard]] bool AssetRow(std::string_view key, const std::string& label, bool selected)
+[[nodiscard]] bool SelectAssetRow(std::string_view key, const std::string& label, bool selected,
+                                  bool doubleClick = true)
 {
     std::string id;
     for (const char character : key)
@@ -165,8 +198,8 @@ void DrawMutedText(const char* text)
         }
     }
     ImGui::PushID(id.c_str());
-    const bool pressed =
-        ImGui::Selectable("##Row", selected, ImGuiSelectableFlags_AllowDoubleClick, {0.0F, ImGui::GetTextLineHeight()});
+    const auto flags = doubleClick ? ImGuiSelectableFlags_AllowDoubleClick : ImGuiSelectableFlags_None;
+    const bool pressed = ImGui::Selectable("##Row", selected, flags, {0.0F, ImGui::GetTextLineHeight()});
     auto position = ImGui::GetItemRectMin();
     position.y += ImGui::GetStyle().ItemSpacing.y * 0.5F;
     ImGui::GetWindowDrawList()->AddText(position, ImGui::GetColorU32(ImGuiCol_Text), label.c_str());
@@ -195,6 +228,23 @@ void DrawMutedText(const char* text)
 
 [[nodiscard]] std::string DescribeEditFailure(const EditError& failure, std::string_view key)
 {
+    switch (failure.Reason)
+    {
+    case EditErrorReason::kDragExpired:
+        return "The asset index, scene or selection changed. Drag again.";
+    case EditErrorReason::kAssetChanged:
+        return "The asset identity, product or source changed. Refresh and drag again.";
+    case EditErrorReason::kAssetKindMismatch:
+        return "The asset kind does not match this field.";
+    case EditErrorReason::kAssetDomain:
+        return "The project domain or delivery policy does not allow this reference.";
+    case EditErrorReason::kAssetField:
+        return "The selected node no longer has this resource field.";
+    case EditErrorReason::kReadOnly:
+        return "The current scene is read-only.";
+    default:
+        break;
+    }
     if (failure.Content)
     {
         return scene::FormatContentIssue(*failure.Content, key);
@@ -205,7 +255,7 @@ void DrawMutedText(const char* text)
     }
     if (failure.Reason == EditErrorReason::kVersionChanged)
     {
-        return "The current scene source location changed.";
+        return "The scene source or project inputs changed.";
     }
     return std::format("Scene operation failed for {} (error {})", key, static_cast<unsigned>(failure.Reason));
 }
@@ -281,12 +331,14 @@ void ConfigureEditorDocking()
 }
 
 unsigned EditorPanels::Draw(const EditorAssetIndex& assets, SceneDocumentSession* documents,
-                            std::string_view previewDiagnostic, EditorPlay::State play, bool confirmClose)
+                            std::string_view previewDiagnostic, EditorPlay::State play, bool confirmClose,
+                            SceneWorkspace* emptyWorkspace)
 {
     const bool readOnly = play != EditorPlay::State::kEditing || confirmClose;
-    if (!SelectedAsset.empty() && assets.FindEntry(SelectedAsset) == nullptr)
+    const bool hadSelection = !SelectedAsset.Key.empty();
+    SelectedAsset.Refresh(assets);
+    if (hadSelection && SelectedAsset.Key.empty())
     {
-        SelectedAsset.clear();
         FirstAssetClick.reset();
         if (documents != nullptr)
         {
@@ -335,13 +387,13 @@ unsigned EditorPanels::Draw(const EditorAssetIndex& assets, SceneDocumentSession
 
     if (ImGui::Begin(kAssets))
     {
-        DrawAssets(assets, documents);
+        DrawAssets(assets, documents, readOnly);
     }
     ImGui::End();
 
     if (ImGui::Begin(kInspector))
     {
-        DrawInspector(assets, documents, readOnly);
+        DrawInspector(assets, documents, readOnly, emptyWorkspace);
     }
     else
     {
@@ -349,6 +401,16 @@ unsigned EditorPanels::Draw(const EditorAssetIndex& assets, SceneDocumentSession
     }
     ImGui::End();
 
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left) && Batch.DragToken() != 0)
+    {
+        const auto* payload = ImGui::GetDragDropPayload();
+        if (payload != nullptr && payload->IsDataType(kAssetPayload))
+        {
+            EditDiagnostic = "Drop on a resource field of the selected scene node.";
+            ImGui::SetWindowFocus(kAssets);
+        }
+        Batch.ArmDrag(std::nullopt);
+    }
     if (const auto* central = ImGui::DockBuilderGetCentralNode(dockspace); central != nullptr)
     {
         ImGui::SetNextWindowPos(central->Pos);
@@ -384,13 +446,14 @@ void EditorPanels::DrawToolbar(SceneDocumentSession* documents, EditorPlay::Stat
         return;
     }
     auto* workspace = documents != nullptr ? documents->Workspace() : nullptr;
-    const bool dirty = workspace != nullptr && workspace->IsDirty(documents->Root());
+    const bool dirty = documents != nullptr && documents->IsDirty();
     const bool editing = play == EditorPlay::State::kEditing;
     const bool canSave = dirty && editing && !confirmClose && !EditorPlatform::HasPreedit();
     // ImGui 在下一帧应用快捷键路由，文档干净时也要注册。
     const bool saveShortcut = SaveShortcut();
     ImGui::BeginDisabled(!canSave);
     const bool saveButton = ImGui::Button("Save");
+    observation::Item("Save");
     ImGui::EndDisabled();
     if (canSave && (saveShortcut || saveButton))
     {
@@ -406,6 +469,7 @@ void EditorPanels::DrawToolbar(SceneDocumentSession* documents, EditorPlay::Stat
             EditDiagnostic = DescribeEditFailure(undone.error(), documents->Key());
         }
     }
+    observation::Item("Undo");
     ImGui::EndDisabled();
     ImGui::SameLine();
     ImGui::BeginDisabled(workspace == nullptr || !workspace->CanRedo() || !editing || confirmClose);
@@ -417,6 +481,7 @@ void EditorPanels::DrawToolbar(SceneDocumentSession* documents, EditorPlay::Stat
             EditDiagnostic = DescribeEditFailure(redone.error(), documents->Key());
         }
     }
+    observation::Item("Redo");
     ImGui::EndDisabled();
     ImGui::SameLine();
     if (play == EditorPlay::State::kStopping)
@@ -430,12 +495,22 @@ void EditorPanels::DrawToolbar(SceneDocumentSession* documents, EditorPlay::Stat
         {
             PlayRequest = editing ? PlayAction::kStart : PlayAction::kStop;
         }
+        observation::Item(editing ? "Play" : "Stop");
+        if (editing && documents != nullptr && documents->Play() != nullptr &&
+            documents->Play()->AuthorIndex() != nullptr)
+        {
+            ImGui::SameLine();
+            if (ImGui::Button("Play with optional textures missing"))
+            {
+                PlayRequest = PlayAction::kAllowFallback;
+            }
+        }
         ImGui::EndDisabled();
     }
     if (workspace != nullptr)
     {
         ImGui::SameLine();
-        const auto title = std::format("{}{}", documents->Key(), workspace->IsDirty(documents->Root()) ? " *" : "");
+        const auto title = std::format("{}{}", documents->Key(), documents->IsDirty() ? " *" : "");
         ImGui::TextUnformatted(title.c_str());
     }
     ImGui::EndMainMenuBar();
@@ -548,7 +623,7 @@ void EditorPanels::DrawHierarchy(const scene::ObjectKey& parent, SceneDocumentSe
         {
             flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
         }
-        if (row.Target && documents.Selection() == key && SelectedAsset.empty())
+        if (row.Target && documents.Selection() == key && SelectedAsset.Key.empty())
         {
             flags |= ImGuiTreeNodeFlags_Selected;
         }
@@ -556,14 +631,17 @@ void EditorPanels::DrawHierarchy(const scene::ObjectKey& parent, SceneDocumentSe
         // Dear ImGui 的带独立 ID 树节点以 C 格式串接收显示名。
         // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg)
         const bool expanded = ImGui::TreeNodeEx(RowId(documents.Root(), key).c_str(), flags, "%s", row.Name.c_str());
+#ifdef PG_EDITOR_ASSET_OBSERVATION
+        observation::Item(RowId(documents.Root(), key));
+#endif
         if (row.Target && ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen())
         {
-            if (documents.Selection() != key || !SelectedAsset.empty())
+            if (documents.Selection() != key || !SelectedAsset.Key.empty())
             {
                 ActiveAxis.reset();
                 EditDiagnostic.clear();
             }
-            SelectedAsset.clear();
+            SelectedAsset = {};
             documents.Select(key);
         }
         if (expanded && !leaf)
@@ -573,16 +651,18 @@ void EditorPanels::DrawHierarchy(const scene::ObjectKey& parent, SceneDocumentSe
     }
 }
 
-void EditorPanels::DrawInspector(const EditorAssetIndex& assets, SceneDocumentSession* documents, bool readOnly)
+void EditorPanels::DrawInspector(const EditorAssetIndex& assets, SceneDocumentSession* documents, bool readOnly,
+                                 SceneWorkspace* emptyWorkspace)
 {
-    if (const auto* selectedAsset = assets.FindEntry(SelectedAsset))
+    if (const auto* selectedAsset = assets.FindEntry(SelectedAsset.Key))
     {
         ActiveAxis.reset();
         ImGui::TextUnformatted(AssetKindName(selectedAsset->Kind));
         DrawDiagnostic(selectedAsset->Key);
-        if (!selectedAsset->Exists)
+        if (assets.Author() != nullptr)
         {
-            DrawMutedText("Missing source file");
+            const auto* workspace = documents != nullptr ? documents->Workspace() : nullptr;
+            DrawSource(assets, *selectedAsset, workspace != nullptr ? workspace : emptyWorkspace);
         }
         return;
     }
@@ -602,6 +682,10 @@ void EditorPanels::DrawInspector(const EditorAssetIndex& assets, SceneDocumentSe
                 if (node != instance->Nodes.end())
                 {
                     DrawDiagnostic(node->Name);
+                    if (assets.Author() != nullptr)
+                    {
+                        DrawResourceFields(*documents, *node, readOnly);
+                    }
                     if (const auto position = SceneDocumentSession::LocalPosition(*node))
                     {
                         ImGui::PushID(RowId(documents->Root(), *selection).c_str());
@@ -618,6 +702,77 @@ void EditorPanels::DrawInspector(const EditorAssetIndex& assets, SceneDocumentSe
     }
     ActiveAxis.reset();
     DrawMutedText("Select a node or asset");
+}
+
+void EditorPanels::DrawResourceFields(SceneDocumentSession& documents, const scene::NodeRecipe& node, bool readOnly)
+{
+    const auto component =
+        std::ranges::find(node.Components, scene::kSceneRenderableComponent, &scene::ComponentRecipe::Id);
+    const auto& selection = documents.Selection();
+    if (component == node.Components.end() || !selection)
+    {
+        return;
+    }
+    ImGui::PushID(RowId(documents.Root(), *selection).c_str());
+    for (const auto& field : component->Fields)
+    {
+        const auto* resource = std::get_if<scene::ResourceKey>(&field.Data);
+        if (resource == nullptr || (field.Id != scene::kSceneMeshField && field.Id != scene::kSceneMaterialField))
+        {
+            continue;
+        }
+        ImGui::Button(field.Id == scene::kSceneMeshField ? "Mesh" : "Material", {-1, 0});
+        observation::Item(field.Id == scene::kSceneMeshField ? "Mesh" : "Material");
+        if (ImGui::BeginItemTooltip())
+        {
+            if (resource->Product)
+            {
+                const auto id = AuthorProduct(*resource->Product);
+                ImGui::TextUnformatted(std::format("{}:{}", asset_tools::FormatAssetId(id.Asset), id.SubId).c_str());
+            }
+            else
+            {
+                ImGui::TextUnformatted(resource->Value.c_str());
+            }
+            ImGui::EndTooltip();
+        }
+        if (ImGui::BeginDragDropTarget())
+        {
+            const auto* payload = ImGui::AcceptDragDropPayload(kAssetPayload);
+            if (payload != nullptr && payload->IsDelivery())
+            {
+                std::uint64_t token{};
+                if (payload->DataSize == sizeof(token))
+                {
+                    std::memcpy(&token, payload->Data, sizeof(token));
+                }
+                const auto drag = Batch.TakeDrag(token);
+                EditDiagnostic.clear();
+                if (!drag || readOnly)
+                {
+                    EditDiagnostic = readOnly ? "The current scene is read-only." : "This drag is no longer active.";
+                }
+                else
+                {
+                    const scene::FieldKey key{
+                        .Object = *selection,
+                        .Component = component->Id,
+                        .Field = field.Id,
+                    };
+                    if (const auto dropped = documents.DropAsset(*drag, key); !dropped)
+                    {
+                        EditDiagnostic = DescribeEditFailure(dropped.error(), documents.Key());
+                    }
+                }
+                ImGui::SetWindowFocus(EditDiagnostic.empty() ? kInspector : kAssets);
+#ifdef PG_EDITOR_ASSET_OBSERVATION
+                std::println("editor drop accepted={}", EditDiagnostic.empty());
+#endif
+            }
+            ImGui::EndDragDropTarget();
+        }
+    }
+    ImGui::PopID();
 }
 
 void EditorPanels::DrawPosition(SceneDocumentSession& documents, const scene::ResolvedTarget& target,
@@ -663,16 +818,591 @@ void EditorPanels::DrawPosition(SceneDocumentSession& documents, const scene::Re
     ActiveAxis = nextActive;
 }
 
-void EditorPanels::DrawAssets(const EditorAssetIndex& assets, SceneDocumentSession* documents)
+namespace
+{
+using asset_tools::AssetDomain;
+using asset_tools::AssetStatus;
+using Decision = AssetIdentityDecision;
+using Op = AssetEditOperation;
+
+constexpr std::array kDomains{"Engine", "Engine Plugin", "Project", "Project Plugin"};
+constexpr std::array kOperations{
+    "Import", "Move", "Duplicate", "Delete", "Move outside project", "Repair copy", "Create material",
+};
+constexpr std::array kDecisions{"", "as new", "restore metadata", "pair ID"};
+constexpr std::array kLayers{"Importer", "Project", "Preset", "Preset target", "Asset", "Asset target"};
+
+[[nodiscard]] bool Editable(const AssetRow& row)
+{
+    return row.Domain == AssetDomain::kProject && row.Key.starts_with("/Game/");
+}
+[[nodiscard]] bool NeedsDecision(const AssetRow& row)
+{
+    return Editable(row) && row.MissingSidecar && !row.Previous.IsValid() && row.Status == AssetStatus::kInvalid;
+}
+[[nodiscard]] const char* StatusName(const AssetRow& row)
+{
+    if (row.Status == AssetStatus::kConflict)
+    {
+        return "Conflict";
+    }
+    if (row.Status == AssetStatus::kValid)
+    {
+        return "Valid";
+    }
+    if (NeedsDecision(row))
+    {
+        return "Needs decision";
+    }
+    if (row.MissingSidecar && row.Previous.IsValid())
+    {
+        return "Restore metadata";
+    }
+    return "Invalid";
+}
+[[nodiscard]] std::filesystem::path UserPath(std::string_view text)
+{
+    return {std::u8string(text.begin(), text.end())};
+}
+} // namespace
+
+void EditorPanels::DrawEntry(const AssetEntry& entry, const std::string& label, SceneDocumentSession* documents)
+{
+    // 连续拖动同一资源也可能触发双击，不能在第二次按下时就切换 Inspector。
+    if (!SelectAssetRow(entry.Key, label, SelectedAsset.Key == entry.Key, entry.Kind == AssetKind::kScene))
+    {
+        return;
+    }
+    ActiveAxis.reset();
+    EditDiagnostic.clear();
+    if (entry.Kind == AssetKind::kScene && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+    {
+        // 单击反馈已有可能显示。打开请求期间恢复手势前的属性选择。
+        if (FirstAssetClick && FirstAssetClick->Key == entry.Key)
+        {
+            SelectedAsset = std::move(FirstAssetClick->PreviousAsset);
+            if (documents != nullptr)
+            {
+                documents->Select(std::move(FirstAssetClick->PreviousObject));
+            }
+        }
+        FirstAssetClick.reset();
+        OpenRequest = SceneOpenRequest{.Key = entry.Key, .Choice = DirtyChoice::kAsk};
+        return;
+    }
+    FirstAssetClick = AssetClick{
+        .Key = entry.Key,
+        .PreviousAsset = SelectedAsset,
+        .PreviousObject = documents != nullptr ? documents->Selection() : std::nullopt,
+    };
+    SelectedAsset = {.Key = entry.Key, .Id = entry.Id};
+}
+
+void EditorPanels::DrawSource(const EditorAssetIndex& assets, const AssetEntry& entry, const SceneWorkspace* workspace)
+{
+    if (entry.Id.IsValid())
+    {
+        DrawDiagnostic("ID " + asset_tools::FormatAssetId(entry.Id));
+        if (entry.Kind == AssetKind::kScene || entry.Kind == AssetKind::kPrefab ||
+            entry.Kind == AssetKind::kInputMapping)
+        {
+            DrawMutedText("Restart Play to apply changes.");
+        }
+        if (RuntimeAssets != nullptr && assets.Disk().Snapshot && ImGui::CollapsingHeader("Runtime assets"))
+        {
+            const auto* source = assets.Disk().Snapshot->FindSourceAt(entry.Key);
+            if (source != nullptr)
+            {
+                for (const auto& product : source->Analysis.Products)
+                {
+                    ImGui::PushID(&product);
+                    auto action = DrawAssetInspection(*RuntimeAssets, product.Id);
+                    ImGui::PopID();
+                    if (action.Locate)
+                    {
+                        const auto location = assets.Disk().Snapshot->FindSource(*action.Locate);
+                        if (location.size() == 1)
+                        {
+                            SelectedAsset = {.Key = location.front()->Analysis.Key, .Id = *action.Locate};
+                        }
+                    }
+                    if (action.Retry)
+                    {
+                        Inspection = std::move(action);
+                    }
+                }
+                if (source->Analysis.Products.empty())
+                {
+                    DrawMutedText("No runtime product");
+                }
+            }
+            if (entry.Kind == AssetKind::kMesh)
+            {
+                DrawMutedText("Stop Play before retrying a visible mesh update.");
+            }
+        }
+        for (const auto& location : assets.Author()->DefaultLocations(entry.Id))
+        {
+            DrawDiagnostic("Default " + location);
+        }
+    }
+    for (const auto& tag : entry.Tags)
+    {
+        DrawDiagnostic("Tag " + tag);
+    }
+    for (const auto& issue : entry.Issues)
+    {
+        DrawDiagnostic(std::format("{} {} {}", issue.Key, issue.Location, issue.Reason));
+    }
+    if (const auto& size = entry.EffectiveSettings.MaxSize)
+    {
+        ImGui::SeparatorText("Import settings");
+        DrawDiagnostic(std::format("maxSize = {} ({})", size->Value, kLayers.at(std::to_underlying(size->Layer))));
+        const auto* source = assets.Disk().Snapshot->FindSourceAt(entry.Key);
+        if (source != nullptr)
+        {
+            for (const auto& layer : source->Analysis.SettingsTrace)
+            {
+                DrawDiagnostic(std::format("{} {}  {}{}", kLayers.at(std::to_underlying(layer.Layer)), layer.Value,
+                                           layer.Key, layer.Location));
+            }
+        }
+    }
+    if (workspace == nullptr || !entry.Id.IsValid() || !ImGui::CollapsingHeader("References"))
+    {
+        return;
+    }
+    if (ReferenceKey != entry.Key || ReferenceEpoch != assets.Epoch() || ReferenceRevision != workspace->Revision())
+    {
+        ReferenceKey = entry.Key;
+        ReferenceEpoch = assets.Epoch();
+        ReferenceRevision = workspace->Revision();
+        auto uses = FindAuthorUses(assets, *workspace, entry.Id);
+        ReferencesKnown = uses.has_value();
+        References = uses ? std::move(*uses) : std::vector<AuthorUse>{};
+    }
+    if (!ReferencesKnown)
+    {
+        DrawMutedText("Reference check incomplete. Removal is blocked.");
+    }
+    else if (References.empty())
+    {
+        DrawMutedText("No references");
+    }
+    for (const auto& use : References)
+    {
+        DrawDiagnostic(std::format("{} {} {}", use.Memory ? "Workspace" : "Disk", use.Key, use.Location));
+    }
+}
+
+void EditorPanels::DrawImportDecision(const EditorAssetIndex& assets, const std::string& key, bool missing)
+{
+    const auto queue = [&](AssetIdentityDecision decision, scene::AssetId expected, std::filesystem::path file = {})
+    {
+        const AssetEdit edit{
+            .Operation = Op::kImport,
+            .Decision = decision,
+            .Source = key,
+            .Target = {},
+            .External = std::move(file),
+            .Expected = expected,
+        };
+        Batch.Queue(std::span{&edit, 1U}, assets);
+    };
+    const auto id = assets.PreviousIdentity(key);
+    if (missing && !id.IsValid() && ImGui::MenuItem("Import as new"))
+    {
+        queue(Decision::kNew, {});
+    }
+    if (id.IsValid())
+    {
+        DrawDiagnostic("Restore " + asset_tools::FormatAssetId(id));
+    }
+    else
+    {
+        EditorPlatform::InputText("##PairId", "Original ID", PairId);
+    }
+    const auto expected = id.IsValid() ? id : asset_tools::ParseAssetId(PairId.data()).value_or(scene::AssetId{});
+    EditorPlatform::InputText("##Sidecar", "Absolute .meta path", External);
+    if (ImGui::MenuItem("Restore from .meta", nullptr, false, expected.IsValid() && External.front() != '\0'))
+    {
+        queue(Decision::kRestore, expected, UserPath(External.data()));
+    }
+    if (missing && ImGui::MenuItem("Pair with original ID", nullptr, false, expected.IsValid()))
+    {
+        queue(Decision::kPair, expected);
+    }
+}
+
+void EditorPanels::DrawBatch(const EditorAssetIndex& assets, bool readOnly)
+{
+    if (!Batch.Pending().empty())
+    {
+        const auto& next = Batch.Pending().front();
+        DrawDiagnostic(std::format("{} pending   {} {}   {}   {}", Batch.Pending().size(),
+                                   kOperations.at(std::to_underlying(next.Operation)),
+                                   kDecisions.at(std::to_underlying(next.Decision)), next.Source, next.Target));
+        ImGui::BeginDisabled(readOnly);
+        if (Batch.AwaitingConfirmation())
+        {
+            const bool ready = Batch.ReadyToConfirm();
+            ImGui::BeginDisabled(!ready);
+            if (ImGui::Button("Confirm batch"))
+            {
+                Batch.Confirm();
+            }
+            observation::Item("Confirm batch");
+            ImGui::EndDisabled();
+            if (!ready)
+            {
+                ImGui::SameLine();
+                if (ImGui::Button("Mark remaining unknown sources as new"))
+                {
+                    std::vector<AssetEdit> decisions;
+                    for (const auto& edit : Batch.Pending())
+                    {
+                        if (edit.Operation == Op::kImport && edit.Decision == Decision::kUnknown &&
+                            !edit.Source.empty() && !edit.Expected.IsValid() &&
+                            !assets.PreviousIdentity(edit.Source).IsValid())
+                        {
+                            decisions.emplace_back(edit).Decision = Decision::kNew;
+                        }
+                    }
+                    Batch.Queue(decisions, assets);
+                }
+                DrawMutedText("Review pending items. Each source needs a decision.");
+            }
+        }
+        else if (!Batch.PathUses().empty())
+        {
+            for (const auto& use : Batch.PathUses())
+            {
+                DrawDiagnostic(std::format("Check {}  {}", use.Key, use.Location));
+            }
+            if (ImGui::Button("Confirm these paths") && !Batch.ConfirmPaths(Batch.PathUses()))
+            {
+                Batch.Cancel();
+            }
+        }
+        ImGui::EndDisabled();
+        if (ImGui::Button("Cancel pending"))
+        {
+            Batch.Cancel();
+        }
+        if (!Batch.Pending().empty() && ImGui::TreeNode("Review pending"))
+        {
+            int row{};
+            for (const auto& edit : Batch.Pending())
+            {
+                ImGui::PushID(row++);
+                if (Batch.AwaitingConfirmation() && edit.Operation == Op::kImport && !edit.Source.empty())
+                {
+                    ImGui::BeginDisabled(readOnly);
+                    if (ImGui::SmallButton("Change decision"))
+                    {
+                        PairId = {};
+                        External = {};
+                        ImGui::OpenPopup("Decision");
+                    }
+                    if (ImGui::BeginPopup("Decision"))
+                    {
+                        ImGui::TextUnformatted(edit.Source.c_str());
+                        const auto* entry = assets.FindEntry(edit.Source);
+                        const bool missing =
+                            entry != nullptr &&
+                            std::ranges::contains(entry->Issues, asset_tools::AssetIssueCategory::kMissingSidecar,
+                                                  &asset_tools::AssetIssue::Category);
+                        DrawImportDecision(assets, edit.Source, missing);
+                        ImGui::EndPopup();
+                    }
+                    ImGui::EndDisabled();
+                    ImGui::SameLine();
+                }
+                const auto* const choice = edit.Operation == Op::kImport && edit.Decision == Decision::kUnknown
+                                               ? "Undecided"
+                                               : kDecisions.at(std::to_underlying(edit.Decision));
+                DrawDiagnostic(std::format(
+                    "{} {}  {}  {}  {}  {}", kOperations.at(std::to_underlying(edit.Operation)), choice, edit.Source,
+                    edit.Target, edit.Expected.IsValid() ? asset_tools::FormatAssetId(edit.Expected) : std::string{},
+                    asset_tools::AssetPathUtf8(edit.External)));
+                ImGui::PopID();
+            }
+            ImGui::TreePop();
+        }
+    }
+    if (!Batch.Results().empty() &&
+        ImGui::TreeNode(std::format("Batch results ({})###BatchResults", Batch.Results().size()).c_str()))
+    {
+        for (const auto& result : Batch.Results())
+        {
+            DrawDiagnostic(std::format("{}   {}", result.Key, result.Reason));
+        }
+        ImGui::TreePop();
+    }
+}
+
+void EditorPanels::DrawAssetMenu(const EditorAssetIndex& assets, const AssetRow& row)
+{
+    if (!Editable(row))
+    {
+        DrawMutedText("Read only");
+        return;
+    }
+    if (ImGui::SmallButton("Actions"))
+    {
+        MenuEpoch = assets.Epoch();
+        MenuKey = row.Key;
+        PairId = {};
+        Target = {};
+        External = {};
+        ImGui::OpenPopup("Edit asset");
+    }
+#ifdef PG_EDITOR_ASSET_OBSERVATION
+    observation::Item("actions:" + row.Key);
+#endif
+    if (!ImGui::BeginPopup("Edit asset"))
+    {
+        return;
+    }
+    if (MenuEpoch != assets.Epoch() || MenuKey != row.Key)
+    {
+        ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+        return;
+    }
+    ImGui::TextUnformatted(row.Key.c_str());
+    const auto queue = [&](const char* label, AssetEdit edit)
+    {
+        if (ImGui::MenuItem(label))
+        {
+            Batch.Queue(std::span{&edit, 1U}, assets);
+        }
+        observation::Item(label);
+    };
+    if (row.Status == AssetStatus::kConflict)
+    {
+        queue("Assign new ID to this copy",
+              {.Operation = Op::kRepairCopy, .Source = row.Key, .Target = {}, .Expected = row.Id});
+    }
+    else if (row.Status == AssetStatus::kInvalid && (row.Kind == AssetKind::kTexture || row.Kind == AssetKind::kMesh))
+    {
+        DrawImportDecision(assets, row.Key, row.MissingSidecar);
+    }
+    else if (row.Status == AssetStatus::kValid)
+    {
+        EditorPlatform::InputText("##Target", "New /Game/... path", Target);
+        observation::Item("Target");
+        const auto destination = [&](Op op)
+        { return AssetEdit{.Operation = op, .Source = row.Key, .Target = Target.data(), .Expected = row.Id}; };
+        ImGui::BeginDisabled(Target.front() == '\0');
+        if (row.Kind == AssetKind::kTexture)
+        {
+            queue("Create base color material", destination(Op::kCreateMaterial));
+        }
+        queue("Move / rename", destination(Op::kMove));
+        queue("Duplicate", destination(Op::kCopy));
+        ImGui::EndDisabled();
+        queue("Delete", {.Operation = Op::kDelete, .Source = row.Key, .Target = {}, .Expected = row.Id});
+    }
+    else
+    {
+        DrawMutedText("Repair the source and refresh.");
+    }
+    ImGui::EndPopup();
+}
+
+void EditorPanels::DrawAuthorRows(const EditorAssetIndex& assets, SceneDocumentSession* documents, bool readOnly)
+{
+    ImGui::SameLine();
+    if (ImGui::Button("Filters"))
+    {
+        ImGui::OpenPopup("Asset filters");
+    }
+    if (ImGui::BeginPopup("Asset filters"))
+    {
+        ImGui::Combo("Kind", &KindFilter,
+                     "Any\0Unknown\0Scene\0Prefab\0Input mapping\0Material\0Import preset\0Mesh\0Texture\0");
+        ImGui::Combo("Status", &StatusFilter, "Any\0Valid\0Invalid\0Conflict\0");
+        ImGui::Combo("Domain", &DomainFilter, "Any\0Engine\0Engine Plugin\0Project\0Project Plugin\0");
+        EditorPlatform::InputText("##IdFilter", "Exact asset ID", IdFilter);
+        EditorPlatform::InputText("##TagFilter", "Tag", TagFilter);
+        if (ImGui::Button("Reset filters"))
+        {
+            KindFilter = 0;
+            StatusFilter = 0;
+            DomainFilter = 0;
+            IdFilter = {};
+            TagFilter = {};
+        }
+        ImGui::EndPopup();
+    }
+    AssetQuery query;
+    query.Name = Query.data();
+    if (KindFilter > 0)
+    {
+        query.Kind = static_cast<AssetKind>(KindFilter - 1);
+    }
+    if (StatusFilter > 0)
+    {
+        query.Status = static_cast<AssetStatus>(StatusFilter - 1);
+    }
+    if (DomainFilter > 0)
+    {
+        query.Domain = static_cast<AssetDomain>(DomainFilter - 1);
+    }
+    if (IdFilter.front() != '\0')
+    {
+        query.Id = asset_tools::ParseAssetId(IdFilter.data()).value_or(scene::AssetId{});
+    }
+    query.Tag = TagFilter.data();
+    if (RowEpoch != assets.Epoch() || query != Filter)
+    {
+        RowEpoch = assets.Epoch();
+        Filter = std::move(query);
+        AuthorRows = Filter.Id && !Filter.Id->IsValid() ? std::vector<AssetRow>{} : assets.SearchAuthor(Filter);
+    }
+    ImGui::SameLine();
+    const bool locked =
+        !Batch.Pending().empty() && (!Batch.AwaitingConfirmation() || Batch.Pending().front().Operation != Op::kImport);
+    ImGui::BeginDisabled(readOnly || locked);
+    if (ImGui::Button("Review missing metadata"))
+    {
+        std::vector<AssetEdit> edits;
+        for (const auto& row : AuthorRows)
+        {
+            if (Editable(row) && row.MissingSidecar && row.Status == AssetStatus::kInvalid)
+            {
+                edits.push_back({
+                    .Operation = Op::kImport,
+                    .Decision = Decision::kUnknown,
+                    .Source = row.Key,
+                    .Target = {},
+                    .Expected = row.Previous,
+                });
+            }
+        }
+        Batch.Queue(edits, assets);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Import file"))
+    {
+        External = {};
+        Target = {};
+        ImGui::OpenPopup("Import external");
+    }
+    observation::Item("Import file");
+    if (ImGui::BeginPopup("Import external"))
+    {
+        EditorPlatform::InputText("##From", "Absolute source path", External);
+        observation::Item("From");
+        EditorPlatform::InputText("##To", "New /Game/... path", Target);
+        observation::Item("To");
+        if (ImGui::MenuItem("Import as new"))
+        {
+            const std::array entry{
+                AssetEdit{
+                    .Operation = Op::kImport,
+                    .Decision = Decision::kNew,
+                    .Source = {},
+                    .Target = Target.data(),
+                    .External = UserPath(External.data()),
+                },
+            };
+            Batch.Queue(entry, assets);
+        }
+        observation::Item("Import as new");
+        ImGui::EndPopup();
+    }
+    ImGui::EndDisabled();
+    DrawBatch(assets, readOnly);
+    for (const auto& path : assets.RecoveryFiles())
+    {
+        DrawDiagnostic("Check recovery file " + asset_tools::AssetPathUtf8(path));
+    }
+    if (!assets.Disk().Issues.empty() && ImGui::TreeNode("Asset diagnostics"))
+    {
+        for (const auto& issue : assets.Disk().Issues)
+        {
+            DrawDiagnostic(std::format("{} {} {}", issue.Key, issue.Location, issue.Reason));
+        }
+        ImGui::TreePop();
+    }
+    if (AuthorRows.empty())
+    {
+        DrawMutedText("No matching assets");
+    }
+    if (!ImGui::BeginTable("Author assets", 5, ImGuiTableFlags_Resizable))
+    {
+        return;
+    }
+    ImGui::TableSetupColumn("Source");
+    ImGui::TableSetupColumn("Kind");
+    ImGui::TableSetupColumn("Domain");
+    ImGui::TableSetupColumn("Status");
+    ImGui::TableSetupColumn("Edit");
+    ImGui::TableHeadersRow();
+    ImGuiListClipper clipper;
+    clipper.Begin(static_cast<int>(AuthorRows.size()));
+    while (clipper.Step())
+    {
+        for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i)
+        {
+            const auto& row = AuthorRows.at(static_cast<std::size_t>(i));
+            ImGui::PushID(i);
+            ImGui::TableNextColumn();
+            DrawEntry(row, row.Key, documents);
+            observation::Item(row.Key);
+            if (documents != nullptr && !readOnly && ImGui::IsItemActivated())
+            {
+                Batch.ArmDrag(documents->BeginAssetDrag(row.Key));
+            }
+            if (const auto token = Batch.DragToken(); token != 0 && ImGui::BeginDragDropSource())
+            {
+                ImGui::SetDragDropPayload(kAssetPayload, &token, sizeof(token), ImGuiCond_Once);
+                ImGui::TextUnformatted(row.Key.c_str());
+                ImGui::EndDragDropSource();
+            }
+            else if (token == 0 && ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left))
+            {
+                if (readOnly)
+                {
+                    EditDiagnostic = "Refresh the index and return to edit mode before dragging.";
+                }
+                else
+                {
+                    EditDiagnostic = documents == nullptr || !documents->Root().IsValid()
+                                         ? "Open a scene before dragging."
+                                         : "This source has no valid, unique primary product.";
+                }
+            }
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(AssetKindName(row.Kind));
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(row.Domain ? kDomains.at(std::to_underlying(*row.Domain)) : "Unknown");
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(StatusName(row));
+            ImGui::TableNextColumn();
+            ImGui::BeginDisabled(readOnly || locked ||
+                                 (!Batch.Pending().empty() && row.Status != AssetStatus::kInvalid));
+            DrawAssetMenu(assets, row);
+            ImGui::EndDisabled();
+            ImGui::PopID();
+        }
+    }
+    ImGui::EndTable();
+}
+
+void EditorPanels::DrawAssets(const EditorAssetIndex& assets, SceneDocumentSession* documents, bool readOnly)
 {
     ImGui::SetNextItemWidth(235.0F * ImGui::GetStyle().FontScaleDpi);
     constexpr const char* kSearch = "##AssetSearch";
     // 预编辑不写入查询缓冲，ImGui 仍会把空字段的提示画在组合串下方。
     const bool composing = ImGui::GetActiveID() == ImGui::GetID(kSearch) && EditorPlatform::HasPreedit();
     EditorPlatform::InputText(kSearch, composing ? nullptr : "Search assets", Query);
+    observation::Item("AssetSearch");
     ImGui::SameLine();
     RefreshRequested |= ImGui::Button("Refresh");
-    if (const auto* selected = assets.FindEntry(SelectedAsset);
+    if (const auto* selected = assets.FindEntry(SelectedAsset.Key);
         selected != nullptr && selected->Kind == AssetKind::kScene)
     {
         ImGui::SameLine();
@@ -682,107 +1412,10 @@ void EditorPanels::DrawAssets(const EditorAssetIndex& assets, SceneDocumentSessi
         }
     }
     DrawDiagnostic(RefreshDiagnostic);
-    if (!assets.Issues().empty() && ImGui::CollapsingHeader("Asset diagnostics"))
+    if (assets.Author() != nullptr)
     {
-        for (const auto& issue : assets.Issues())
-        {
-            DrawDiagnostic(DescribeAssetIssue(issue));
-        }
-    }
-    const auto drawEntry = [&](const AssetEntry& entry, std::string_view name)
-    {
-        const auto label =
-            std::format("{}   {}{}", name, AssetKindName(entry.Kind), entry.Exists ? "" : " (Missing source file)");
-        if (!AssetRow(entry.Key, label, SelectedAsset == entry.Key))
-        {
-            return;
-        }
-        ActiveAxis.reset();
-        EditDiagnostic.clear();
-        if (entry.Kind == AssetKind::kScene && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
-        {
-            // 单击反馈已有可能显示。打开请求期间恢复手势前的属性选择。
-            if (FirstAssetClick && FirstAssetClick->Key == entry.Key)
-            {
-                SelectedAsset = std::move(FirstAssetClick->PreviousAsset);
-                if (documents != nullptr)
-                {
-                    documents->Select(std::move(FirstAssetClick->PreviousObject));
-                }
-            }
-            FirstAssetClick.reset();
-            OpenRequest = SceneOpenRequest{.Key = entry.Key, .Choice = DirtyChoice::kAsk};
-            return;
-        }
-        // 在单击实际改变所属资源之前记录属性选择。
-        FirstAssetClick = AssetClick{
-            .Key = entry.Key,
-            .PreviousAsset = SelectedAsset,
-            .PreviousObject = documents != nullptr ? documents->Selection() : std::nullopt,
-        };
-        SelectedAsset = entry.Key;
-    };
-    if (Query.front() != '\0')
-    {
-        if (CachedQuery != Query.data())
-        {
-            CachedQuery = Query.data();
-            SearchResults = assets.Search(CachedQuery);
-        }
-        if (SearchResults.empty())
-        {
-            DrawMutedText("No matching assets");
-        }
-        for (const auto& entry : SearchResults)
-        {
-            drawEntry(entry, entry.Key);
-        }
+        DrawAuthorRows(assets, documents, readOnly || assets.Disk().Stale);
         return;
-    }
-    if (!Directory.empty() && ImGui::Button("Up"))
-    {
-        const auto slash = Directory.find_last_of('/');
-        Directory = slash == std::string::npos ? "" : Directory.substr(0, slash);
-    }
-    if (!Directory.empty())
-    {
-        ImGui::SameLine();
-    }
-    const auto directoryLabel = Directory.empty() ? std::string{"Assets/"} : "Assets/" + Directory + '/';
-    ImGui::TextUnformatted(directoryLabel.c_str());
-    const auto prefix = Directory.empty() ? std::string{} : Directory + '/';
-    std::set<std::string_view> folders;
-    for (const auto& entry : assets.Entries())
-    {
-        if (!entry.Key.starts_with(prefix))
-        {
-            continue;
-        }
-        const auto relative = std::string_view{entry.Key}.substr(prefix.size());
-        const auto slash = relative.find('/');
-        if (slash != std::string_view::npos)
-        {
-            folders.insert(relative.substr(0, slash));
-        }
-    }
-    for (const auto folder : folders)
-    {
-        const auto label = std::string{folder} + '/';
-        if (AssetRow(prefix + label, label, false))
-        {
-            Directory = prefix + std::string{folder};
-        }
-    }
-    for (const auto& entry : assets.Entries())
-    {
-        if (entry.Key.starts_with(prefix))
-        {
-            const auto relative = std::string_view{entry.Key}.substr(prefix.size());
-            if (!relative.contains('/'))
-            {
-                drawEntry(entry, relative);
-            }
-        }
     }
     if (assets.Entries().empty())
     {
@@ -856,13 +1489,14 @@ void EditorPanels::ShowOpenResult(std::string_view key, const EditorOpenResult& 
     switch (result.State)
     {
     case EditorOpenState::kOpened:
+        ReferenceKey.clear();
         HierarchyRevision.reset();
         EditDiagnostic.clear();
         PlayDiagnostic.clear();
         [[fallthrough]];
     case EditorOpenState::kFocused:
         FocusScene = true;
-        SelectedAsset.clear();
+        SelectedAsset = {};
         ActiveAxis.reset();
         return;
     case EditorOpenState::kNeedsDecision:
@@ -896,6 +1530,7 @@ void EditorPanels::ShowOpenResult(std::string_view key, const EditorOpenResult& 
 bool EditorPanels::TakeRefreshRequest() noexcept { return std::exchange(RefreshRequested, false); }
 std::optional<SceneOpenRequest> EditorPanels::TakeOpenRequest() { return std::exchange(OpenRequest, std::nullopt); }
 std::optional<PlayAction> EditorPanels::TakePlayAction() { return std::exchange(PlayRequest, std::nullopt); }
+InspectorAction EditorPanels::TakeInspectorAction() { return std::exchange(Inspection, {}); }
 std::optional<DirtyChoice> EditorPanels::TakeCloseChoice() { return std::exchange(CloseChoice, std::nullopt); }
 
 void EditorPanels::ShowSaveResult(std::string_view key, const std::expected<void, EditorSaveError>& result)
@@ -913,14 +1548,15 @@ void EditorPanels::ShowSaveResult(std::string_view key, const std::expected<void
 void EditorPanels::ShowPlayDiagnostic(std::string diagnostic) { PlayDiagnostic = std::move(diagnostic); }
 void EditorPanels::ShowPlayConflict(const AssetIssue& issue) { PlayDiagnostic = DescribeAssetIssue(issue); }
 
-void EditorPanels::ShowRefreshResult(const std::expected<void, AssetIssue>& result)
+void EditorPanels::ShowAuthorError(std::string diagnostic)
 {
-    RefreshDiagnostic = result ? std::string{} : DescribeAssetIssue(result.error());
-    if (result)
-    {
-        CachedQuery.clear();
-        SearchResults.clear();
-        HierarchyRevision.reset();
-    }
+    RefreshDiagnostic = std::move(diagnostic);
+    Batch.Cancel();
+}
+
+void EditorPanels::ShowRefreshResult()
+{
+    RefreshDiagnostic.clear();
+    HierarchyRevision.reset();
 }
 } // namespace pg::editor

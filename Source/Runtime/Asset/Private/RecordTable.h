@@ -26,15 +26,7 @@ namespace pg::asset::detail
 {
 class LoadAttempt;
 class LoadGraph;
-enum class RecordState : std::uint8_t
-{
-    kUnloaded,
-    kLoading,
-    kReady,
-    kIdle,
-    kFailed,
-    kRetiring,
-};
+using RecordState = ResidencyState;
 
 struct RecordSnapshot
 {

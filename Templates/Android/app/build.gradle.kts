@@ -169,17 +169,6 @@ abstract class StageForgeAssets : DefaultTask() {
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val compiledShaders: DirectoryProperty
 
-    @get:Optional
-    @get:InputDirectory
-    @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val compiledAssets: DirectoryProperty
-
-    @get:Input
-    abstract val compiledAssetFiles: SetProperty<String>
-
-    @get:Input
-    abstract val inputSources: SetProperty<String>
-
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val projectAssets: ConfigurableFileCollection
@@ -218,16 +207,7 @@ abstract class StageForgeAssets : DefaultTask() {
             if (compiledShaders.isPresent) into("CompiledShaders") {
                 from(compiledShaders)
             }
-            for (member in compiledAssetFiles.get()) {
-                from(compiledAssets.file(member)) {
-                    into("CompiledAssets/" + member.substringBeforeLast('/'))
-                    rename { member.substringAfterLast('/') }
-                }
-            }
-            into("Assets") {
-                from(projectAssets)
-                exclude { it.relativePath.pathString in inputSources.get() }
-            }
+            into("Assets") { from(projectAssets) }
             into("Config") { from(projectConfig) }
         }
     }
@@ -457,26 +437,28 @@ val selectedProject = providers.gradleProperty("panguProject").orNull?.let {
     require(directory.resolve("Project.toml").isFile) { "Missing Project.toml in $directory" }
     directory
 }
-val panguAssetStageRequest = providers.gradleProperty("panguAssetStageRequest").orNull?.let {
+val explicitPolicy = providers.gradleProperty("panguAssetStageRequest").orNull?.let {
     val request = File(it)
     require(selectedProject != null && request.isAbsolute && request.isFile) {
         "panguAssetStageRequest requires panguProject and an absolute path to a Stage policy"
     }
     request.canonicalFile
 }
-val projectName = selectedProject?.let { directory ->
-    val manifest = directory.resolve("Project.toml")
-    val name = providers.exec {
-        commandLine(
-            "python", "-c",
-            "import pathlib, sys, tomllib; " +
-                "print(tomllib.loads(pathlib.Path(sys.argv[1]).read_text(encoding='utf-8'))['project']['name'])",
-            manifest.absolutePath,
-        )
-    }.standardOutput.asText.get().trim()
-    require(name.matches(Regex("[A-Za-z0-9_-]+"))) { "Invalid project.name in $manifest" }
-    name
+val projectSelection = selectedProject?.let { directory ->
+    val selection = providers.exec {
+        // 由 Gradle 报告构建工具的字段诊断，避免只显示 Python 进程退出码。
+        isIgnoreExitValue = true
+        commandLine("python", "-B", androidTemplate.file("gradle/project_cache.py").asFile,
+            "--describe", directory, panguLinkMode, explicitPolicy?.invariantSeparatorsPath.orEmpty())
+    }
+    check(selection.result.get().exitValue == 0) {
+        "Project selection failed for $directory: ${selection.standardError.asText.get().trim()}"
+    }
+    JsonSlurper().parseText(selection.standardOutput.asText.get()) as Map<*, *>
 }
+val projectName = projectSelection?.get("name") as String?
+val panguAssetStageRequest = (projectSelection?.get("assetPolicy") as String?)?.let { File(it) }
+val selectionKey = projectSelection?.get("cacheKey") as String? ?: ""
 val projectApplicationId = projectName?.let { name ->
     val segment = name.lowercase().replace('-', '_')
     "org.panguengine.${if (segment.first().isLetter()) segment else "p_$segment"}"
@@ -495,7 +477,7 @@ for (oldSceneOption in listOf("panguIndexedMesh", "panguMeshTransform")) {
 val gradleBuildRoot = if (selectedProject == null) engine.dir("Build/Android/Tests/PresentationCheck/Gradle/$panguLinkMode")
     else layout.projectDirectory.dir(selectedProject.resolve("Build/Android/Gradle/$panguLinkMode").absolutePath)
 // Gradle 在读取构建脚本前打开任务历史。校验它的真实位置也覆盖 IDE、gradle.properties 和直接 Gradle 调用。
-val expectedCache = gradleBuildRoot.dir("GradleCache").asFile.canonicalFile
+val expectedCache = gradleBuildRoot.dir("GradleCache").asFile.resolve(selectionKey).canonicalFile
 val defaultCache = androidTemplate.dir(".gradle").asFile.canonicalFile
 val activeCache = gradle.startParameter.projectCacheDir?.canonicalFile ?: defaultCache
 val defaultStudioFixture = selectedProject == null && panguLinkMode == "Monolithic"
@@ -575,12 +557,17 @@ androidComponents.onVariants { variant ->
     if (selectedProject != null) {
         checkNotNull(variant.externalNativeBuild).arguments.add("-DPANGU_ANDROID_ASSET_ROOT:PATH=${nativeShaderRoot.asFile.invariantSeparatorsPath}")
         checkNotNull(variant.externalNativeBuild).arguments.add(
-            "-DPANGU_ASSET_STAGE_REQUEST:FILEPATH=${panguAssetStageRequest?.invariantSeparatorsPath.orEmpty()}")
+            "-DPANGU_ASSET_STAGE_REQUEST:FILEPATH=${explicitPolicy?.invariantSeparatorsPath.orEmpty()}")
+        checkNotNull(variant.externalNativeBuild).arguments.add(
+            "-DPANGU_ANDROID_SELECTED_POLICY:STRING=${panguAssetStageRequest?.invariantSeparatorsPath.orEmpty()}")
     }
+    val assetSelection = "$selectionKey/${variant.name}"
     val producer = panguAssetStageRequest?.let { policy ->
         val artifacts = variant.artifacts as ArtifactsImpl
         tasks.register<ProduceAssetStage>(variant.computeTaskName("produce", "AssetStage")) {
             dependsOn(variant.artifacts.get(SingleArtifact.MERGED_NATIVE_LIBS))
+            inputs.property("panguAssetSelection", assetSelection)
+            inputs.file(checkNotNull(selectedProject).resolve("Project.toml"))
             this.policy.fileValue(policy)
             graph.set(nativeShaderRoot.file("Graph.json"))
             nativeConfig.set(nativeShaderRoot.file("Android.json"))
@@ -595,28 +582,30 @@ androidComponents.onVariants { variant ->
     val bundleFingerprint = handoffFile?.map { file ->
         StageHandoff(file.asFile).members.filterNot(BundleMember::native).map { "${it.path} ${it.size} ${it.sha256}" }
     }
+    // 无策略工程没有 Stage 成员表。保留磁盘实际拼写，使仅大小写变化也能使合并索引失效。
+    val rawNames = if (handoffFile == null && selectedProject != null) {
+        providers.provider {
+            listOf("Assets", "Config").flatMap { root ->
+                selectedProject.resolve(root).walkTopDown().filter { it.isFile }
+                    .map { it.relativeTo(selectedProject).invariantSeparatorsPath }.toList()
+            }.sorted()
+        }
+    } else null
     val stageForgeAssets = tasks.register<StageForgeAssets>(variant.computeTaskName("stage", "ForgeAssets")) {
         // 合并原生库的产物依赖该变体的 CMake 目标，后者同时生成着色器。
         dependsOn(variant.artifacts.get(SingleArtifact.MERGED_NATIVE_LIBS))
+        inputs.property("panguAssetSelection", assetSelection)
         pathStatement.set(androidTemplate.file("PathStatement.txt"))
         gpuData.set(forge.file("Common_3/OS/Android/android_gpu.data"))
         gpuConfig.set(androidTemplate.file("GPUCfg/gpu.cfg"))
-        compiledAssetFiles.convention(emptySet())
-        inputSources.convention(emptySet())
         if (handoffFile != null) {
             handoff.set(handoffFile)
             this.bundleInputs.from(bundleInputs)
         } else if (selectedProject != null) {
-            inputSources.set(providers.fileContents(nativeShaderRoot.file("InputSources.txt")).asText.map {
-                it.lineSequence().filter(String::isNotEmpty).toSet()
-            })
+            inputs.property("panguRawNames", checkNotNull(rawNames))
             projectAssets.from(selectedProject.resolve("Assets"))
             projectConfig.from(selectedProject.resolve("Config"))
             compiledShaders.set(layout.dir(providers.fileContents(nativeShaderRoot.file("ShaderRoot.txt")).asText.map { file(it) }))
-            compiledAssets.set(layout.dir(providers.fileContents(nativeShaderRoot.file("AssetRoot.txt")).asText.map { file(it) }))
-            compiledAssetFiles.set(providers.fileContents(nativeShaderRoot.file("AssetFiles.txt")).asText.map {
-                it.lineSequence().filter(String::isNotEmpty).toSet()
-            })
         }
         outputDirectory.set(layout.buildDirectory.dir("generated/forgeAssets/${variant.name}"))
     }
@@ -630,11 +619,11 @@ androidComponents.onVariants { variant ->
             "package${variant.name.replaceFirstChar(Char::uppercaseChar)}",
         )
         tasks.matching { it.name in assetConsumers }.configureEach {
+            inputs.property("panguAssetSelection", assetSelection)
             if (bundleFingerprint != null) {
                 inputs.property("panguAssetStageFiles", bundleFingerprint)
             } else {
-                inputs.property("panguCompiledAssetFiles", stageForgeAssets.flatMap { it.compiledAssetFiles })
-                inputs.property("panguInputSourceFiles", stageForgeAssets.flatMap { it.inputSources })
+                inputs.property("panguRawNames", checkNotNull(rawNames))
             }
         }
     }

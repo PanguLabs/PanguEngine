@@ -71,7 +71,7 @@ TEST(Document, RoundTripsOrphanAndIdentity)
 TEST(Document, LocatesDuplicateIdentity)
 {
     const auto decoded = DecodeDocument(R"({
-        "version":1,"kind":"scene","asset":"123456789abcdef00000000000000001",
+        "version":2,"kind":"scene","asset":"123456789abcdef00000000000000001",
         "nodes":[
             {"id":"00000000000000000000000000000007","name":"A","parent":null,"components":[]},
             {"id":"00000000000000000000000000000007","name":"B","parent":null,"components":[]}
@@ -88,7 +88,7 @@ TEST(Document, LocatesDuplicateIdentity)
 TEST(Document, LocatesInvalidRootKind)
 {
     const auto decoded = DecodeDocument(R"({
-        "version":1,"kind":"world","asset":"123456789abcdef00000000000000001",
+        "version":2,"kind":"world","asset":"123456789abcdef00000000000000001",
         "nodes":[],"placements":[],"overrides":[]
     })");
     ASSERT_FALSE(decoded.has_value());
@@ -121,7 +121,7 @@ TEST(Document, LocatesDamagedTypedPayload)
     EXPECT_EQ(encoded.error().Path, "/nodes/0/components/0/fields/0/value/json");
 
     const auto decoded = DecodeDocument(R"({
-        "version":1,"kind":"scene","asset":"123456789abcdef00000000000000001",
+        "version":2,"kind":"scene","asset":"123456789abcdef00000000000000001",
         "nodes":[{
             "id":"00000000000000000000000000000007","name":"Bridge","parent":null,"components":[{
                 "id":"00000000000000000000000000000009","fields":[{
@@ -139,7 +139,7 @@ TEST(Document, LocatesDamagedTypedPayload)
 TEST(Document, LocatesDuplicateJsonKeys)
 {
     const auto root = DecodeDocument(R"({
-        "version":1,"kind":"scene",
+        "version":2,"kind":"scene",
         "asset":"123456789abcdef00000000000000001",
         "asset":"00000000000000000000000000000002",
         "nodes":[],"placements":[],"overrides":[]
@@ -149,7 +149,7 @@ TEST(Document, LocatesDuplicateJsonKeys)
     EXPECT_EQ(root.error().Path, "/asset");
 
     const auto nested = DecodeDocument(R"({
-        "version":1,"kind":"scene","asset":"123456789abcdef00000000000000001",
+        "version":2,"kind":"scene","asset":"123456789abcdef00000000000000001",
         "nodes":[{"id":"00000000000000000000000000000007","name":"Bridge","parent":null,"components":[]},{
             "name":"Engine","parent":null,"components":[],
             "id":"00000000000000000000000000000006",
@@ -165,7 +165,7 @@ TEST(Document, LocatesDuplicateJsonKeys)
 TEST(Document, RetainsReferencePlacementPathWhenTargetNodeIsInvalid)
 {
     const auto decoded = DecodeDocument(R"({
-        "version":1,"kind":"scene","asset":"123456789abcdef00000000000000001",
+        "version":2,"kind":"scene","asset":"123456789abcdef00000000000000001",
         "nodes":[{
             "id":"00000000000000000000000000000007","name":"Bridge","parent":null,"components":[{
                 "id":"00000000000000000000000000000009","fields":[{
@@ -200,7 +200,7 @@ TEST(Document, RetainsReferencePlacementPathWhenTargetNodeIsInvalid)
 TEST(Document, RetainsOverridePlacementPathWhenTargetNodeIsInvalid)
 {
     const auto decoded = DecodeDocument(R"({
-        "version":1,"kind":"scene","asset":"123456789abcdef00000000000000001",
+        "version":2,"kind":"scene","asset":"123456789abcdef00000000000000001",
         "nodes":[],"placements":[{
             "id":"00000000000000000000000000000003",
             "asset":"00000000000000000000000000000002","kind":"prefab","parent":null
