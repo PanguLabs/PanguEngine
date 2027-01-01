@@ -1,10 +1,10 @@
 # PanguEngine 设计文档索引
 
 > 状态：维护中（Index）
-> 更新：2026-12-29
+> 更新：2027-01-01
 > 约定：文档文件名使用英文 kebab-case，正文中文优先，专业术语可使用英文。
 
-[六个专项规格与验收范围](../docs/superpowers/specs/2026-12-25-asset-system-design.md#专项导航与交付目标) · 2026-12-26 完成决策整理，尚未实施。
+[资产系统首版](runtime/assets.md)已完成阶段 0–6，阶段 7、8 暂缓。详见[六个专项规格](../docs/superpowers/specs/2026-12-25-asset-system-design.md#专项导航与交付目标)和[阶段路线图](../docs/superpowers/specs/2026-12-25-asset-system-design.md#专项依赖与验收范围)。
 
 ## 如何阅读
 
@@ -66,7 +66,7 @@
 - [IO System](runtime/io-system.md) 负责同步与异步整块读取、优先级和取消。
 - [资产编辑器](runtime/asset-editor.md) 负责导入、预览、更新和诊断。
 
-- [资产系统](runtime/assets.md)（Partially Frozen）已确定源资产身份、自动发现、多产品身份及构建、运行时与分发的混合寻址。同一 EngineHost 内的 World 共享资产管理器及稳定资产记录。具体 Cook 流程和目录格式仍为草案。
+- [资产系统](runtime/assets.md)（Partially Frozen）已接入自动发现、内建 Cook、Catalog v1 和 Stage 发布。同一 EngineHost 内的 World 共享资产管理器及稳定资产记录。
 
 - [平台无关输入与动作映射](runtime/input.md) 记录模拟步借用、会话寿命、映射加载及部署校验。
 - [桌面窗口与宿主](runtime/window.md) 记录 Windows 窗口请求、输入路由、权限和恢复顺序。

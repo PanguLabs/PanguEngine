@@ -1,6 +1,8 @@
 # 资产系统
 
-> Partially Frozen · 2026-12-29 · [资产域与 Cook](../decisions/0041-asset-domains-and-cook.md)、[加载与驻留](../decisions/0042-asset-loading-and-residency.md)已确认。阶段 3 提供 Catalog v1、原子发布、平台包和固定启动来源。
+> Partially Frozen · 2027-01-01 · [资产域与 Cook](../decisions/0041-asset-domains-and-cook.md)、[加载与驻留](../decisions/0042-asset-loading-and-residency.md)已确认。
+
+**首版基线**　阶段 0–6 已完成（Completed），对应 `main` 提交 `b806e281`。各平台的验收范围见[阶段六交接](../../docs/superpowers/plans/2026-12-30-asset-stage-six.md#阶段六交接)。阶段 7、8 暂缓（Deferred），保留现有扩展边界、设计提案与验收要求。出现实际项目需求或可测量的性能瓶颈时，按[阶段路线图](../../docs/superpowers/specs/2026-12-25-asset-system-design.md#专项依赖与验收范围)重新评审相关扩展。
 
 阶段 1 的磁盘扫描、产品声明、域检查、依赖图、诊断和可重建分析缓存已接入宿主工具与桌面编辑器的内部适配。阶段 2 已接入通用 DDC 和显式内建 Cook，交接复核通过的分域产品候选、成员表和工具侧输入清单。阶段 3 将同轮校验后的候选分域发布，桌面 Game 和移动包共用固定启动来源。阶段 4 已接入共享 CPU 产品、整块调度与宿主安全点更新。阶段 5 已在 OriginGame 隔离副本中接入 Renderer 上传、更新和设备恢复。阶段 6 已接入编辑器工作区视图和正式项目。资产配置由项目策略提供，Game 不从历史表或作者源恢复缺失的发布入口。[阶段 6 实施记录](../../docs/superpowers/plans/2026-12-30-asset-stage-six.md#执行记录) · [阶段 5 验收记录](../../docs/superpowers/plans/2026-12-29-asset-stage-five.md#执行记录) · [阶段 4 验收与交接](../../docs/superpowers/plans/2026-12-28-asset-stage-four.md#验收记录与交接) · [阶段 3 验收与交接](../../docs/superpowers/plans/2026-12-27-asset-stage-three.md#验收记录与交接) · [阶段 2 验收](../../docs/superpowers/plans/2026-12-27-asset-stage-two.md#阶段验收记录) · [AssetTools](../../Source/Developer/AssetTools/README.md) · [阶段 1 验收](../../docs/superpowers/plans/2026-12-26-asset-stage-one.md)
 

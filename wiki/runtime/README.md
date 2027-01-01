@@ -1,10 +1,10 @@
 # Pangu Runtime 功能领域
 
 > 状态：Partially Frozen（选型确定；各模块接口与集成仍需独立规范）
-> 更新：2026-11-21
+> 更新：2027-01-01
 > 说明：**Runtime 不是统一 Subsystem 基类或额外生命周期层级**；遵循 [ADR-0003](../decisions/0003-no-subsystem-service-context.md) 和 [Service 架构](../core/service.md)。
 
-[资产系统](assets.md)（Partially Frozen）已确定源资产身份存储、自动发现、多产品身份、混合寻址和 EngineHost 内共享资产管理的规则，统一目录尚未实现。
+[资产系统](assets.md)（Partially Frozen）首版已接入 Catalog v1、整块读取和 EngineHost 内共享的资产管理器。桌面 Game 和移动包从 Stage 发布入口加载产品。
 
 配套规范包括[任务调度](../core/task-system.md)、[派生数据缓存](../foundation/derived-data-cache.md)、[块读取](io-system.md)、[资产编辑器](asset-editor.md)和[正式发行](../foundation/shipping.md)。
 

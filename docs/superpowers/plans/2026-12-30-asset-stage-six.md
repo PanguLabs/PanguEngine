@@ -710,8 +710,10 @@ Windows 宿主，Xiaomi 23127PN0CC（Android 16、arm64、Adreno 750）。复核
 | Apple | macOS 两种 Game 和 Editor、iOS 两种 Game 编译通过。iOS 校验脚本修正后验证原 App 与链接清单。只报告编译、链接及宿主检查。 |
 | 最后测试源码 | `93da4fb3`（tree `0150c0b33ae3ca2fdbf86a206819348e437d1f80`）仅调整反序列化测试，Windows 和 Linux 各 13/13 通过。clang-format、目标编译数据库 clang-tidy 通过，保留条件编译下的未使用头文件及既有初始化提示。 |
 
-首轮全量与后续复验分列。所有已发现失败都有通过的复验证据，没有在最后一棵树上重复执行全量。各项耗时、重试和未测范围见上文。收尾前对比 `main...HEAD`，评审重点与残余风险见首轮全量记录。任务 17 由 `b89d7db2` 实施，任务 18 的检查器和规范分别为 `ff7802d7` 与 `b73e7990`。本阶段未合并或推送。
+首轮全量与后续复验分列。所有已发现失败都有通过的复验证据，没有在最后一棵树上重复执行全量。各项耗时、重试和未测范围见上文。收尾前对比 `main...HEAD`，评审重点与残余风险见首轮全量记录。任务 17 由 `b89d7db2` 实施，任务 18 的检查器和规范分别为 `ff7802d7` 与 `b73e7990`。
 
-**下一阶段**　保留 v1 升级工具、历史拒收与回滚夹具。接入真实 DLC 挂载和插件工具进程时，按 [T09 回归要求](../../../Tests/README.md#平台验证与验收记录)复验第二来源、跨域身份、更新分组、预算、释放和关闭。可先运行 `ctest --preset windows-full --no-tests=error -R 'AssetUpdate[.]|RenderUpdate[.]|EditorStage[.]|PreviewQueue[.]|PlaySnapshot[.]'`。现有模拟来源和重复测试不覆盖真实 DLC 挂载。
+**合并与交接**　2027-01-01，阶段六已完成（Completed）。分支末次提交 `0aae4417` 与合入 `main` 的 `b806e281` 具有相同的 Git tree。阶段 0–6 构成首版基线。合并前已删除旧登记、v1 升级工具及专属夹具，统一场景定义和发布文件命名，补回 Forge 混合图元的数值断言。上表保留原验收时的提交与平台范围。
+
+**后续扩展**　阶段 7、8 暂缓（Deferred），[阶段路线图](../specs/2026-12-25-asset-system-design.md#后续扩展的启动条件)记录重新评审的条件。接入真实 DLC 挂载时，按 [T09 回归要求](../../../Tests/README.md#平台验证与验收记录)复验第二来源、跨域身份、更新分组、预算、释放和关闭。可先运行 `ctest --preset windows-full --no-tests=error -R 'AssetUpdate[.]|RenderUpdate[.]|EditorStage[.]|PreviewQueue[.]|PlaySnapshot[.]'`。现有模拟来源和重复测试不覆盖真实 DLC 挂载。
 
 **收尾**　验收摘要已在 `e4429578` 归档。全部构建和验收进程退出后核对本计划 SDD 目录，4330 个条目中无目录链接、受跟踪文件或运行依赖。仅清理了 `.superpowers/sdd/2026-12-30-asset-stage-six/` 并复核目录不存在，正式测试与构建产物保留。
