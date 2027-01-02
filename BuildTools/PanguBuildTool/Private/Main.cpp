@@ -1,3 +1,4 @@
+#include "Affected/Command.h"
 #include "BuildLayout.h"
 #include "BuiltinCookCommand.h"
 #include "PathEncoding.h"
@@ -249,6 +250,10 @@ int main(int argc, char** argv)
     if (argc >= 2)
     {
         const auto command = PathToUtf8(arguments.at(1));
+        if (command == "affected-tests")
+        {
+            return pg::build::affected::RunAffectedTests(std::span(arguments).subspan(2));
+        }
         if (command == "recover-ios-receipt")
         {
             if (argc != 3)

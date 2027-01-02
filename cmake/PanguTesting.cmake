@@ -1,5 +1,8 @@
 include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/Testing/TestWorkDirectory.cmake")
+if(NOT "$ENV{PANGU_AFFECTED_RUN_ID}" STREQUAL "")
+    include("${CMAKE_CURRENT_LIST_DIR}/Testing/AffectedGraph.cmake")
+endif()
 
 function(_pangu_test_artifact_root output graph)
     if(CMAKE_CROSSCOMPILING)
@@ -147,6 +150,11 @@ function(pangu_test_build_dependencies)
         message(FATAL_ERROR "pangu_test_build_dependencies requires TIER fast|precommit|full and TARGETS")
     endif()
     _pangu_test_targets("${arg_TIER}" "${arg_AREA}" FALSE ${arg_TARGETS})
+    if(COMMAND _pangu_affected_add_row)
+        _pangu_affected_target_array(buildTargets arg_TARGETS)
+        _pangu_affected_add_row(PANGU_AFFECTED_BUILD_DEPENDENCIES
+            "{\"area\":\"${arg_AREA}\",\"tier\":\"${arg_TIER}\",\"buildTargets\":${buildTargets}}")
+    endif()
 endfunction()
 
 function(_pangu_write_test_areas)
@@ -155,6 +163,9 @@ function(_pangu_write_test_areas)
     list(SORT entries)
     list(JOIN entries "\n" content)
     file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/PanguTestAreas.txt" CONTENT "@content@\n" @ONLY)
+    if(COMMAND _pangu_write_affected_registrations)
+        _pangu_write_affected_registrations()
+    endif()
 endfunction()
 
 function(_pangu_test_target_suffix slug output)
@@ -249,6 +260,9 @@ function(pangu_register_gtest)
     _pangu_test_metadata(arg)
     _pangu_claim_test(target "${arg_TARGET}")
     _pangu_test_targets("${arg_TIER}" "${arg_AREA}" TRUE "${arg_TARGET}")
+    if(COMMAND _pangu_record_affected_test)
+        _pangu_record_affected_test(target "${arg_TARGET}")
+    endif()
     if(NOT TARGET PanguTestDiscovery)
         add_custom_target(PanguTestDiscovery)
     endif()
@@ -296,12 +310,13 @@ function(pangu_register_gtest)
 endfunction()
 
 function(pangu_register_test)
+    # 非空 INPUTS 配合 INPUTS_COMPLETE 声明 COMMAND 中无法静态还原的输入已全部列出。
     cmake_parse_arguments(
         PARSE_ARGV 0
         arg
-        ""
+        "INPUTS_COMPLETE"
         "NAME;BOUNDARY;AREA;TIER;PROCESSORS;TIMEOUT"
-        "COMMAND;BUILD_TARGETS;TYPES;REQUIRES"
+        "COMMAND;BUILD_TARGETS;INPUTS;TYPES;REQUIRES"
     )
     if(arg_UNPARSED_ARGUMENTS OR arg_KEYWORDS_MISSING_VALUES OR NOT arg_NAME OR NOT arg_COMMAND)
         message(FATAL_ERROR "pangu_register_test requires NAME, COMMAND and valid arguments")
@@ -312,6 +327,9 @@ function(pangu_register_test)
     _pangu_test_metadata(arg)
     _pangu_claim_test(name "${arg_NAME}")
     _pangu_test_targets("${arg_TIER}" "${arg_AREA}" TRUE ${arg_BUILD_TARGETS})
+    if(COMMAND _pangu_record_affected_test)
+        _pangu_record_affected_test(name "${arg_NAME}")
+    endif()
     _pangu_prepare_test_directory(work "${PANGU_TEST_ARTIFACT_ROOT}" "${arg_NAME}")
     add_test(NAME "${arg_NAME}" COMMAND ${arg_COMMAND})
     set_tests_properties(

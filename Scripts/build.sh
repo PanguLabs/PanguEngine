@@ -28,6 +28,7 @@ benchmarks    Linux/macOS       构建当前配置的全部基准，不自动采
   --kind Editor|Game                  桌面默认 Editor，Monolithic 与 iOS 默认 Game
   --jobs <正整数>                      可选构建并行数，省略时沿用现有 Preset/环境
   --area <领域[,领域...]>             按领域构建并运行 fast/precommit/full
+  --affected [--base <提交>]           按 Git 变更选择 fast/precommit 的领域
   --list-areas                       配置并列出当前桌面测试领域
   --fresh                             显式请求 cmake --fresh 重新配置
   --dry-run                           只显示命令，不检查工具链或执行构建
@@ -54,6 +55,11 @@ fail() {
     exit 2
 }
 
+affected_error() {
+    printf '错误：%s\n' "$*" >&2
+    exit 1
+}
+
 case "$(uname -s)" in
     Linux) host_platform=linux ;;
     Darwin) host_platform=macos ;;
@@ -73,6 +79,8 @@ areas=
 list_areas=0
 fresh=0
 dry_run=0
+affected=0
+base=
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -84,7 +92,8 @@ while [ "$#" -gt 0 ]; do
             shift 2 ;;
         --fresh) fresh=1; shift ;;
         --dry-run) dry_run=1; shift ;;
-        --action|--platform|--config|--link-mode|--target|--jobs|--project|--kind)
+        --affected) affected=1; shift ;;
+        --action|--platform|--config|--link-mode|--target|--jobs|--project|--kind|--base)
             option=$1
             [ "$#" -ge 2 ] && [ -n "$2" ] && [[ $2 != -* ]] || fail "$option 需要参数值"
             case "$option" in
@@ -98,6 +107,10 @@ while [ "$#" -gt 0 ]; do
                 --project) project=$2 ;;
                 --kind) kind=$2 ;;
                 --jobs) jobs=$2 ;;
+                --base)
+                    [[ $2 =~ [^[:space:]] ]] || fail '--base 需要参数值'
+                    [ -z "$base" ] || fail '只能指定一个 --base'
+                    base=$2 ;;
             esac
             shift 2 ;;
         -*) fail "未知选项 $1" ;;
@@ -126,6 +139,10 @@ if [ "$list_areas" -eq 1 ]; then
 fi
 if [ -n "$areas" ]; then
     case "$action" in fast|precommit|full) ;; *) fail '--area 仅用于 fast/precommit/full' ;; esac
+fi
+[ -z "$base" ] || [ "$affected" -eq 1 ] || fail '--base 需要 --affected'
+if [ "$affected" -eq 1 ]; then
+    case "$action" in fast|precommit) ;; *) fail '--affected 仅用于桌面 fast/precommit' ;; esac
 fi
 if [ "$action" = help ]; then usage; exit 0; fi
 
@@ -161,6 +178,28 @@ case "$platform" in
     ios) preset=ios-arm64; build_root=$HOME/PanguEngineBuild/iOS ;;
 esac
 
+if [ "$affected" -eq 1 ]; then
+    if [ -n "$areas" ]; then
+        IFS=, read -r -a manual <<< "$areas"
+        areas=
+        for area in "${manual[@]}"; do
+            [[ ,$areas, == *",$area,"* ]] || areas=${areas:+$areas,}$area
+        done
+    fi
+    source "$source_root/Scripts/affected-git.sh"
+    snapshot_args=("$source_root" "$action")
+    [ -z "$base" ] || snapshot_args+=("$base")
+    snapshot=$(get_affected_snapshot "${snapshot_args[@]}") || exit 1
+    docs_only=0
+    test_affected_docs_only "$source_root" "$snapshot" || docs_only=$?
+    [ "$docs_only" -le 1 ] || exit 1
+    print_affected_snapshot_summary "$action" "$snapshot"
+    if [ "$docs_only" -eq 0 ] && [ -z "$areas" ]; then
+        printf 'skip | 无变更或只有普通文档变更\n'
+        exit 0
+    fi
+fi
+
 run() {
     printf '> '
     printf '%q ' "$@"
@@ -173,9 +212,11 @@ run() {
     elapsed=${elapsed/,/.}
     if [ "$1" = ctest ]; then
         local python
+        local report_args=("--areas=$areas")
+        if [ "$affected" -eq 1 ]; then report_args+=(--selection "$affected_report"); fi
         if ! IFS= read -r python < "$graph/PanguTestPython.txt" ||
            ! "$python" -B "$source_root/Scripts/test-performance.py" "$junit" "$platform" "$action" \
-                "$config" "$kind" "$link_mode" "$code" "$configure_time" "$build_time" "$elapsed" "--areas=$areas"; then
+                "$config" "$kind" "$link_mode" "$code" "$configure_time" "$build_time" "$elapsed" "${report_args[@]}"; then
             printf '警告：测试性能报告生成失败\n' >&2
         fi
     elif [ "$2" = --build ]; then
@@ -227,14 +268,101 @@ explicit_product_graph=0
 if [ "$mobile" -eq 1 ] || [ "$config" != Release ] || [ "$kind" = Game ]; then
     explicit_product_graph=1
 fi
+if [ "$affected" -eq 1 ]; then
+    analyzer="$graph/BuildTools/PanguBuildTool/PanguBuildTool"
+    analysis_args=(affected-tests --manifest "$graph/Affected/Manifest.json" --tier "$action"
+        --platform "$platform" --config "$config" --kind "$kind" --mode "$link_mode")
+    [ -z "$areas" ] || analysis_args+=(--area "$areas")
+    if [ "$dry_run" -eq 1 ]; then
+        if [ "$fresh" -eq 1 ] || [ ! -x "$analyzer" ]; then
+            printf 'fallback | 预览 %s 完整层级：请求 Fresh 或缺少宿主分析器；手选领域尚未验证\n' "$action"
+            exit 0
+        fi
+        analysis_args+=(--preview)
+    else
+        run_id="$(date +%s)-$$-$RANDOM-$RANDOM"
+        affected_report="$graph/Affected/$run_id.json"
+        [ ! -e "$affected_report" ] && [ ! -L "$affected_report" ] || affected_error '本次影响决定路径已存在'
+        trap 'rm -f -- "$affected_report" || :' EXIT
+        launcher_args+=("-DaffectedRunId=$run_id")
+        analysis_args+=(--run-id "$run_id" --report "$affected_report")
+    fi
+fi
 configure_args=("${launcher_args[@]}"
     -P "$source_root/cmake/ConfigureEngineRoot.cmake" -- "${configure_args[@]}"
     "-DPANGU_TARGET_KIND=$kind" -B "$graph")
 
 printf '源码：%s\n构建：%s；%s / %s / %s；操作 %s\n' "$source_root" "$graph" "$config" "$kind" "$link_mode" "$action"
 cd -- "$source_root"
-run cmake "${configure_args[@]}"
-if [ "$list_areas" -eq 1 ] || [ -n "$areas" ]; then
+if [ "$affected" -eq 0 ] || [ "$dry_run" -eq 0 ]; then run cmake "${configure_args[@]}"; fi
+if [ "$affected" -eq 1 ]; then
+    if [ "$dry_run" -eq 0 ]; then
+        current=$(get_affected_snapshot "${snapshot_args[@]}") || exit 1
+        [ "$snapshot" = "$current" ] || affected_error '配置期间 Git 快照已变化，请重试'
+    fi
+    # 保留最后一个换行，并转换 Bash 命令替换会丢弃的 NUL，使正则拒绝它。
+    control=$(printf '%s\n' "$snapshot" | "$analyzer" "${analysis_args[@]}" | tr '\000' '\001' && printf '.') || exit "$?"
+    [[ $control == *$'\n.' ]] || affected_error '影响分析器的控制行缺少终止换行'
+    control=${control%$'\n.'}
+    control=${control%$'\r'}
+    slug='[a-z0-9][a-z0-9-]*'
+    target_pattern='[a-zA-Z0-9_.+-]+'
+    selected_pattern="^v1\|selected\|($slug(,$slug)*)\|($target_pattern(,$target_pattern)*)$"
+    if [[ $control =~ $selected_pattern ]]; then
+        selection_mode=selected
+        selected=${BASH_REMATCH[1]}
+        reported_targets=${BASH_REMATCH[3]}
+    elif [ "$control" = 'v1|fallback||' ]; then
+        selection_mode=fallback
+        selected=
+        reported_targets=
+    else
+        affected_error '影响分析器的控制行无效'
+    fi
+    if [ "$dry_run" -eq 0 ]; then
+        IFS= read -r python < "$graph/PanguTestPython.txt" || affected_error '缺少配置的 Python 路径'
+        IFS=$'\t' read -r version branch head strategy base_oid <<< "${snapshot%%$'\n'*}"
+        "$python" -B "$source_root/Scripts/affected_decision.py" "$affected_report" "$run_id" "$control" \
+            "$action" "$platform" "$config" "$kind" "$link_mode" "$branch" "$head" "$strategy" "$base_oid" \
+            "${snapshot##*$'\t'}" "--manual=$areas" || affected_error '影响决定验证失败'
+    fi
+
+    # 回退仍校验手选领域，但整层构建和发现均不使用局部限制。
+    areas_to_validate=${selected:-$areas}
+    if [ "$selection_mode" = selected ] && [ -n "$areas" ]; then
+        IFS=, read -r -a manual <<< "$areas"
+        for area in "${manual[@]}"; do
+            [[ ,$selected, == *",$area,"* ]] || affected_error "影响决定缺少手选领域 $area"
+        done
+    fi
+    if [ -n "$areas_to_validate" ] && { [ "$dry_run" -eq 0 ] || [ "$selection_mode" = selected ]; }; then
+        catalog="$graph/PanguTestAreas.txt"
+        IFS=, read -r -a requested <<< "$areas_to_validate"
+        area_targets=()
+        seen_areas=,
+        unmatched=,$reported_targets,
+        for area in "${requested[@]}"; do
+            [[ $seen_areas != *",$area,"* ]] || affected_error "影响决定重复选择领域 $area"
+            seen_areas+="$area,"
+            entry=$(awk -v area="$area" -v tier="$action" '
+                $1==area && $2==tier {sub(/\r$/, ""); print}
+            ' "$catalog")
+            entry_pattern="^$area $action ($target_pattern)$"
+            [[ $entry =~ $entry_pattern ]] || affected_error "测试领域目录缺少唯一的目标 [$area $action]"
+            area_target=${BASH_REMATCH[1]}
+            if [ "$selection_mode" = selected ]; then
+                [[ $unmatched == *",$area_target,"* ]] || affected_error '影响分析器的目标与测试领域目录不一致'
+                unmatched=${unmatched/",$area_target,"/,}
+            fi
+            area_targets+=("$area_target")
+        done
+        [ "$selection_mode" != selected ] || [ "$unmatched" = , ] ||
+            affected_error '影响分析器的目标与测试领域目录不一致'
+    fi
+    areas=$selected
+    printf '%s | %s\n' "$selection_mode" "${areas:-$action}"
+    [ "$dry_run" -eq 0 ] || exit 0
+elif [ "$list_areas" -eq 1 ] || [ -n "$areas" ]; then
     catalog="$graph/PanguTestAreas.txt"
     if [ "$list_areas" -eq 1 ]; then
         run awk '!seen[$1]++ {print $1}' "$catalog"
@@ -269,6 +397,8 @@ if [ "$test_action" -eq 1 ]; then
     junit="$graph/PanguTest-$$-$RANDOM-$RANDOM.xml"
     if [ -n "$areas" ]; then
         PANGU_CTEST_SELECTION="$action,$areas" run ctest "${test_args[@]}" -L "^area[.](${areas//,/|})$" --output-junit "$junit"
+    elif [ "$affected" -eq 1 ]; then
+        (unset PANGU_CTEST_SELECTION; run ctest "${test_args[@]}" --output-junit "$junit")
     else
         run ctest "${test_args[@]}" --output-junit "$junit"
     fi

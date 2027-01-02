@@ -34,6 +34,7 @@ benchmarks    Windows           构建当前配置的全部基准，不自动采
   -Kind Editor|Game                   桌面默认 Editor，Monolithic 与 Android 默认 Game
   -Jobs <正整数>                      可选构建并行数，省略时沿用现有 Preset/环境
   -Area <领域[,领域...]>             按领域构建并运行 fast/precommit/full
+  -Affected [-Base <提交>]            按 Git 变更选择 fast/precommit 的领域
   -ListAreas                         配置并列出当前桌面测试领域
   -Fresh                              显式请求 cmake --fresh 重新配置
   -DryRun                             只显示命令，不检查工具链或执行构建
@@ -67,6 +68,8 @@ $areas = @()
 $listAreas = $false
 $fresh = $false
 $dryRun = $false
+$affected = $false
+$base = ''
 
 for ($index = 0; $index -lt $args.Count; ++$index) {
     $argument = [string] $args[$index]
@@ -83,7 +86,8 @@ for ($index = 0; $index -lt $args.Count; ++$index) {
         }
         '-fresh' { $fresh = $true }
         '-dryrun' { $dryRun = $true }
-        { $_ -in '-action', '-platform', '-config', '-linkmode', '-target', '-jobs', '-project', '-kind' } {
+        '-affected' { $affected = $true }
+        { $_ -in '-action', '-platform', '-config', '-linkmode', '-target', '-jobs', '-project', '-kind', '-base' } {
             $option = $_
             ++$index
             if ($index -ge $args.Count -or [string]::IsNullOrWhiteSpace([string] $args[$index]) -or
@@ -104,6 +108,10 @@ for ($index = 0; $index -lt $args.Count; ++$index) {
                 '-project' { $projectManifest = $value }
                 '-kind' { $targetKind = $value }
                 '-jobs' { $jobs = $value }
+                '-base' {
+                    if ($base) { Stop-Usage '只能指定一个 -Base' }
+                    $base = $value
+                }
             }
         }
         default {
@@ -133,6 +141,8 @@ if ($listAreas) {
     $action = 'list-areas'
 }
 if ($areas.Count -and $action -notin 'fast','precommit','full') { Stop-Usage '-Area 仅用于 fast/precommit/full' }
+if ($base -and !$affected) { Stop-Usage '-Base 需要 -Affected' }
+if ($affected -and $action -notin 'fast','precommit') { Stop-Usage '-Affected 仅用于桌面 fast/precommit' }
 if ($action -eq 'help') { Show-Usage; exit 0 }
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
     Stop-Usage '此入口需要 Windows 宿主，Linux/macOS 请使用 build.sh'
@@ -167,8 +177,10 @@ $phaseTimes = @{}
 function Write-TestPerformance([int] $TestExitCode) {
     try {
         $python = Get-Content -LiteralPath (Join-Path $graph 'PanguTestPython.txt') -Encoding UTF8 -TotalCount 1
+        $reportArguments = @("--areas=$($areas -join ',')")
+        if ($affected) { $reportArguments += @('--selection', $affectedReport) }
         & $python -B (Join-Path $PSScriptRoot 'test-performance.py') $junit $platform $action $config $targetKind $linkMode `
-            $TestExitCode $phaseTimes.configure $phaseTimes.build $phaseTimes.test "--areas=$($areas -join ',')"
+            $TestExitCode $phaseTimes.configure $phaseTimes.build $phaseTimes.test @reportArguments
         if ($LASTEXITCODE -ne 0) { Write-Warning '测试性能报告生成失败' }
     }
     catch { Write-Warning "无法生成测试性能报告：$($_.Exception.Message)" }
@@ -195,7 +207,39 @@ function Invoke-BuildCommand([string] $Tool, [string[]] $CommandArguments) {
 
 $graphMutex = $null
 $ownsGraphMutex = $false
+$affectedReport = ''
 try {
+    if ($affected) {
+        . (Join-Path $PSScriptRoot 'affected-git.ps1')
+        $snapshotArguments = @{ Root = $sourceRoot; Tier = $action }
+        if ($base) { $snapshotArguments.Base = $base }
+        $snapshot = @(Get-AffectedSnapshot @snapshotArguments)
+        $docsOnly = Test-AffectedDocsOnly $sourceRoot $snapshot
+        Write-AffectedSnapshotSummary $action $snapshot
+        if ($docsOnly -and !$areas.Count) {
+            Write-Host 'skip | 无变更或只有普通文档变更'
+            exit 0
+        }
+        $affectedDirectory = Join-Path $graph 'Affected'
+        $analyzer = Join-Path $graph 'BuildTools/PanguBuildTool/PanguBuildTool.exe'
+        $analysisManifest = Join-Path $affectedDirectory 'Manifest.json'
+        $analysisArguments = @('affected-tests', '--manifest', $analysisManifest, '--tier', $action,
+            '--platform', $platform, '--config', $config, '--kind', $targetKind, '--mode', $linkMode)
+        if ($areas.Count) { $analysisArguments += @('--area', ($areas -join ',')) }
+        if ($dryRun) {
+            if ($fresh -or !(Test-Path -LiteralPath $analyzer -PathType Leaf)) {
+                Write-Host "fallback | 预览 $action 完整层级：请求 Fresh 或缺少宿主分析器；手选领域尚未验证"
+                exit 0
+            }
+            $analysisArguments += '--preview'
+        } else {
+            $runId = [Guid]::NewGuid().ToString('N')
+            $decisionPath = Join-Path $affectedDirectory "$runId.json"
+            if (Test-Path -LiteralPath $decisionPath) { throw '本次影响决定路径已存在' }
+            $affectedReport = $decisionPath
+            $analysisArguments += @('--run-id', $runId, '--report', $affectedReport)
+        }
+    }
     if (!$mobile -and !$dryRun -and $action -ne 'benchmarks') {
         $graphRoot = [IO.Path]::GetFullPath($graph).ToUpperInvariant()
         $sha = [Security.Cryptography.SHA256]::Create()
@@ -232,6 +276,7 @@ try {
     $launcherArguments = @("-DplatformRoot=$buildRoot", "-Dkind=$targetKind", "-Dmode=$linkMode", "-Dconfig=$config")
     if ($testGraph) { $launcherArguments += '-DtestGraph=ON' }
     elseif ($action -eq 'benchmarks') { $launcherArguments += @('-DbenchmarkGraph=ON', "-Djobs=$jobs") }
+    if ($affected -and !$dryRun) { $launcherArguments += "-DaffectedRunId=$runId" }
     $configureArguments = $launcherArguments + @('-P', (Join-Path $sourceRoot 'cmake/ConfigureEngineRoot.cmake'), '--') +
         $configureArguments + @("-DPANGU_TARGET_KIND=$targetKind", '-B', $graph)
 
@@ -239,8 +284,65 @@ try {
     Write-Host "构建：$graph；$config / $targetKind / $linkMode；操作 $action"
     Push-Location -LiteralPath $sourceRoot
     try {
-        Invoke-BuildCommand cmake $configureArguments
-        if ($listAreas -or $areas.Count) {
+        if (!$affected -or !$dryRun) { Invoke-BuildCommand cmake $configureArguments }
+        if ($affected) {
+            if (!$dryRun) {
+                $current = @(Get-AffectedSnapshot @snapshotArguments)
+                if (($current -join "`n") -cne ($snapshot -join "`n")) {
+                    throw '配置期间 Git 快照已变化，请重试'
+                }
+            }
+            $control = @($snapshot | & $analyzer @analysisArguments)
+            $code = $LASTEXITCODE
+            if ($code -ne 0) { exit $code }
+            $slug = '[a-z0-9][a-z0-9-]*'
+            $buildTarget = '[a-zA-Z0-9_.+-]+'
+            if ($control.Count -ne 1 -or
+                $control[0] -cnotmatch "^v1\|(fallback\|\||selected\|($slug(?:,$slug)*)\|($buildTarget(?:,$buildTarget)*))$") {
+                throw '影响分析器的控制行无效'
+            }
+            $fields = $control[0].Split('|')
+            $selectionMode = $fields[1]
+            $selected = @()
+            $reportedTargets = @()
+            if ($selectionMode -eq 'selected') {
+                $selected = $fields[2].Split(',')
+                $reportedTargets = $fields[3].Split(',')
+                foreach ($area in $areas) {
+                    if ($area -cnotin $selected) { throw "影响决定缺少手选领域 $area" }
+                }
+            }
+            if (!$dryRun) {
+                $python = Get-Content -LiteralPath (Join-Path $graph 'PanguTestPython.txt') -Encoding UTF8 -TotalCount 1
+                $header = $snapshot[0] -split "`t"
+                $count = ($snapshot[-1] -split "`t")[1]
+                & $python -B (Join-Path $PSScriptRoot 'affected_decision.py') $affectedReport $runId $control[0] `
+                    $action $platform $config $targetKind $linkMode $header[1] $header[2] $header[3] $header[4] $count `
+                    "--manual=$($areas -join ',')"
+                if ($LASTEXITCODE -ne 0) { throw '影响决定验证失败' }
+            }
+            $areasToValidate = if ($selectionMode -eq 'selected') { $selected } else { $areas }
+            if ($areasToValidate -and (!$dryRun -or $selectionMode -eq 'selected')) {
+                $entries = Get-Content -LiteralPath (Join-Path $graph 'PanguTestAreas.txt') -Encoding UTF8
+                $areaTargets = @(foreach ($area in $areasToValidate) {
+                    $entry = @($entries | Where-Object { $_.StartsWith("$area $action ", [StringComparison]::Ordinal) })
+                    if ($entry.Count -ne 1 -or $entry[0] -cnotmatch "^$area $action ($buildTarget)$") {
+                        throw "测试领域目录缺少唯一的目标 [$area $action]"
+                    }
+                    $Matches[1]
+                })
+                if ($selectionMode -eq 'selected' -and
+                    (@($selected | Sort-Object -Unique).Count -ne $selected.Count -or
+                    $areaTargets.Count -ne $reportedTargets.Count -or
+                    (Compare-Object $areaTargets $reportedTargets -CaseSensitive))) {
+                    throw '影响分析器的目标与测试领域目录不一致'
+                }
+            }
+            Write-Host "$selectionMode | $(if ($selected.Count) { $selected -join ',' } else { $action })"
+            $areas = $selected
+            if ($dryRun) { exit 0 }
+        }
+        if (!$affected -and ($listAreas -or $areas.Count)) {
             $catalog = Join-Path $graph 'PanguTestAreas.txt'
             if (!$dryRun) { $entries = Get-Content -LiteralPath $catalog -Encoding UTF8 }
             if ($listAreas) {
@@ -273,11 +375,11 @@ try {
         if ($testAction) {
             $testArguments = @('--preset', "$preset-$action")
             $junit = Join-Path $graph "PanguTest-$([Guid]::NewGuid()).xml"
-            if ($areas.Count) {
-                $testArguments += @('-L', ('^area[.](' + ($areas -join '|') + ')$'))
+            if ($affected -or $areas.Count) {
+                if ($areas.Count) { $testArguments += @('-L', ('^area[.](' + ($areas -join '|') + ')$')) }
                 $previousSelection = $env:PANGU_CTEST_SELECTION
                 try {
-                    $env:PANGU_CTEST_SELECTION = "$action," + ($areas -join ',')
+                    $env:PANGU_CTEST_SELECTION = if ($areas.Count) { "$action," + ($areas -join ',') } else { $null }
                     Invoke-BuildCommand ctest ($testArguments + @('--output-junit', $junit))
                 }
                 finally { $env:PANGU_CTEST_SELECTION = $previousSelection }
@@ -291,6 +393,7 @@ catch {
     exit 1
 }
 finally {
+    if ($affectedReport) { Remove-Item -LiteralPath $affectedReport -ErrorAction SilentlyContinue }
     if ($ownsGraphMutex) { $graphMutex.ReleaseMutex() }
     if ($graphMutex) { $graphMutex.Dispose() }
 }

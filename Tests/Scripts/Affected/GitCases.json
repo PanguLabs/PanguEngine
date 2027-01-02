@@ -1,0 +1,9 @@
+﻿{
+  "branch": "topic",
+  "committed": "分支",
+  "staged": "已暂存 a",
+  "modified": "修改",
+  "untracked": "新文件",
+  "newline": "line\nbreak",
+  "invalidBases": ["", "--all", "HEAD..HEAD", "HEAD...HEAD", "missing", "HEAD^{tree}", "HEAD:修改"]
+}

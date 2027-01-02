@@ -62,7 +62,8 @@ file(
         "${stubs}"
         "${PANGU_TEST_ROOT}/caller"
 )
-file(COPY "${script}" "${PANGU_SOURCE_ROOT}/Scripts/test-performance.py" DESTINATION "${fixture}/Scripts")
+file(COPY "${script}" "${PANGU_SOURCE_ROOT}/Scripts/test-performance.py"
+    "${PANGU_SOURCE_ROOT}/Scripts/affected_decision.py" DESTINATION "${fixture}/Scripts")
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 execute_process(COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_LIST_DIR}/TestPerformance.py"
     "${fixture}/Scripts/test-performance.py" "${PANGU_TEST_ROOT}" COMMAND_ERROR_IS_FATAL ANY)
@@ -128,13 +129,12 @@ exit /b 0
 ]=]
     )
     file(
-        WRITE "${stubs}/ctest.cmd"
-        [=[@echo off
-echo test>>"%PANGU_STUB_LOG%"
-if "%~3"=="--output-junit" copy /y "%PANGU_STUB_XML%" "%~4" >nul
-if "%~5"=="--output-junit" copy /y "%PANGU_STUB_XML%" "%~6" >nul
-if "%PANGU_STUB_FAIL%"=="test" exit /b 37
-exit /b 0
+        WRITE "${stubs}/ctest.ps1"
+        [=[Add-Content -LiteralPath $env:PANGU_STUB_LOG -Value 'test'
+$junitIndex = [Array]::IndexOf($args, '--output-junit')
+if ($junitIndex -ge 0) { Copy-Item -LiteralPath $env:PANGU_STUB_XML -Destination $args[$junitIndex + 1] -Force }
+if ($env:PANGU_STUB_FAIL -eq 'test') { exit 37 }
+exit 0
 ]=]
     )
 else()
@@ -639,9 +639,13 @@ endforeach()
 if(CMAKE_HOST_WIN32)
     set(areaFlag -Area)
     set(listFlag -ListAreas)
+    set(affectedFlag -Affected)
+    set(baseFlag -Base)
 else()
     set(areaFlag --area)
     set(listFlag --list-areas)
+    set(affectedFlag --affected)
+    set(baseFlag --base)
 endif()
 file(WRITE "${graph}/PanguTestAreas.txt"
     "ecs fast PanguTestsFastAreaEcs\necs full PanguTestsFullAreaEcs\n"
@@ -656,6 +660,10 @@ _pangu_run_build_script(2 fast "${areaFlag}" "ecs,")
 _pangu_run_build_script(2 fast "${areaFlag}" "ecs|build")
 _pangu_run_build_script(2 build "${areaFlag}" ecs)
 _pangu_run_build_script(2 fast "${listFlag}")
+_pangu_run_build_script(2 full "${affectedFlag}")
+_pangu_run_build_script(2 fast "${baseFlag}" HEAD)
+_pangu_run_build_script(2 fast "${affectedFlag}" "${baseFlag}" HEAD "${baseFlag}" HEAD)
+_pangu_run_build_script(2 "${listFlag}" "${affectedFlag}")
 file(STRINGS "${log}" calls REGEX "^(build|test)$")
 if(calls)
     message(FATAL_ERROR "Listing or invalid selection started a build/test: ${calls}")
@@ -667,12 +675,7 @@ string(JSON area GET "${report}" scope areas 0)
 if(NOT area STREQUAL "scene-graph")
     message(FATAL_ERROR "Area selection missing in performance report")
 endif()
-# Windows 的 .cmd 替身会把正则里的 | 解释成管道。多选命令在该平台只预览。
-if(CMAKE_HOST_WIN32)
-    _pangu_run_build_script(0 fast "${areaFlag}" "ecs,scene-graph" "${dry}")
-else()
-    _pangu_run_build_script(0 fast "${areaFlag}" "ecs,scene-graph")
-endif()
+_pangu_run_build_script(0 fast "${areaFlag}" "ecs,scene-graph")
 _pangu_require_build_output("--target PanguTestsFastAreaEcs PanguTestsFastAreaSceneGraph")
 _pangu_require_build_output("ctest --preset ${platform}-fast -L")
 string(REPLACE "\\" "" output "${output}")

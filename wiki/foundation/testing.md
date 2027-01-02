@@ -34,6 +34,14 @@ Android/iOS 交叉编译只保留 Toolchain 编译探针，不发现或执行目
 
 结果须区分首次与重跑、跳过及未验证范围。新测试替代旧场景时核对触发条件、关键断言和失败路径，不以测试数量替代等效性证明。正式测试和可变产物的维护规则见 [Tests README](../../Tests/README.md)；存量审查的触发、处理和最小记录要求见[测试淘汰机制](../../Tests/README.md#测试淘汰机制)。
 
+## 受影响测试
+
+桌面 fast 可按 HEAD 到工作树的净差异选择领域，precommit 默认采用本地 `main` 与 HEAD 的共同祖先。显式 Base 直接使用解析出的本地提交。工作树差异包含暂存、未暂存及未忽略的未跟踪输入。Git 失败独立报错。
+
+分析器把 CMake File API 的源码归属和目标依赖，与 PanguTesting 注册和 `cmake/Testing/AffectedRules.json` 中的声明合并。fast 对确认归属的 Private 实现仅覆盖所属领域、直接编入同一源文件的测试和显式关联。Public、共享输入及 precommit 按适用关系反向传播。自动领域与手选领域取并集，并按所请求层级执行。增加规则时应声明稳定的模块根、跨图消费者或保守回退理由，并保留对多重归属和传播边界的测试。 `supplemental` 规则在确认原有测试归属后补充跨图消费者。平台宏契约扫描也遵守此条件，扫描命中按注册的 precommit 层级过滤。
+
+无有效变更且无手选领域时跳过。`DryRun` 只读已有有效图并给出预览。全局 CMake 和脚本、宿主工具、第三方依赖、动态 Plugin、独立 Project 和夹具、Shader 及打包、无法查明用途的资产、无法确认消费关系的删除或改名和未知路径均可触发整层回退。正式执行使用本轮配置，并在性能报告中保留选择理由。完整层级验收按原入口执行。[命令与报告](../../Scripts/README.md#按-git-变更选择受影响测试)
+
 ## Ubuntu Wayland 桌面验收
 
 验收前先按[桌面操作指南](../../docs/misc/unlock-ubuntu-screen.md)检查 `seat0`。已登录的 GNOME Wayland 会话锁屏时，先唤醒、解锁并复查，成功后沿用该会话。解锁失败或确认没有可用的本地桌面会话时，记录原因，再用[独立 Mutter 虚拟显示](../../docs/misc/ubuntu-wayland-virtual-display.md)继续隔离回归。

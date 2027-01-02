@@ -104,7 +104,7 @@ Linux 构建产物写入 Ubuntu 真机的本地 ext4，macOS/iOS 写入 Mac 的�
 
 | 摘要 | 统计口径 |
 | --- | --- |
-| Wall time | 配置、构建和 CTest 三个命令各自的墙钟耗时。总计为三者之和，不含等待脚本锁和生成报告的时间 |
+| Wall time | 配置、构建和 CTest 三个命令各自的墙钟耗时。总计为三者之和，不含等待脚本锁、读取 Git、独立影响分析命令和生成报告的时间 |
 | Area | 按领域显示用例数、失败数、跳过数和累计用例秒数。并行用例的时间分别计入，不乘以处理器数 |
 | Slowest tests | 按单项耗时降序列出最多 10 个已执行用例，包含失败项 |
 | vs previous | 与同一层级上次报告的墙钟时间之差，正值表示本次更慢。仅两次 CTest 均成功且平台、配置、用途、链接模式、领域集合、用例名、归属和状态一致时显示 |
@@ -112,6 +112,8 @@ Linux 构建产物写入 Ubuntu 真机的本地 ext4，macOS/iOS 写入 Mac 的�
 报告目录是 `<BuildRoot>/Tests/Engine/Testing/Performance/`。每个层级保留最近一次有效的 `<层级>.json` 和 `<层级>.xml`。例如 Windows 的 `fast.json` 位于 `Build/Windows/Tests/Engine/Testing/Performance/`。JSON 包含完成时间、选择范围、阶段耗时、较上次的差值、预算、领域统计和每项结果，XML 保留原生 JUnit。切换领域会更新该层级报告，冷热缓存和机器负载可能影响比较。
 
 仅对 CTest 阶段检查时间预算。超过 fast 60 秒或 precommit 300 秒时给出提醒，full 没有默认上限。预算超限或报告生成失败均不改变测试退出码。配置或构建失败时立即退出，未生成有效 JUnit 时不更新上次摘要。
+
+受影响测试执行后，JSON 的 `selection` 记录选中或回退状态、基线、最终范围和理由。整层回退的 `scope.areas` 为空，表示运行原完整层级。跳过和预览保留上次报告。
 
 ## 按领域构建和测试
 
@@ -135,6 +137,26 @@ bash Scripts/build.sh full --area scene-editor-frontend
 
 省略领域时仍运行完整层级。指定领域的 `full` 只覆盖该领域，不能作为整个平台全量通过的依据。
 
+## 按 Git 变更选择受影响测试
+
+```powershell
+.\Scripts\build.ps1 fast -Affected
+.\Scripts\build.ps1 precommit -Affected -Base origin/main
+.\Scripts\build.ps1 fast -Affected -Area log,scene-graph -DryRun
+```
+
+```bash
+bash Scripts/build.sh fast --affected
+bash Scripts/build.sh precommit --affected --base origin/main
+bash Scripts/build.sh fast --affected --area log,scene-graph --dry-run
+```
+
+桌面 `fast` 默认从 HEAD 比较工作区，`precommit` 默认从本地 `main` 与 HEAD 的共同祖先比较。指定 `Base` 时直接比较解析出的本地提交，使用 `origin/main` 也只读本地跟踪引用。以磁盘净变更为准，并包含未忽略的未跟踪文件。非法或无法解析的基线会报错。
+
+无有效变更且未手选领域时，脚本显示 `skip` 并直接返回。可确定影响时显示 `selected`，按自动领域与手选领域的并集运行。遇到全局配置、未知输入或归属证据不足时显示 `fallback` 并运行所请求的完整层级。fast 对确认归属的 Private 实现采用有限传播，Public 接口和 precommit 保留反向依赖覆盖。
+
+`DryRun` 只读取 Git 与已有有效图，图或宿主工具不可用时显示保守回退。正式执行重新分析。规则由 `cmake/Testing/AffectedRules.json` 和文档白名单 `cmake/Testing/AffectedDocs.txt` 维护。规则与作用范围见[测试分类与运行契约](../wiki/foundation/testing.md#受影响测试)。
+
 ## 完整参数
 
 | 含义 | PowerShell | Bash | 默认值或限制 |
@@ -147,6 +169,8 @@ bash Scripts/build.sh full --area scene-editor-frontend
 | 统一链接模式 | `-LinkMode Modular/Monolithic` | `--link-mode Modular/Monolithic` | 桌面 Modular，移动 Monolithic |
 | 单目标构建 | `-Target <目标>` | `--target <目标>` | 仅 `build`；传真实 Target，例如 `PanguEngineHost`，不传 `Pangu::EngineHost` Alias |
 | 测试领域 | `-Area <领域列表>` | `--area <领域列表>` | 仅桌面 `fast/precommit/full`，默认全部领域 |
+| 受影响测试 | `-Affected` | `--affected` | 仅桌面 `fast/precommit` |
+| 指定基线 | `-Base <提交>` | `--base <提交>` | 仅与受影响测试选项一起使用 |
 | 列出领域 | `-ListAreas` | `--list-areas` | 桌面独立操作，可指定配置、用途和链接模式 |
 | 并行数 | `-Jobs <正整数>` | `--jobs <正整数>` | 省略时沿用 Preset/环境；测试 build preset 当前为 1，不自动放大并行度 |
 | 重新初始化配置 | `-Fresh` | `--fresh` | 默认关闭；对应 CMake 原生 `--fresh`，不删除整个构建目录 |

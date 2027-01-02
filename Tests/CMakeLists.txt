@@ -47,6 +47,23 @@ pangu_register_test(
 )
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/PanguTestPython.txt" CONTENT "@Python3_EXECUTABLE@\n" @ONLY)
+pangu_prepare_build_tool(affectedSelectionTool)
+pangu_register_test(
+    NAME AffectedSelection
+    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/Scripts/AffectedTests.py"
+    BOUNDARY integration
+    AREA toolchain
+    TIER precommit
+    REQUIRES subprocess
+    TIMEOUT 600
+)
+set_property(TEST AffectedSelection APPEND PROPERTY ENVIRONMENT
+    "PANGU_AFFECTED_TEST_TOOL=${affectedSelectionTool}"
+    "PANGU_AFFECTED_TEST_ROOT=${PANGU_TEST_ARTIFACT_ROOT}/AffectedSelection"
+    "PANGU_AFFECTED_TEST_CXX=${CMAKE_CXX_COMPILER}"
+    "PANGU_AFFECTED_TEST_CMAKE=${CMAKE_COMMAND}"
+    "PANGU_AFFECTED_TEST_CTEST=${CMAKE_CTEST_COMMAND}"
+)
 pangu_register_test(
     NAME PlatformMacroUsage
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/Toolchain/PlatformMacroUsage.py"
@@ -82,6 +99,15 @@ pangu_test_build_dependencies(AREA testing TIER full TARGETS PanguTestDiscovery)
 add_subdirectory(BuildSystem/PanguMeta)
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/BuildTools/PanguBuildToolsTesting.cmake")
+pangu_add_build_tools_tests(
+    TOOL_NAME PanguBuildTool
+    SOURCE_DIR "${PROJECT_SOURCE_DIR}/BuildTools/PanguBuildTool"
+    GROUP Affected
+    BOUNDARY integration
+    TIER precommit
+    BUILD_TARGETS PanguAffectedTests PanguBuildTool
+    TEST_REGEX "^PanguAffectedTests[.]"
+)
 pangu_add_build_tools_tests(
     TOOL_NAME PanguBuildTool
     SOURCE_DIR "${PROJECT_SOURCE_DIR}/BuildTools/PanguBuildTool"

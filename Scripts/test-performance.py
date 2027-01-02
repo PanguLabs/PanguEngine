@@ -9,6 +9,8 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
+from affected_decision import read_decision
+
 
 BUDGET_SECONDS = {"fast": 60, "precommit": 300}
 
@@ -57,9 +59,19 @@ def compare(path, report):
 
 
 def summarize(args):
-    cases = read_cases(args.junit)
     scope = dict(platform=args.platform, tier=args.tier, config=args.config, kind=args.kind,
                  link_mode=args.mode, areas=sorted(set(filter(None, args.areas.split(",")))))
+    selection = None
+    if args.selection is not None:
+        selection = read_decision(args.selection)
+        for key, value in scope.items():
+            selected = selection["linkMode" if key == "link_mode" else key]
+            if (sorted(selected) if key == "areas" else selected) != value:
+                raise ValueError(f"selection does not match the report scope: {key}")
+    cases = read_cases(args.junit)
+    if selection and selection["mode"] == "selected":
+        if any(case["area"] not in scope["areas"] for case in cases):
+            raise ValueError("JUnit includes cases outside the selection scope")
     wall = dict(zip(("configure", "build", "test"), args.elapsed))
     wall["total"] = round(sum(args.elapsed), 3)
     counts = Counter(case["status"] for case in cases)
@@ -79,6 +91,8 @@ def summarize(args):
                   test_budget_seconds=budget, over_budget=budget is not None and wall["test"] > budget,
                   counts=dict(total=len(cases), passed=counts["passed"], failed=counts["failed"],
                               skipped=counts["skipped"]), areas=areas, slowest=slowest, cases=cases)
+    if selection is not None:
+        report["selection"] = selection
     directory = args.junit.parent / "Testing" / "Performance"
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / (args.tier + ".json")
@@ -117,7 +131,8 @@ if __name__ == "__main__":
     parser.add_argument("exit_code", type=int)
     parser.add_argument("elapsed", nargs=3, type=float)
     parser.add_argument("--areas", default="")
+    parser.add_argument("--selection", type=Path)
     try:
         summarize(parser.parse_args())
-    except (OSError, ET.ParseError, ValueError, KeyError) as error:
+    except (OSError, ET.ParseError, ValueError, KeyError, RecursionError) as error:
         sys.exit(f"CTest performance report unavailable: {error}")

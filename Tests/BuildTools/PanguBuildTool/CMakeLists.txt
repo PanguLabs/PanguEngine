@@ -34,6 +34,11 @@ pangu_register_test(
 )
 
 pangu_require_googletest(RTTI ON)
+add_executable(PanguAffectedTests AffectedTests.cpp)
+target_compile_options(PanguAffectedTests PRIVATE -fno-exceptions)
+target_include_directories(PanguAffectedTests PRIVATE "${PANGU_ENGINE_ROOT}/Tests/Support")
+target_link_libraries(PanguAffectedTests PRIVATE PanguAffectedCore ThirdParty::GoogleTestMain)
+pangu_register_gtest(TARGET PanguAffectedTests BOUNDARY unit AREA build TIER precommit)
 if(TARGET PanguBuildOptions)
     message(FATAL_ERROR "BuildTools tests must not import the Runtime PanguBuildOptions policy")
 endif()

@@ -74,6 +74,7 @@ target_include_directories(PanguBuildTool PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/.
 target_sources(
     PanguBuildTool
     PRIVATE
+        Private/Affected/Command.cpp
         Private/BuildLayout.cpp
         Private/ProjectManifest.cpp
         Private/RawResources.cpp
@@ -90,6 +91,11 @@ target_compile_options(PanguBuildTool PRIVATE -fno-exceptions)
 set(PANGU_VALIDATED_STANDALONE_HOST ON)
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../Source/ThirdParty/NlohmannJson"
     "${CMAKE_CURRENT_BINARY_DIR}/ThirdParty/NlohmannJson")
+add_library(PanguAffectedCore STATIC Private/Affected/Graph.cpp Private/Affected/Selection.cpp)
+target_include_directories(PanguAffectedCore PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Private")
+target_compile_options(PanguAffectedCore PRIVATE -fno-exceptions)
+target_link_libraries(PanguAffectedCore PRIVATE ThirdParty::NlohmannJson)
+target_link_libraries(PanguBuildTool PRIVATE PanguAffectedCore)
 set(sceneSource "${CMAKE_CURRENT_SOURCE_DIR}/../../Source/Runtime/ECS")
 add_library(
     PanguSceneCookCore

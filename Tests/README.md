@@ -122,6 +122,10 @@ Linux/macOS 使用对应的 `linux` / `macos` 前缀和约定源码挂载路径�
 
 桌面脚本的[测试性能报告](../Scripts/README.md#测试性能报告)包含阶段墙钟时间、按领域累计的用例时间和慢测试排名。`LocalBuildScripts` 覆盖计时报告、范围匹配、预算提醒及错误传播。验收记录须注明平台、层级和领域范围，不能把并行用例时间之和当作实际耗时。
 
+`AffectedSelection` 是 `area.toolchain` 下的桌面 precommit 集成测试。它使用本轮配置找到的 Python 和宿主分析器，在独立 Git 仓库和隔离 CMake 图中覆盖默认基线与显式 Base、净变更、只读预览、跳过、整层回退、手选并集和两端脚本的退出码。`BuildTools.PanguBuildTool.Affected` 在独立工具图验证影响模型和传播。`LocalBuildScripts` 保留原入口和性能报告回归。
+
+维护影响规则时，用独立夹具声明预期领域，并验证 fast 私有实现有限传播与 precommit 反向传播的差异。桌面正式验收对照手选和自动选择的构建目标与 JUnit 用例名，同时核对回退与该层级的 CTest 名单。记录跳过状态、回退理由、阶段耗时及未覆盖风险。[按 Git 变更选择受影响测试](../Scripts/README.md#按-git-变更选择受影响测试)
+
 按领域运行可用[构建脚本的 Area 参数](../Scripts/README.md#按领域构建和测试)。例如 `.\Scripts\build.ps1 fast -Area ecs,scene-graph` 同时限制构建目标和运行集合。已有产物时可单独执行 `ctest --preset windows-fast -L '^area[.](ecs|scene-graph)$'`。
 
 原 `area.ecs` 中的场景图与场景 Cook、编辑器核心、编辑器前端与交互验收分别归入 `area.scene-graph`、`area.scene-editor-core`、`area.scene-editor-frontend`。ECS World 和 Flecs 注册测试保留在 `area.ecs`。按名称筛选的命令不变。
