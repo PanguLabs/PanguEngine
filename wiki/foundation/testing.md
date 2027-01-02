@@ -4,6 +4,8 @@
 
 测试按 `boundary.unit`、`boundary.integration`、`boundary.system` 标明验证边界，按 `area.*` 标明领域，按 `owner.engine` 或 `owner.project` 标明来源。显式启用且其所属方允许测试的 Plugin 沿用来源方 owner，附带 `plugin.*`；资源要求用 `requires.*` 标识。`run.fast`、`run.precommit`、`run.full` 是累计集合，不是互斥类别。回归与契约可叠加 `type.*`。
 
+领域按主要验证职责划分，优先与稳定的模块边界对齐。桌面脚本选择多个领域时取并集，再与运行层级取交集。构建和执行使用相同的选择范围，允许构建必要的跨领域依赖。每个领域必须在所选层级有注册。CMake 从当前测试图的注册记录生成 `PanguTestAreas.txt`，每行记录领域、层级和聚合构建目标。仅声明构建依赖不增加可选领域。详见[按领域构建和测试](../../Scripts/README.md#按领域构建和测试)。
+
 需要可用图形设备或原生窗口的测试分别标记 `requires.gpu` 和 `requires.window`。Windows Renderer 的真实设备和窗口用例在 full 集合中运行。
 
 ## 正式目标与测试宿主的边界

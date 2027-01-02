@@ -23,7 +23,7 @@
 ```sh
 cmake --preset windows-tests
 cmake --build Build/Windows/Tests/Engine
-ctest --preset windows -L '^area\.module$' --no-tests=error --output-on-failure
+ctest --preset windows-full -L '^area\.module$' --no-tests=error --output-on-failure
 ```
 
 Linux/macOS 使用对应的 configure 和 CTest preset，构建对应平台根目录的 `Tests/Engine`，源码仍读取约定共享挂载。夹具与生成 Catalog 放在宿主 BuildRoot；普通 Module 测试不生成 ABI 收据，也不修改共享测试源码。

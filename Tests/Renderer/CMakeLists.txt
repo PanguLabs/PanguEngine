@@ -293,7 +293,7 @@ if(WIN32 OR LINUX OR (APPLE AND NOT IOS))
                 "-framework CoreGraphics"
                 "-framework ScreenCaptureKit"
         )
-        pangu_test_build_dependencies(TIER full TARGETS PanguMacWindowSampler)
+        pangu_test_build_dependencies(AREA renderer TIER full TARGETS PanguMacWindowSampler)
         set(observerArgs "-DPANGU_MAC_WINDOW_SAMPLER:FILEPATH=$<TARGET_FILE:PanguMacWindowSampler>")
     endif()
     set(desktopFixtures Frame)
@@ -406,6 +406,7 @@ if(WIN32 OR LINUX OR (APPLE AND NOT IOS))
 
     pangu_register_test(
         NAME Renderer.Headless
+        ${headlessObserverBuildTargets}
         COMMAND
             "${CMAKE_COMMAND}"
             "-DPANGU_ENGINE_SOURCE_DIR:PATH=${PROJECT_SOURCE_DIR}"

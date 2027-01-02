@@ -1,3 +1,15 @@
+get_property(selectedAreas GLOBAL PROPERTY PANGU_CTEST_AREAS)
+if(selectedAreas)
+    get_property(selectedTier GLOBAL PROPERTY PANGU_CTEST_TIER)
+    set(registeredLabels "@testLabels@")
+    list(FIND selectedAreas "@arg_AREA@" areaIndex)
+    list(FIND registeredLabels "run.${selectedTier}" tierIndex)
+    if(areaIndex EQUAL -1 OR tierIndex EQUAL -1)
+        return()
+    endif()
+endif()
+include("@discoveryScript@")
+
 # 未构建时保留 GoogleTest 原生的 NOT_BUILT 失败条目，不能静默忽略。
 if(DEFINED @testList@)
     if(NOT @testList@)

@@ -91,16 +91,6 @@
   ],
   "testPresets": [
     {
-      "name": "macos",
-      "configurePreset": "macos-tests",
-      "output": {
-        "outputOnFailure": true
-      },
-      "execution": {
-        "noTestsAction": "error"
-      }
-    },
-    {
       "name": "macos-fast",
       "configurePreset": "macos-tests",
       "output": {
@@ -139,16 +129,6 @@
       "execution": {
         "noTestsAction": "error"
       }
-    },
-    {
-      "name": "macos-game-monolithic",
-      "inherits": "macos",
-      "configurePreset": "macos-tests"
-    },
-    {
-      "name": "macos-game-modular",
-      "inherits": "macos",
-      "configurePreset": "macos-tests"
     }
   ],
   "workflowPresets": [

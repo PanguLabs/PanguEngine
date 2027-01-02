@@ -252,6 +252,12 @@ _pangu_run_test_infrastructure_command(
         --parallel
         "${PANGU_TEST_BUILD_JOBS}"
 )
+# 空程序一旦参与发现就会失败。不同领域或较低层级都不应启动它。
+foreach(selection IN ITEMS "full,build" "fast,foundation")
+    _pangu_run_test_infrastructure_command(EXPECT pass COMMAND
+        "${CMAKE_COMMAND}" -E env "PANGU_CTEST_SELECTION=${selection}"
+        "${CMAKE_CTEST_COMMAND}" --test-dir "${testingBinary}" --no-tests=ignore)
+endforeach()
 _pangu_run_test_infrastructure_command(
     EXPECT fail
     DIAGNOSTIC "no cases|No tests were found|No tests"
@@ -265,6 +271,23 @@ _pangu_run_test_infrastructure_command(
 
 _pangu_configure_test_infrastructure_fixture(NAME plain SOURCE "${fixture}" EXPECT pass ARGS -DMODE=plain)
 set(binary "${testingBinary}")
+file(REMOVE "${binary}/dependency-built")
+file(STRINGS "${binary}/PanguTestAreas.txt" catalog)
+if(NOT "build fast PanguTestsFastAreaBuild" IN_LIST catalog
+    OR NOT "build-tools full PanguTestsFullAreaBuildTools" IN_LIST catalog
+    OR "build-tools fast PanguTestsFastAreaBuildTools" IN_LIST catalog)
+    message(FATAL_ERROR "Unexpected area catalog: ${catalog}")
+endif()
+_pangu_run_test_infrastructure_command(EXPECT pass COMMAND
+    "${CMAKE_COMMAND}" --build "${binary}" --target PanguTestsPrecommitAreaBuild)
+if(EXISTS "${binary}/dependency-built")
+    message(FATAL_ERROR "Area build included another area's dependency")
+endif()
+_pangu_run_test_infrastructure_command(EXPECT pass COMMAND
+    "${CMAKE_COMMAND}" --build "${binary}" --target PanguTestsFullAreaBuildTools)
+if(NOT EXISTS "${binary}/dependency-built")
+    message(FATAL_ERROR "Full area build omitted its precommit dependency")
+endif()
 file(REMOVE "${binary}/dependency-built")
 _pangu_run_test_infrastructure_command(
     EXPECT pass

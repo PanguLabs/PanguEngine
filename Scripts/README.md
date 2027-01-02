@@ -98,6 +98,43 @@ Linux 构建产物写入 Ubuntu 真机的本地 ext4，macOS/iOS 写入 Mac 的�
 
 独立测试专项从共享源码根直接运行 `cmake -P`。移动端最终链接专项按设备平台和链接模式准备 Release 生产根后执行。[专项运行命令](../Tests/BuildSystem/README.md)
 
+## 测试性能报告
+
+桌面 `fast`、`precommit`、`full` 命令在 CTest 结束后自动输出摘要，按领域运行也适用。脚本使用测试图配置时找到的 Python 3 和标准库解析本次 CTest JUnit，不重复发现或执行用例。直接调用 CTest 或 CMake workflow 时仍使用原生输出。
+
+| 摘要 | 统计口径 |
+| --- | --- |
+| Wall time | 配置、构建和 CTest 三个命令各自的墙钟耗时。总计为三者之和，不含等待脚本锁和生成报告的时间 |
+| Area | 按领域显示用例数、失败数、跳过数和累计用例秒数。并行用例的时间分别计入，不乘以处理器数 |
+| Slowest tests | 按单项耗时降序列出最多 10 个已执行用例，包含失败项 |
+| vs previous | 与同一层级上次报告的墙钟时间之差，正值表示本次更慢。仅两次 CTest 均成功且平台、配置、用途、链接模式、领域集合、用例名、归属和状态一致时显示 |
+
+报告目录是 `<BuildRoot>/Tests/Engine/Testing/Performance/`。每个层级保留最近一次有效的 `<层级>.json` 和 `<层级>.xml`。例如 Windows 的 `fast.json` 位于 `Build/Windows/Tests/Engine/Testing/Performance/`。JSON 包含完成时间、选择范围、阶段耗时、较上次的差值、预算、领域统计和每项结果，XML 保留原生 JUnit。切换领域会更新该层级报告，冷热缓存和机器负载可能影响比较。
+
+仅对 CTest 阶段检查时间预算。超过 fast 60 秒或 precommit 300 秒时给出提醒，full 没有默认上限。预算超限或报告生成失败均不改变测试退出码。配置或构建失败时立即退出，未生成有效 JUnit 时不更新上次摘要。
+
+## 按领域构建和测试
+
+先列出当前平台、用途和链接模式下注册的领域，再选择一个或多个。列表命令会配置测试图，不构建测试目标，也不执行测试。
+
+```powershell
+.\Scripts\build.ps1 -ListAreas
+.\Scripts\build.ps1 fast -Area asset
+.\Scripts\build.ps1 precommit -Area ecs,scene-graph
+.\Scripts\build.ps1 full -Area scene-editor-frontend
+```
+
+```bash
+bash Scripts/build.sh --list-areas
+bash Scripts/build.sh fast --area asset
+bash Scripts/build.sh precommit --area ecs,scene-graph
+bash Scripts/build.sh full --area scene-editor-frontend
+```
+
+使用小写领域名，多个名称用英文逗号分隔，不加空格或 `area.` 前缀。脚本构建这些领域在指定层级下的测试目标及必要依赖，再用相同领域筛选 CTest。每个领域都必须在所选层级有注册，否则在构建前报错。预览模式只检查参数格式，实际可用性以配置结果为准。
+
+省略领域时仍运行完整层级。指定领域的 `full` 只覆盖该领域，不能作为整个平台全量通过的依据。
+
 ## 完整参数
 
 | 含义 | PowerShell | Bash | 默认值或限制 |
@@ -109,6 +146,8 @@ Linux 构建产物写入 Ubuntu 真机的本地 ext4，macOS/iOS 写入 Mac 的�
 | 单项目构建 | `-Project <目录或 Project.toml>` | `--project <目录或 Project.toml>` | 桌面 `build`，Editor Modular 或 Game 双模式 |
 | 统一链接模式 | `-LinkMode Modular/Monolithic` | `--link-mode Modular/Monolithic` | 桌面 Modular，移动 Monolithic |
 | 单目标构建 | `-Target <目标>` | `--target <目标>` | 仅 `build`；传真实 Target，例如 `PanguEngineHost`，不传 `Pangu::EngineHost` Alias |
+| 测试领域 | `-Area <领域列表>` | `--area <领域列表>` | 仅桌面 `fast/precommit/full`，默认全部领域 |
+| 列出领域 | `-ListAreas` | `--list-areas` | 桌面独立操作，可指定配置、用途和链接模式 |
 | 并行数 | `-Jobs <正整数>` | `--jobs <正整数>` | 省略时沿用 Preset/环境；测试 build preset 当前为 1，不自动放大并行度 |
 | 重新初始化配置 | `-Fresh` | `--fresh` | 默认关闭；对应 CMake 原生 `--fresh`，不删除整个构建目录 |
 | 命令预览 | `-DryRun` | `--dry-run` | 默认关闭；不执行构建，不要求工具链已就绪 |

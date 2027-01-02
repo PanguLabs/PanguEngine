@@ -78,6 +78,7 @@ pangu_stage_host_runtime(TARGET PanguInputIntegrationTests)
 pangu_register_gtest(TARGET PanguInputIntegrationTests AREA input BOUNDARY integration TIER precommit REQUIRES threads)
 
 pangu_register_test(NAME Input.IndependentProject
+    ${headlessObserverBuildTargets}
     COMMAND "${CMAKE_COMMAND}" "-DPANGU_ENGINE_SOURCE_DIR=${PROJECT_SOURCE_DIR}"
         ${headlessObserverArg} "-DinputProjectRoot=${PANGU_TEST_ARTIFACT_ROOT}/Input.IndependentProject"
         "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}" "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"

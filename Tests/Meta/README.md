@@ -7,7 +7,7 @@
 ```sh
 cmake --preset windows-tests
 cmake --build Build/Windows/Tests/Engine --target PanguMetaIntegrationTests PanguMetaLifetimeFixture
-ctest --preset windows -R '^(PanguMetaIntegrationTests[.](MetaIntegration|MetaUnload)[.]|MetaLifetime$)' --no-tests=error --output-on-failure
+ctest --preset windows-full -R '^(PanguMetaIntegrationTests[.](MetaIntegration|MetaUnload)[.]|MetaLifetime$)' --no-tests=error --output-on-failure
 ```
 
 Linux/macOS 使用对应的 configure 和 CTest preset，构建对应平台根目录的 `Tests/Engine`。两种链接模式使用同一测试图，切换时加 `--fresh` 重新配置。`NoServiceDescription` 不要求 Service；生成成员访问与直接 C++ 访问核对同一对象。成功描述路径走 Host 公共入口；仅未 Active 错误顺序用例通过生产 `detail::ModuleMetadataAccess` 验证，未伪造 Host 状态。描述借用只保护代码与元数据，实例仍需 ScopeBorrow。

@@ -10,7 +10,7 @@ add_executable(PanguSceneGraphTests CompositionTests.cpp DocumentTests.cpp Hiera
 target_link_libraries(PanguSceneGraphTests PRIVATE PanguBuildOptions Pangu::ECS ThirdParty::GoogleTestMain)
 set_target_properties(PanguSceneGraphTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/Bin")
 pangu_stage_host_runtime(TARGET PanguSceneGraphTests)
-pangu_register_gtest(TARGET PanguSceneGraphTests AREA ecs BOUNDARY unit TIER fast)
+pangu_register_gtest(TARGET PanguSceneGraphTests AREA scene-graph BOUNDARY unit TIER fast)
 
 pangu_register_test(
     NAME SceneGraph.OriginGameDoor
@@ -25,7 +25,7 @@ pangu_register_test(
         "-DPANGU_ENGINE_ALLOW_LOCAL_OVERRIDE=${PANGU_ENGINE_ALLOW_LOCAL_OVERRIDE}"
         "-DPANGU_TEST_BUILD_JOBS=${PANGU_TEST_BUILD_JOBS}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/OriginGameDoor.cmake"
-    AREA ecs
+    AREA scene-graph
     BOUNDARY integration
     TIER full
     REQUIRES subprocess nested-build
@@ -41,7 +41,7 @@ if(TARGET PanguSceneEditorCore)
     target_link_libraries(PanguSceneEditorCoreTests PRIVATE PanguBuildOptions PanguSceneEditorCore ThirdParty::GoogleTestMain)
     set_target_properties(PanguSceneEditorCoreTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/Bin")
     pangu_stage_host_runtime(TARGET PanguSceneEditorCoreTests)
-    pangu_register_gtest(TARGET PanguSceneEditorCoreTests AREA ecs BOUNDARY unit TIER fast)
+    pangu_register_gtest(TARGET PanguSceneEditorCoreTests AREA scene-editor-core BOUNDARY unit TIER fast)
 
     add_executable(PanguSceneCookWorkspaceTest CookWorkspaceComparison.cpp)
     target_link_libraries(PanguSceneCookWorkspaceTest PRIVATE PanguBuildOptions PanguSceneEditorCore ThirdParty::GoogleTestMain)
@@ -59,7 +59,7 @@ if(TARGET PanguSceneEditorCore)
             "-DfixtureForge=${PANGU_TEST_ARTIFACT_ROOT}/PanguBuiltinForge"
             "-DPANGU_WORKSPACE_COMPARE=$<TARGET_FILE:PanguSceneCookWorkspaceTest>"
             -P "${PROJECT_SOURCE_DIR}/Tests/BuildTools/PanguBuildTool/SceneCookTests.cmake"
-        AREA ecs
+        AREA scene-graph
         BOUNDARY integration
         TIER precommit
         BUILD_TARGETS PanguSceneCookWorkspaceTest
@@ -87,7 +87,7 @@ if(TARGET PanguSceneEditorCore)
             "-DPANGU_ENGINE_ALLOW_LOCAL_OVERRIDE=${PANGU_ENGINE_ALLOW_LOCAL_OVERRIDE}"
             "-DPANGU_TEST_BUILD_JOBS=${PANGU_TEST_BUILD_JOBS}"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/ProjectScene.cmake"
-        AREA ecs
+        AREA scene-graph
         BOUNDARY system
         TIER full
         BUILD_TARGETS PanguProjectSceneTest
@@ -167,10 +167,10 @@ if(TARGET PanguSceneEditorFrontend)
     set_target_properties(PanguSceneEditorFrontendTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/Bin")
     _pangu_set_platform_graphics_runtime_files(PanguSceneEditorFrontendTests)
     pangu_stage_host_runtime(TARGET PanguSceneEditorFrontendTests)
-    pangu_register_gtest(TARGET PanguSceneEditorFrontendTests AREA ecs BOUNDARY integration TIER precommit)
+    pangu_register_gtest(TARGET PanguSceneEditorFrontendTests AREA scene-editor-frontend BOUNDARY integration TIER precommit)
     # 仅异步预览用例需要线程和子进程，保留其余面板用例原有资源边界。
     block()
-        set(preview_AREA ecs)
+        set(preview_AREA scene-editor-frontend)
         set(preview_BOUNDARY integration)
         set(preview_TIER precommit)
         set(preview_REQUIRES threads)
@@ -224,7 +224,7 @@ if(TARGET PanguSceneEditorFrontend)
                 powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass
                 -File "${CMAKE_CURRENT_SOURCE_DIR}/ObserveProcessOwnership.ps1"
                 -Evidence "${PANGU_TEST_ARTIFACT_ROOT}/SceneGraph.InteractiveEditorProcessOwnership"
-            AREA ecs
+            AREA scene-editor-frontend
             BOUNDARY integration
             TIER full
             REQUIRES subprocess
@@ -234,7 +234,7 @@ if(TARGET PanguSceneEditorFrontend)
         pangu_register_test(
             NAME SceneGraph.InteractiveEditorProcessOwnership
             COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/WaylandObserverTests.py"
-            AREA ecs
+            AREA scene-editor-frontend
             BOUNDARY integration
             TIER full
             REQUIRES subprocess
@@ -257,7 +257,7 @@ if(TARGET PanguSceneEditorFrontend)
             NAME SceneGraph.InteractiveEditorProcessOwnership
             COMMAND "$<TARGET_FILE:PanguEditorAcceptanceObserver>" --test-ownership
                 "${PANGU_TEST_ARTIFACT_ROOT}/SceneGraph.InteractiveEditorProcessOwnership"
-            AREA ecs BOUNDARY integration TIER full BUILD_TARGETS PanguEditorAcceptanceObserver
+            AREA scene-editor-frontend BOUNDARY integration TIER full BUILD_TARGETS PanguEditorAcceptanceObserver
             REQUIRES subprocess TIMEOUT 60
         )
     endif()

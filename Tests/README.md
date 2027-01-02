@@ -120,6 +120,18 @@ cmake --workflow --preset windows-full
 
 Linux/macOS 使用对应的 `linux` / `macos` 前缀和约定源码挂载路径。workflow 依次配置、构建所选集合及运行测试；空选择报错。正式 Engine full 要求 `BUILD_TESTING`、`PANGU_BUILD_ENGINE_TESTS` 均为 ON；接入 Engine 测试后始终配置 Toolchain。Project 自有 full 不继承 Engine 的开关前提。
 
+桌面脚本的[测试性能报告](../Scripts/README.md#测试性能报告)包含阶段墙钟时间、按领域累计的用例时间和慢测试排名。`LocalBuildScripts` 覆盖计时报告、范围匹配、预算提醒及错误传播。验收记录须注明平台、层级和领域范围，不能把并行用例时间之和当作实际耗时。
+
+按领域运行可用[构建脚本的 Area 参数](../Scripts/README.md#按领域构建和测试)。例如 `.\Scripts\build.ps1 fast -Area ecs,scene-graph` 同时限制构建目标和运行集合。已有产物时可单独执行 `ctest --preset windows-fast -L '^area[.](ecs|scene-graph)$'`。
+
+原 `area.ecs` 中的场景图与场景 Cook、编辑器核心、编辑器前端与交互验收分别归入 `area.scene-graph`、`area.scene-editor-core`、`area.scene-editor-frontend`。ECS World 和 Flecs 注册测试保留在 `area.ecs`。按名称筛选的命令不变。
+
+局部构建后优先用脚本运行。CTest 原生 `-L` 在 GoogleTest 发现之后筛选，其他领域的旧程序仍可能因动态库变更而加载失败。脚本同时限制发现范围，避免启动未选中的测试程序。
+
+注册时用 `BUILD_TARGETS` 声明脚本测试直接使用的程序和夹具。跨领域复用同一程序时，每个消费者都要声明依赖。额外的准备步骤通过 `pangu_test_build_dependencies(AREA <领域> TIER <层级> TARGETS ...)` 关联领域。
+
+`full -Area testing` 包含检查全图标签的 `TestInfrastructure.TestClassification`，因此会构建全部 GoogleTest 发现目标，执行范围仍限于 `testing`。
+
 直接运行 test preset 前，必须先完成对应的 build preset，例如：
 
 ```sh
@@ -128,7 +140,7 @@ cmake --build --preset windows-precommit
 ctest --preset windows-precommit
 ```
 
-基础 `windows` configure/build preset 用于产品构建，基础 test preset 与 full 选择一致，读取 `windows-tests` 配置的测试图。定向筛选可在完成相应构建后附加 CTest 的 `-R` 参数。
+Windows、Linux 和 macOS 的 CTest 仅提供 `<platform>-fast`、`<platform>-precommit` 和 `<platform>-full`，均读取 `<platform>-tests` 配置的测试图。原先使用基础或 Game 测试预设的命令统一改用 `<platform>-full`。基础和 Game 的 configure/build preset 仍用于产品构建。定向筛选可在完成相应构建后附加 CTest 的 `-R` 参数。
 
 以下示例先构建 precommit 集合，再用多个 `-L` 取交集；单个 `-L` 中的 `|` 取标签并集。两者都限定在已构建的 precommit 集合内：
 

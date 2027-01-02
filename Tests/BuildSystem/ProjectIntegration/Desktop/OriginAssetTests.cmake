@@ -187,7 +187,7 @@ target_sources(\"\${graphicsHost}\" PRIVATE \"${observer}/OriginAssetObservation
 ")
 _pangu_pin_integration_projects("${engine}" "${project}")
 
-set(uncooked "[.](meta|png|gltf|scene|prefab|input|material|toml|(scene|prefab|input|schema)[.]json)$|(^|/)(AssetStage[.]json|deployment[.]json|inputs[.]json|wall-data[.]bin|right-panel-data[.]bin)$")
+set(uncooked "[.](meta|png|gltf|scene|prefab|input|schema|material|toml|(scene|prefab|input|schema)[.]json)$|(^|/)(AssetStage[.]json|deployment[.]json|inputs[.]json|wall-data[.]bin|right-panel-data[.]bin)$")
 file(READ "${request}" policy)
 string(JSON schema GET "${policy}" sceneSchema)
 if(NOT schema MATCHES "${uncooked}")

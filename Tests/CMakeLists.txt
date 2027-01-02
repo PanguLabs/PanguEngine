@@ -46,6 +46,7 @@ pangu_register_test(
         subprocess
 )
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
+file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/PanguTestPython.txt" CONTENT "@Python3_EXECUTABLE@\n" @ONLY)
 pangu_register_test(
     NAME PlatformMacroUsage
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/Toolchain/PlatformMacroUsage.py"
@@ -66,6 +67,7 @@ if(TARGET Pangu::Window)
     add_subdirectory(Window)
 endif()
 if(WIN32)
+    set(headlessObserverBuildTargets BUILD_TARGETS PanguHeadlessObserver)
     set(headlessObserverArg "-DheadlessObserver=$<TARGET_FILE:PanguHeadlessObserver>"
         "-DheadlessLoadFixture=$<TARGET_FILE:PanguWindowLoadFixture>")
 endif()
@@ -75,6 +77,8 @@ add_subdirectory(Renderer)
 add_subdirectory(Meta)
 add_subdirectory(BuildSystem/PluginIntegration)
 add_subdirectory(BuildSystem/TestInfrastructure)
+# TestClassification 核对整个引擎图的用例标签，不能读取未构建的发现占位项。
+pangu_test_build_dependencies(AREA testing TIER full TARGETS PanguTestDiscovery)
 add_subdirectory(BuildSystem/PanguMeta)
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/BuildTools/PanguBuildToolsTesting.cmake")

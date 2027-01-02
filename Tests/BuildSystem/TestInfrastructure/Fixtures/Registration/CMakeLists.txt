@@ -59,7 +59,7 @@ if(MODE STREQUAL "plain")
             -E
             true
         BOUNDARY integration
-        AREA build
+        AREA build-tools
         TIER precommit
         BUILD_TARGETS
             FixtureDependency
@@ -148,6 +148,8 @@ target_compile_options(Registration PRIVATE -fno-exceptions)
 set(tier fast)
 if(MODE STREQUAL "invalid-tier")
     set(tier immediate)
+elseif(MODE STREQUAL "empty")
+    set(tier precommit)
 endif()
 pangu_register_gtest(
     TARGET Registration

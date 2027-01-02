@@ -62,7 +62,10 @@ file(
         "${stubs}"
         "${PANGU_TEST_ROOT}/caller"
 )
-file(COPY "${script}" DESTINATION "${fixture}/Scripts")
+file(COPY "${script}" "${PANGU_SOURCE_ROOT}/Scripts/test-performance.py" DESTINATION "${fixture}/Scripts")
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+execute_process(COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_LIST_DIR}/TestPerformance.py"
+    "${fixture}/Scripts/test-performance.py" "${PANGU_TEST_ROOT}" COMMAND_ERROR_IS_FATAL ANY)
 file(WRITE "${fixture}/CMakePresets.json" "{}\n")
 if(NOT CMAKE_HOST_WIN32)
     set(ENV{HOME} "${PANGU_TEST_ROOT}/home")
@@ -128,6 +131,8 @@ exit /b 0
         WRITE "${stubs}/ctest.cmd"
         [=[@echo off
 echo test>>"%PANGU_STUB_LOG%"
+if "%~3"=="--output-junit" copy /y "%PANGU_STUB_XML%" "%~4" >nul
+if "%~5"=="--output-junit" copy /y "%PANGU_STUB_XML%" "%~6" >nul
 if "%PANGU_STUB_FAIL%"=="test" exit /b 37
 exit /b 0
 ]=]
@@ -147,6 +152,10 @@ if [ "$PANGU_STUB_FAIL" = "$stage" ]; then exit 37; fi
         WRITE "${stubs}/ctest"
         [=[#!/bin/sh
 printf 'test\n' >> "$PANGU_STUB_LOG"
+while [ "$#" -gt 1 ]; do
+    if [ "$1" = --output-junit ]; then cp "$PANGU_STUB_XML" "$2"; break; fi
+    shift
+done
 if [ "$PANGU_STUB_FAIL" = test ]; then exit 37; fi
 exit 0
 ]=]
@@ -567,6 +576,21 @@ if(NOT calls STREQUAL "")
     message(FATAL_ERROR "Help/dry-run/rejected input executed tools: ${calls}")
 endif()
 
+if(CMAKE_HOST_WIN32)
+    set(graph "${fixture}/Build/Windows/Tests/Engine")
+elseif(platform STREQUAL "linux")
+    set(graph "$ENV{HOME}/PanguEngineBuild/Linux/Tests/Engine")
+else()
+    set(graph "$ENV{HOME}/PanguEngineBuild/macOS/Tests/Engine")
+endif()
+file(MAKE_DIRECTORY "${graph}")
+file(WRITE "${graph}/PanguTestPython.txt" "${Python3_EXECUTABLE}\n")
+set(exampleXml "${PANGU_TEST_ROOT}/example.xml")
+cmake_path(NATIVE_PATH exampleXml nativeXml)
+set(ENV{PANGU_STUB_XML} "${nativeXml}")
+file(WRITE "${exampleXml}" [=[<testsuite><testcase name="Example" time="0.25">
+<properties><property name="cmake_labels" value="area.scene-graph;run.fast"/></properties>
+</testcase></testsuite>]=])
 foreach(failure IN ITEMS configure build test none)
     file(WRITE "${log}" "")
     set(ENV{PANGU_STUB_FAIL} "${failure}")
@@ -599,10 +623,63 @@ foreach(failure IN ITEMS configure build test none)
     endif()
     if(failure STREQUAL "test" OR failure STREQUAL "none")
         list(APPEND expected test)
+        _pangu_require_build_output("Test Summary")
+        _pangu_require_build_output("Slowest tests")
+        file(READ "${graph}/Testing/Performance/fast.json" report)
+        string(JSON code GET "${report}" exit_code)
+        if((failure STREQUAL "test" AND NOT code EQUAL 37) OR (failure STREQUAL "none" AND NOT code EQUAL 0))
+            message(FATAL_ERROR "Performance report lost CTest exit code: ${code}")
+        endif()
     endif()
     if(NOT calls STREQUAL expected)
         message(FATAL_ERROR "Wrong phase order/root for ${failure}: '${calls}', expected '${expected}'")
     endif()
 endforeach()
+
+if(CMAKE_HOST_WIN32)
+    set(areaFlag -Area)
+    set(listFlag -ListAreas)
+else()
+    set(areaFlag --area)
+    set(listFlag --list-areas)
+endif()
+file(WRITE "${graph}/PanguTestAreas.txt"
+    "ecs fast PanguTestsFastAreaEcs\necs full PanguTestsFullAreaEcs\n"
+    "scene-graph fast PanguTestsFastAreaSceneGraph\nwindow full PanguTestsFullAreaWindow\n")
+file(WRITE "${log}" "")
+_pangu_run_build_script(0 "${listFlag}")
+_pangu_require_build_output("scene-graph")
+_pangu_require_build_output("window")
+_pangu_run_build_script(2 fast "${areaFlag}" "ecs,window")
+_pangu_run_build_script(2 fast "${areaFlag}" unknown)
+_pangu_run_build_script(2 fast "${areaFlag}" "ecs,")
+_pangu_run_build_script(2 fast "${areaFlag}" "ecs|build")
+_pangu_run_build_script(2 build "${areaFlag}" ecs)
+_pangu_run_build_script(2 fast "${listFlag}")
+file(STRINGS "${log}" calls REGEX "^(build|test)$")
+if(calls)
+    message(FATAL_ERROR "Listing or invalid selection started a build/test: ${calls}")
+endif()
+_pangu_run_build_script(0 fast "${areaFlag}" "scene-graph")
+_pangu_require_build_output("--target PanguTestsFastAreaSceneGraph")
+file(READ "${graph}/Testing/Performance/fast.json" report)
+string(JSON area GET "${report}" scope areas 0)
+if(NOT area STREQUAL "scene-graph")
+    message(FATAL_ERROR "Area selection missing in performance report")
+endif()
+# Windows 的 .cmd 替身会把正则里的 | 解释成管道。多选命令在该平台只预览。
+if(CMAKE_HOST_WIN32)
+    _pangu_run_build_script(0 fast "${areaFlag}" "ecs,scene-graph" "${dry}")
+else()
+    _pangu_run_build_script(0 fast "${areaFlag}" "ecs,scene-graph")
+endif()
+_pangu_require_build_output("--target PanguTestsFastAreaEcs PanguTestsFastAreaSceneGraph")
+_pangu_require_build_output("ctest --preset ${platform}-fast -L")
+string(REPLACE "\\" "" output "${output}")
+_pangu_require_build_output("^area[.](ecs|scene-graph)$")
+file(WRITE "${exampleXml}" "broken")
+_pangu_run_build_script(0 precommit)
+set(ENV{PANGU_STUB_FAIL} test)
+_pangu_run_build_script(37 precommit)
 
 message(STATUS "Build script CLI, preview, configuration isolation and failure propagation passed (${platform})")

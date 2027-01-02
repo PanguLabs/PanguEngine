@@ -49,7 +49,7 @@ dbus-run-session -- ctest --preset linux-full -j 1 --no-tests=error --output-on-
 ```sh
 cmake --preset macos-tests -DPANGU_TARGET_KIND=Editor -DPANGU_LINK_MODE=Modular
 cmake --build --preset macos-full
-ctest --preset macos -j 1 --no-tests=error --output-on-failure -R 'Mac(Metrics|Control|Native|Host|Input|Text|Gamepad)[.]|^Window[.](GameAcceptance|IndependentProject)$'
+ctest --preset macos-full -j 1 --no-tests=error --output-on-failure -R 'Mac(Metrics|Control|Native|Host|Input|Text|Gamepad)[.]|^Window[.](GameAcceptance|IndependentProject)$'
 ```
 
 `Window.GameAcceptance` 准备 Modular 与 Monolithic 项目包，并记录 PID、窗口号、焦点、真实尺寸、普通失焦和最小化恢复。在具备图形登录、Metal 工具与设备、辅助功能以及屏幕录制权限的会话中执行。缺前置条件时 CTest 会报告跳过。观察器限定本轮窗口，程序驱动与合成输入应分别记载。用实体键鼠和手柄取得的证据单独登记。[第四阶段验收记录](../../docs/superpowers/plans/2026-12-23-macos-metal.md#第四阶段验收记录)

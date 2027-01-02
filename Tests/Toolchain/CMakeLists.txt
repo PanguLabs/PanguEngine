@@ -10,6 +10,7 @@ if(PANGU_BUILD_FORGE_LINK_CHECK OR PANGU_BUILD_TRIANGLE_SHADER_CHECK)
     add_subdirectory(TheForge EXCLUDE_FROM_ALL)
 endif()
 pangu_test_build_dependencies(
+    AREA toolchain
     TIER full
     TARGETS
         ThirdPartyCompiledProbe

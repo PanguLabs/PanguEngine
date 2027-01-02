@@ -149,7 +149,7 @@ function(pangu_add_build_tools_tests)
         else()
             set(preparation Full)
         endif()
-        pangu_test_build_dependencies(TIER "${level}" TARGETS "${tool}Tests${preparation}")
+        pangu_test_build_dependencies(AREA build TIER "${level}" TARGETS "${tool}Tests${preparation}")
     endforeach()
     set(testName "BuildTools.${tool}.${arg_GROUP}")
     pangu_register_test(

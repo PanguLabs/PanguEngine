@@ -35,14 +35,14 @@ Windows 下分别配置 `Modular` 和 `Monolithic` 并运行下列命令。两�
 
 ```powershell
 cmake --preset windows-tests -DPANGU_TARGET_KIND=Game -DPANGU_BUILD_TRIANGLE_SHADER_CHECK=ON -DPANGU_LINK_MODE=Modular
-ctest --preset windows -R '^Renderer[.](ScenePresentation|ProjectShaders)$' --no-tests=error --output-on-failure
+ctest --preset windows-full -R '^Renderer[.](ScenePresentation|ProjectShaders)$' --no-tests=error --output-on-failure
 ```
 
 Ubuntu 真机从挂载的源码目录重复两种链接模式。Wayland 会话和依赖见下文。
 
 ```sh
 cmake --preset linux-tests -DPANGU_TARGET_KIND=Game -DPANGU_BUILD_TRIANGLE_SHADER_CHECK=ON -DPANGU_LINK_MODE=Modular
-ctest --preset linux -R '^Renderer[.](ScenePresentation|ProjectShaders)$' --no-tests=error --output-on-failure
+ctest --preset linux-full -R '^Renderer[.](ScenePresentation|ProjectShaders)$' --no-tests=error --output-on-failure
 ```
 
 ## 单行基本色纹理
@@ -78,7 +78,7 @@ Linux 首帧使用原生 Wayland 桌面。Ubuntu 构建依赖包括 `libwayland-
 
 ```sh
 cmake --preset linux-tests
-ctest --preset linux --no-tests=error -R '^Renderer[.]DesktopFrame$' --output-on-failure
+ctest --preset linux-full --no-tests=error -R '^Renderer[.]DesktopFrame$' --output-on-failure
 ```
 
 `Renderer.DesktopFrame` 构建、搬移并运行独立 Project。[Wayland 观察器](Acceptance/ObserveWayland.py) 清除 X11 显示入口，在隔离的嵌套桌面按 PID 定位窗口。它先采样 720×480 窗口的中心像素 `#3F99C8`，调整到 560×360 后触发换色，确认 `#FF0000` 与至少 120 次呈现请求，再由合成器关闭窗口并检查进程成功退出。该轮的像素与退出摘要保存在测试运行目录的 `deployment.log`，逐帧计数在 `Deploy/first-frame.stdout`。[Renderer 接入规格](../../docs/superpowers/specs/2026-11-20-renderer-forge-igraphics-design.md)
@@ -97,7 +97,7 @@ ctest --preset linux --no-tests=error -R '^Renderer[.]DesktopFrame$' --output-on
 
 若嵌套窗口长时间收不到呈现事件，先复查 `seat0` 的锁屏状态。锁屏时按[桌面操作指南](../../docs/misc/unlock-ubuntu-screen.md)解锁，在原会话重试。解锁失败或确认没有可用的本地桌面会话时，再按[虚拟显示指南](../../docs/misc/ubuntu-wayland-virtual-display.md)启动独立 Mutter，给验收命令指定对应的 `WAYLAND_DISPLAY`。画面证据按实际输出记录。
 
-从共享源码目录运行 `WLR_RENDERER=vulkan ctest --preset linux -R '^Renderer[.]ProjectShaders$' --no-tests=error --output-on-failure`。见[网格变换实施与验收](../../docs/superpowers/plans/2026-11-26-renderer-mesh-transform.md)。
+从共享源码目录运行 `WLR_RENDERER=vulkan ctest --preset linux-full -R '^Renderer[.]ProjectShaders$' --no-tests=error --output-on-failure`。见[网格变换实施与验收](../../docs/superpowers/plans/2026-11-26-renderer-mesh-transform.md)。
 
 ## Ubuntu Wayland 第三阶段复验
 

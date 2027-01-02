@@ -223,7 +223,6 @@ if(WIN32)
     add_executable(PanguHeadlessObserver HeadlessObserver.cpp)
     target_link_libraries(PanguHeadlessObserver PRIVATE PanguBuildOptions)
     add_dependencies(PanguHeadlessObserver PanguWindowLoadFixture)
-    pangu_test_build_dependencies(TIER full TARGETS PanguHeadlessObserver)
     pangu_register_test(NAME Window.IndependentProject
         COMMAND "${CMAKE_COMMAND}" "-DengineSource=${PROJECT_SOURCE_DIR}"
             "-DtestRoot=${PANGU_TEST_ARTIFACT_ROOT}/Window.IndependentProject"

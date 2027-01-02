@@ -24,7 +24,7 @@ ctest --preset windows-full -R '^ToolchainLibraryLink$' --output-on-failure
 
 完整验证可用 `cmake --workflow --preset windows-full`；普通 ALL 构建不保证独立宿主测试已准备。Linux/macOS 改用相应 preset。Android/iOS 默认 `BUILD_TESTING=OFF`；要检查上述编译型 target，可在 configure 时显式追加 `-DBUILD_TESTING=ON`。这不验证设备执行或独立预编译 SDK 的 ABI 兼容。
 
-macOS 的 `Renderer.TriangleLink` 使用 Engine Git 锁构建独立 `FirstTriangle` Project，检查同一绘制回调和 Renderer 入口的最终链接。运行 `cmake --preset macos-tests` 后，用 `ctest --preset macos --no-tests=error -R '^Renderer[.]TriangleLink$'` 选取该用例，无需 Metal 着色器编译器和窗口。
+macOS 的 `Renderer.TriangleLink` 使用 Engine Git 锁构建独立 `FirstTriangle` Project，检查同一绘制回调和 Renderer 入口的最终链接。运行 `cmake --preset macos-tests` 后，用 `ctest --preset macos-full --no-tests=error -R '^Renderer[.]TriangleLink$'` 选取该用例，无需 Metal 着色器编译器和窗口。
 
 ## 现行移动端真实 Module 最终链接
 

@@ -13,7 +13,7 @@ Application 拥有 `EngineHost`，显式 Start、创建两个 Context 及各自 
 ```powershell
 cmake --preset windows-tests
 cmake --build Build/Windows/Tests/Engine --target PanguMinimalHost
-ctest --preset windows -R '^MinimalHostSmoke$' --no-tests=error --output-on-failure
+ctest --preset windows-full -R '^MinimalHostSmoke$' --no-tests=error --output-on-failure
 ```
 
 Monolithic 直接运行 `PanguMinimalHost`，静态 Query 是显式链接根；Modular 运行 `PanguMinimalHost <PanguMinimalServices 动态库的绝对路径>`，程序不搜索目录，主程序不隐式导入业务库。CTest 自动传入正确参数，并为运行日志提供 BuildRoot 内的隔离工作目录。Linux Modular 主程序导出 RTTI，公开服务类型使用 default visibility。

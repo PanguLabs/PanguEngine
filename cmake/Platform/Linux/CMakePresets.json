@@ -91,16 +91,6 @@
   ],
   "testPresets": [
     {
-      "name": "linux",
-      "configurePreset": "linux-tests",
-      "output": {
-        "outputOnFailure": true
-      },
-      "execution": {
-        "noTestsAction": "error"
-      }
-    },
-    {
       "name": "linux-fast",
       "configurePreset": "linux-tests",
       "output": {
@@ -139,16 +129,6 @@
       "execution": {
         "noTestsAction": "error"
       }
-    },
-    {
-      "name": "linux-game-monolithic",
-      "inherits": "linux",
-      "configurePreset": "linux-tests"
-    },
-    {
-      "name": "linux-game-modular",
-      "inherits": "linux",
-      "configurePreset": "linux-tests"
     }
   ],
   "workflowPresets": [

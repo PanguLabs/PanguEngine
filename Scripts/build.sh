@@ -27,6 +27,8 @@ benchmarks    Linux/macOS       构建当前配置的全部基准，不自动采
   --project <目录或 Project.toml>     构建一个桌面项目（Editor Modular、Game Modular/Monolithic）
   --kind Editor|Game                  桌面默认 Editor，Monolithic 与 iOS 默认 Game
   --jobs <正整数>                      可选构建并行数，省略时沿用现有 Preset/环境
+  --area <领域[,领域...]>             按领域构建并运行 fast/precommit/full
+  --list-areas                       配置并列出当前桌面测试领域
   --fresh                             显式请求 cmake --fresh 重新配置
   --dry-run                           只显示命令，不检查工具链或执行构建
 
@@ -67,12 +69,19 @@ target=''
 project=''
 kind=''
 jobs=''
+areas=
+list_areas=0
 fresh=0
 dry_run=0
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --help|-h|--list) action=help; action_set=1; shift ;;
+        --list-areas) list_areas=1; shift ;;
+        --area)
+            [ "$#" -ge 2 ] && [[ $2 =~ ^[a-z0-9][a-z0-9-]*(,[a-z0-9][a-z0-9-]*)*$ ]] || fail '无效的 --area 参数'
+            areas=${areas:+$areas,}$2
+            shift 2 ;;
         --fresh) fresh=1; shift ;;
         --dry-run) dry_run=1; shift ;;
         --action|--platform|--config|--link-mode|--target|--jobs|--project|--kind)
@@ -111,6 +120,13 @@ case "$link_mode" in ''|Modular|Monolithic) ;; *) fail 'LinkMode 必须为 Modul
 if [ -n "$jobs" ] && ! [[ $jobs =~ ^[1-9][0-9]*$ ]]; then fail 'Jobs 必须为正整数'; fi
 if [ -n "$target" ] && [ "$action" != build ]; then fail 'Target 仅用于 build'; fi
 case "$kind" in ''|Editor|Game) ;; *) fail 'Kind 必须为 Editor 或 Game' ;; esac
+if [ "$list_areas" -eq 1 ]; then
+    [ "$action_set" -eq 0 ] && [ -z "$areas" ] || fail '--list-areas 不能与操作或 --area 同用'
+    action=list-areas
+fi
+if [ -n "$areas" ]; then
+    case "$action" in fast|precommit|full) ;; *) fail '--area 仅用于 fast/precommit/full' ;; esac
+fi
 if [ "$action" = help ]; then usage; exit 0; fi
 
 case "$host_platform:$platform" in
@@ -122,7 +138,7 @@ mobile=0
 test_action=0
 case "$action" in fast|precommit|full) test_action=1 ;; esac
 if [ "$mobile" -eq 1 ]; then
-    case "$action" in fast|precommit|full|benchmarks) fail "$action 仅用于桌面平台" ;; esac
+    case "$action" in fast|precommit|full|benchmarks|list-areas) fail "$action 仅用于桌面平台" ;; esac
 fi
 if [ -z "$link_mode" ]; then
     if [ "$mobile" -eq 1 ]; then link_mode=Monolithic; else link_mode=Modular; fi
@@ -149,8 +165,26 @@ run() {
     printf '> '
     printf '%q ' "$@"
     printf '\n'
-    if [ "$dry_run" -eq 0 ]; then "$@"; fi
-}
+    if [ "$dry_run" -eq 1 ]; then return 0; fi
+    if [ "$test_action" -eq 0 ]; then "$@"; return; fi
+    # Bash 3.2 的 time 计墙钟时间，命令输出仍实时写回原来的两个流。
+    local TIMEFORMAT='%R' elapsed code=0
+    elapsed=$( { time "$@" >&3 2>&4; } 2>&1 ) || code=$?
+    elapsed=${elapsed/,/.}
+    if [ "$1" = ctest ]; then
+        local python
+        if ! IFS= read -r python < "$graph/PanguTestPython.txt" ||
+           ! "$python" -B "$source_root/Scripts/test-performance.py" "$junit" "$platform" "$action" \
+                "$config" "$kind" "$link_mode" "$code" "$configure_time" "$build_time" "$elapsed" "--areas=$areas"; then
+            printf '警告：测试性能报告生成失败\n' >&2
+        fi
+    elif [ "$2" = --build ]; then
+        build_time=$elapsed
+    else
+        configure_time=$elapsed
+    fi
+    return "$code"
+} 3>&1 4>&2
 
 if [ "$dry_run" -eq 0 ]; then
     command -v cmake >/dev/null 2>&1 || { printf '缺少 cmake，请检查 PATH。\n' >&2; exit 127; }
@@ -167,6 +201,7 @@ if [ -n "$project" ]; then
 fi
 
 test_graph=$test_action
+if [ "$list_areas" -eq 1 ]; then test_graph=1; fi
 benchmarks=OFF
 if [ "$action" = benchmarks ]; then
     benchmarks=ON
@@ -199,6 +234,24 @@ configure_args=("${launcher_args[@]}"
 printf '源码：%s\n构建：%s；%s / %s / %s；操作 %s\n' "$source_root" "$graph" "$config" "$kind" "$link_mode" "$action"
 cd -- "$source_root"
 run cmake "${configure_args[@]}"
+if [ "$list_areas" -eq 1 ] || [ -n "$areas" ]; then
+    catalog="$graph/PanguTestAreas.txt"
+    if [ "$list_areas" -eq 1 ]; then
+        run awk '!seen[$1]++ {print $1}' "$catalog"
+        exit 0
+    fi
+    IFS=, read -r -a requested <<< "$areas"
+    area_targets=()
+    for area in "${requested[@]}"; do
+        if [ "$dry_run" -eq 1 ]; then
+            area_target=$(awk -F '-' '{for(i=1;i<=NF;i++) printf "%s%s",toupper(substr($i,1,1)),substr($i,2)}' <<< "pangu-tests-$action-area-$area")
+        else
+            area_target=$(awk -v area="$area" -v tier="$action" '$1==area && $2==tier {print $3}' "$catalog")
+            [ -n "$area_target" ] || fail "Area '$area' 在 $action 无可用测试，请用 --list-areas 查看当前领域"
+        fi
+        area_targets+=("$area_target")
+    done
+fi
 if [ "$action" != configure ] && [ "$action" != benchmarks ]; then
     build_preset=$preset
     [ "$test_action" -eq 0 ] || build_preset=$preset-$action
@@ -207,11 +260,16 @@ if [ "$action" != configure ] && [ "$action" != benchmarks ]; then
         build_args=(--build "$graph")
     fi
     [ -z "$jobs" ] || build_args+=(--parallel "$jobs")
-    if [ -n "$target" ]; then build_args+=(--target "$target")
-
-    fi
+    if [ -n "$target" ]; then build_args+=(--target "$target"); fi
+    if [ -n "$areas" ]; then build_args+=(--target "${area_targets[@]}"); fi
     run cmake "${build_args[@]}"
 fi
 if [ "$test_action" -eq 1 ]; then
-    run ctest --preset "$preset-$action"
+    test_args=(--preset "$preset-$action")
+    junit="$graph/PanguTest-$$-$RANDOM-$RANDOM.xml"
+    if [ -n "$areas" ]; then
+        PANGU_CTEST_SELECTION="$action,$areas" run ctest "${test_args[@]}" -L "^area[.](${areas//,/|})$" --output-junit "$junit"
+    else
+        run ctest "${test_args[@]}" --output-junit "$junit"
+    fi
 fi

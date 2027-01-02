@@ -37,8 +37,8 @@ ctest --preset windows-full -R '^SceneGraph[.]InteractiveEditorProcessOwnership$
 `DoorParity.*` 在 Linux 和 macOS 的 Editor 测试图中验证 OriginGame 的正式场景与门逻辑。固定向量对照独立 World（Cook Recipe 和 Cook 输入映射）与 PIE（作者场景及源映射），覆盖键盘、手柄、主触点分组、同一步双击、系统取消与暂停清理。先构建 `PanguSceneEditorFrontendTests`，再按平台选择 CTest preset。
 
 ```sh
-ctest --preset linux --no-tests=error --output-on-failure -R 'DoorParity[.]'
-PANGU_DOOR_REPLAY=/absolute/path/to/door.tsv ctest --preset linux -V --no-tests=error -R 'DoorParity[.]TouchMatchesKeyboard'
+ctest --preset linux-full --no-tests=error --output-on-failure -R 'DoorParity[.]'
+PANGU_DOOR_REPLAY=/absolute/path/to/door.tsv ctest --preset linux-full -V --no-tests=error -R 'DoorParity[.]TouchMatchesKeyboard'
 ```
 
 回放从闭门状态按记录的步长运行。TSV 无表头，每行依次为从 1 开始的连续步号、正且有限的秒数、非负按下次数、是否按住（0 或 1）、有限世界 X。测试用次数和按住状态构造 E 键事件，每步比较提交后的世界 X，误差限为 `1e-6`。若路径无法读取或内容无效，回放失败。
@@ -103,7 +103,7 @@ Linux 测试根的 `SceneGraph.WaylandRecovery/Gpu/Recovery/` 保存编辑器日
 
 ## macOS AppKit 与 Metal
 
-在 `macos-tests` 的 Editor Modular 图中构建 `PanguSceneEditorFrontendTests`、`PanguEditorAcceptanceObserver` 及编辑器。用 `ctest --preset macos --no-tests=error -R 'MacEditor[.]|DoorParity[.]|^SceneGraph[.]InteractiveEditorProcessOwnership$'` 核对关闭、保存、焦点、固定步门轨迹和观察器所有权。DoorParity 对照生产项目门逻辑、作者输入映射与 Cook Recipe。
+在 `macos-tests` 的 Editor Modular 图中构建 `PanguSceneEditorFrontendTests`、`PanguEditorAcceptanceObserver` 及编辑器。用 `ctest --preset macos-full --no-tests=error -R 'MacEditor[.]|DoorParity[.]|^SceneGraph[.]InteractiveEditorProcessOwnership$'` 核对关闭、保存、焦点、固定步门轨迹和观察器所有权。DoorParity 对照生产项目门逻辑、作者输入映射与 Cook Recipe。
 
 在登录的 AppKit 会话单独运行 `cmake -P Tests/SceneGraph/InteractiveEditor.cmake`，记录用时及部署版本。预检要求 Metal 编译器、可呈现设备、辅助功能和屏幕录制权限。保留两档缩放、真实中文候选与提交、跨应用粘贴、拖拽、保存重开、PIE、关闭取消及实体手柄记录。预检失败保留证据，并登记缺失条件。[第四阶段验收记录](../../docs/superpowers/plans/2026-12-23-macos-metal.md#第四阶段验收记录)
 

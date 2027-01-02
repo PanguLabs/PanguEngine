@@ -93,17 +93,6 @@
   ],
   "testPresets": [
     {
-      "name": "windows",
-      "configurePreset": "windows-tests",
-      "output": {
-        "outputOnFailure": true
-      },
-      "execution": {
-        "jobs": 8,
-        "noTestsAction": "error"
-      }
-    },
-    {
       "name": "windows-fast",
       "configurePreset": "windows-tests",
       "output": {
@@ -145,16 +134,6 @@
         "jobs": 8,
         "noTestsAction": "error"
       }
-    },
-    {
-      "name": "windows-game-monolithic",
-      "inherits": "windows",
-      "configurePreset": "windows-tests"
-    },
-    {
-      "name": "windows-game-modular",
-      "inherits": "windows",
-      "configurePreset": "windows-tests"
     }
   ],
   "workflowPresets": [

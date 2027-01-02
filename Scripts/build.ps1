@@ -33,6 +33,8 @@ benchmarks    Windows           构建当前配置的全部基准，不自动采
   -Project <Project.toml 或目录>      构建一个 Windows 项目（Editor Modular、Game Modular/Monolithic）
   -Kind Editor|Game                   桌面默认 Editor，Monolithic 与 Android 默认 Game
   -Jobs <正整数>                      可选构建并行数，省略时沿用现有 Preset/环境
+  -Area <领域[,领域...]>             按领域构建并运行 fast/precommit/full
+  -ListAreas                         配置并列出当前桌面测试领域
   -Fresh                              显式请求 cmake --fresh 重新配置
   -DryRun                             只显示命令，不检查工具链或执行构建
 
@@ -61,6 +63,8 @@ $target = ''
 $projectManifest = ''
 $targetKind = ''
 $jobs = ''
+$areas = @()
+$listAreas = $false
 $fresh = $false
 $dryRun = $false
 
@@ -68,6 +72,15 @@ for ($index = 0; $index -lt $args.Count; ++$index) {
     $argument = [string] $args[$index]
     switch ($argument.ToLowerInvariant()) {
         { $_ -in '-help', '--help', '-h', '-?', '-list' } { $action = 'help'; $actionSet = $true }
+        '-listareas' { $listAreas = $true }
+        '-area' {
+            ++$index
+            if ($index -ge $args.Count) { Stop-Usage '-Area 需要参数值' }
+            foreach ($area in (($args[$index] -join ',') -split ',')) {
+                if ($area -cnotmatch '^[a-z0-9][a-z0-9-]*$') { Stop-Usage "无效的 Area '$area'" }
+                if ($area -notin $areas) { $areas += $area }
+            }
+        }
         '-fresh' { $fresh = $true }
         '-dryrun' { $dryRun = $true }
         { $_ -in '-action', '-platform', '-config', '-linkmode', '-target', '-jobs', '-project', '-kind' } {
@@ -115,6 +128,11 @@ if ($target -and $action -ne 'build') { Stop-Usage 'Target 仅用于 build' }
 if ($targetKind -and $targetKind -notin 'Editor', 'Game') {
     Stop-Usage 'Kind 必须为 Editor 或 Game'
 }
+if ($listAreas) {
+    if ($actionSet -or $areas.Count) { Stop-Usage '-ListAreas 不能与操作或 -Area 同用' }
+    $action = 'list-areas'
+}
+if ($areas.Count -and $action -notin 'fast','precommit','full') { Stop-Usage '-Area 仅用于 fast/precommit/full' }
 if ($action -eq 'help') { Show-Usage; exit 0 }
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
     Stop-Usage '此入口需要 Windows 宿主，Linux/macOS 请使用 build.sh'
@@ -122,7 +140,7 @@ if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
 
 $mobile = $platform -eq 'android'
 $testAction = $action -in 'fast', 'precommit', 'full'
-if ($mobile -and ($testAction -or $action -eq 'benchmarks')) {
+if ($mobile -and ($listAreas -or $testAction -or $action -eq 'benchmarks')) {
     Stop-Usage "$action 仅用于桌面平台"
 }
 if (-not $linkMode) { $linkMode = if ($mobile) { 'Monolithic' } else { 'Modular' } }
@@ -141,9 +159,20 @@ if ($targetKind -eq 'Editor') {
 $preset = if ($mobile) { 'android-arm64' } else { 'windows' }
 $sourceRoot = Split-Path -Parent $PSScriptRoot
 $buildRoot = Join-Path $sourceRoot $(if ($mobile) { 'Build/Android' } else { 'Build/Windows' })
-$testGraph = $testAction
+$testGraph = $testAction -or $listAreas
 $graph = Join-Path $buildRoot $(if ($testGraph) { 'Tests/Engine' } elseif ($action -eq 'benchmarks') { "Benchmarks/$linkMode/$config" } else { "$targetKind/$linkMode/$config" })
 $explicitProductGraph = $mobile -or $config -ne 'Release' -or $targetKind -eq 'Game'
+$phaseTimes = @{}
+
+function Write-TestPerformance([int] $TestExitCode) {
+    try {
+        $python = Get-Content -LiteralPath (Join-Path $graph 'PanguTestPython.txt') -Encoding UTF8 -TotalCount 1
+        & $python -B (Join-Path $PSScriptRoot 'test-performance.py') $junit $platform $action $config $targetKind $linkMode `
+            $TestExitCode $phaseTimes.configure $phaseTimes.build $phaseTimes.test "--areas=$($areas -join ',')"
+        if ($LASTEXITCODE -ne 0) { Write-Warning '测试性能报告生成失败' }
+    }
+    catch { Write-Warning "无法生成测试性能报告：$($_.Exception.Message)" }
+}
 
 function Invoke-BuildCommand([string] $Tool, [string[]] $CommandArguments) {
     $display = foreach ($part in $CommandArguments) {
@@ -152,8 +181,15 @@ function Invoke-BuildCommand([string] $Tool, [string[]] $CommandArguments) {
     }
     Write-Host ("> $Tool " + ($display -join ' '))
     if (-not $dryRun) {
+        $timer = [Diagnostics.Stopwatch]::StartNew()
         & $Tool @CommandArguments
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $code = $LASTEXITCODE
+        if ($testAction) {
+            $phase = if ($Tool -eq 'ctest') { 'test' } elseif ($CommandArguments[0] -eq '--build') { 'build' } else { 'configure' }
+            $phaseTimes[$phase] = $timer.Elapsed.TotalSeconds.ToString('F3', [Globalization.CultureInfo]::InvariantCulture)
+            if ($phase -eq 'test') { Write-TestPerformance $code }
+        }
+        if ($code -ne 0) { exit $code }
     }
 }
 
@@ -204,6 +240,25 @@ try {
     Push-Location -LiteralPath $sourceRoot
     try {
         Invoke-BuildCommand cmake $configureArguments
+        if ($listAreas -or $areas.Count) {
+            $catalog = Join-Path $graph 'PanguTestAreas.txt'
+            if (!$dryRun) { $entries = Get-Content -LiteralPath $catalog -Encoding UTF8 }
+            if ($listAreas) {
+                if ($dryRun) { Write-Host "Get-Content '$catalog'" }
+                else { $entries | ForEach-Object { ($_ -split ' ')[0] } | Sort-Object -Unique }
+                exit 0
+            }
+            $areaTargets = foreach ($area in $areas) {
+                if ($dryRun) {
+                    $title = [Globalization.CultureInfo]::InvariantCulture.TextInfo
+                    'PanguTests' + $title.ToTitleCase($action) + 'Area' + $title.ToTitleCase($area).Replace('-', '')
+                } else {
+                    $entry = $entries | Where-Object { $_.StartsWith("$area $action ") }
+                    if (!$entry) { Stop-Usage "Area '$area' 在 $action 无可用测试，请用 -ListAreas 查看当前领域" }
+                    ($entry -split ' ')[2]
+                }
+            }
+        }
         if ($action -notin 'configure', 'benchmarks') {
             $buildPreset = if ($testAction) { "$preset-$action" } else { $preset }
             $buildArguments = @('--build', '--preset', $buildPreset)
@@ -212,10 +267,21 @@ try {
             }
             if ($jobs) { $buildArguments += @('--parallel', $jobs) }
             if ($target) { $buildArguments += @('--target', $target) }
+            if ($areas.Count) { $buildArguments += @('--target') + @($areaTargets) }
             Invoke-BuildCommand cmake $buildArguments
         }
         if ($testAction) {
-            Invoke-BuildCommand ctest @('--preset', "$preset-$action")
+            $testArguments = @('--preset', "$preset-$action")
+            $junit = Join-Path $graph "PanguTest-$([Guid]::NewGuid()).xml"
+            if ($areas.Count) {
+                $testArguments += @('-L', ('^area[.](' + ($areas -join '|') + ')$'))
+                $previousSelection = $env:PANGU_CTEST_SELECTION
+                try {
+                    $env:PANGU_CTEST_SELECTION = "$action," + ($areas -join ',')
+                    Invoke-BuildCommand ctest ($testArguments + @('--output-junit', $junit))
+                }
+                finally { $env:PANGU_CTEST_SELECTION = $previousSelection }
+            } else { Invoke-BuildCommand ctest ($testArguments + @('--output-junit', $junit)) }
         }
     }
     finally { Pop-Location }
